@@ -493,7 +493,7 @@ func (c *DTLSConn) IsBackchannelReady() bool {
 	return c.serverConn != nil
 }
 
-func (c *DTLSConn) RemoteAddr() *net.UDPAddr {
+func (c *DTLSConn) RemoteAddr() net.Addr {
 	return c.addr
 }
 
@@ -684,14 +684,14 @@ func (c *DTLSConn) worker() {
 			c.queue(c.rawCmd, data)
 
 		case protoVersion:
-			// Seq-Tracking
+			// Track the highest received command sequence, wrap-safe.
 			if len(data) >= 8 {
-				c.stateMu.Lock()
 				seq := binary.LittleEndian.Uint16(data[4:])
+				c.stateMu.Lock()
 				if !c.rxSeqInit {
 					c.rxSeqInit = true
-				}
-				if seq > c.rxSeqEnd || c.rxSeqEnd == 0xffff {
+					c.rxSeqEnd = seq
+				} else if int16(seq-c.rxSeqEnd) > 0 {
 					c.rxSeqEnd = seq
 				}
 				c.stateMu.Unlock()
@@ -949,12 +949,16 @@ func (c *DTLSConn) msgAudioFrame(payload []byte, timestampUS uint32, codec byte,
 }
 
 func (c *DTLSConn) msgTxData(payload []byte, channel byte) []byte {
+	c.stateMu.Lock()
+	seq := c.seq
+	c.seq++
+	c.stateMu.Unlock()
+
 	bodySize := 12 + len(payload)
 	b := make([]byte, 16+bodySize)
 	copy(b, "\x04\x02\x1a\x0b")                            // marker + mode=data
 	binary.LittleEndian.PutUint16(b[4:], uint16(bodySize)) // body size
-	binary.LittleEndian.PutUint16(b[6:], c.seq)            // sequence
-	c.seq++
+	binary.LittleEndian.PutUint16(b[6:], seq)              // sequence
 	binary.LittleEndian.PutUint16(b[8:], cmdDataTX)   // 0x0407
 	binary.LittleEndian.PutUint16(b[10:], 0x0021)     // flags
 	copy(b[12:], c.sid[:2])                           // rid[0:2]
