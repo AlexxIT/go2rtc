@@ -1,6 +1,7 @@
 package yaml
 
 import (
+	"errors"
 	"testing"
 )
 
@@ -107,5 +108,15 @@ func TestPatch(t *testing.T) {
 				t.Fatalf("string(b) = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestPatchDeleteMissing(t *testing.T) {
+	// Deleting a path whose parent does not exist routes through addToEnd and
+	// must return the ErrPathNotExist sentinel so callers can treat a missing
+	// delete target as a no-op via errors.Is.
+	_, err := Patch([]byte("streams:\n  camera1: url1\n"), []string{"homekit", "camera1"}, nil)
+	if !errors.Is(err, ErrPathNotExist) {
+		t.Fatalf("err = %v, want %v", err, ErrPathNotExist)
 	}
 }
