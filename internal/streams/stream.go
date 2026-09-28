@@ -62,6 +62,18 @@ func (s *Stream) snapshot() ([]*Producer, []core.Consumer) {
 	return slices.Clone(s.producers), slices.Clone(s.consumers)
 }
 
+// Conns returns the live connections of this stream's producers (nil for
+// producers that are not connected), so a module can reach a source's own
+// control channel -- e.g. a camera's motor -- over the session already open.
+func (s *Stream) Conns() []core.Producer {
+	prods := s.getProducers()
+	conns := make([]core.Producer, 0, len(prods))
+	for _, prod := range prods {
+		conns = append(conns, prod.connection())
+	}
+	return conns
+}
+
 func (s *Stream) Sources() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
