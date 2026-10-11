@@ -1,6 +1,7 @@
 package wyze
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,10 @@ type fakeProducer struct {
 	core.Producer
 	spotlight *bool
 	photo     bool
+	rotDir    byte
+	rotSpeed  byte
+	ptzV      byte
+	ptzH      uint16
 }
 
 func (f *fakeProducer) SetSpotlight(on bool) error              { f.spotlight = &on; return nil }
@@ -25,10 +30,11 @@ func (f *fakeProducer) SetSiren(bool) error                     { return nil }
 func (f *fakeProducer) SetHorizontalFlip(bool) error            { return nil }
 func (f *fakeProducer) SetVerticalFlip(bool) error              { return nil }
 func (f *fakeProducer) TakePhoto() error                        { f.photo = true; return nil }
-func (f *fakeProducer) RotateByAction(byte, byte) error         { return nil }
+func (f *fakeProducer) RotateByAction(d, s byte) error          { f.rotDir, f.rotSpeed = d, s; return nil }
 func (f *fakeProducer) RotateByDegree(int16, int16, byte) error { return nil }
-func (f *fakeProducer) SetPTZPosition(byte, uint16) error       { return nil }
+func (f *fakeProducer) SetPTZPosition(v byte, h uint16) error   { f.ptzV, f.ptzH = v, h; return nil }
 func (f *fakeProducer) ResetRotation() error                    { return nil }
+func (f *fakeProducer) GetPTZPosition() (byte, uint16, error)   { return 12, 345, nil }
 
 func seedStream(t *testing.T, name string, prod core.Producer) {
 	s, err := streams.New(name)
@@ -92,5 +98,59 @@ func TestHandlePOSTSpotlight_MethodNotAllowed(t *testing.T) {
 
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusMethodNotAllowed)
+	}
+}
+
+func TestHandlePOSTRotateAction_BodyKeys(t *testing.T) {
+	for _, body := range []string{`{"direction":3,"speed":4}`, `{"dir":3,"speed":4}`} {
+		fake := &fakeProducer{}
+		seedStream(t, "camrot", fake)
+		req := httptest.NewRequest("POST", "/api/wyze/rotate_action?src=camrot", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		handlePOSTRotateAction(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want %d", body, w.Code, http.StatusOK)
+		}
+		if fake.rotDir != 3 || fake.rotSpeed != 4 {
+			t.Fatalf("%s: rotate = (%d, %d), want (3, 4)", body, fake.rotDir, fake.rotSpeed)
+		}
+		streams.Delete("camrot")
+	}
+}
+
+func TestHandlePOSTPTZPosition_BodyKeys(t *testing.T) {
+	for _, body := range []string{`{"v":20,"h":180}`, `{"vertical":20,"horizontal":180}`} {
+		fake := &fakeProducer{}
+		seedStream(t, "camptz", fake)
+		req := httptest.NewRequest("POST", "/api/wyze/ptz_position?src=camptz", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		handlePOSTPTZPosition(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want %d", body, w.Code, http.StatusOK)
+		}
+		if fake.ptzV != 20 || fake.ptzH != 180 {
+			t.Fatalf("%s: position = (%d, %d), want (20, 180)", body, fake.ptzV, fake.ptzH)
+		}
+		streams.Delete("camptz")
+	}
+}
+
+func TestHandleGETPTZState(t *testing.T) {
+	seedStream(t, "camstate", &fakeProducer{})
+	req := httptest.NewRequest("GET", "/api/wyze/ptz_state?src=camstate", nil)
+	w := httptest.NewRecorder()
+	handleGETPTZState(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	var got struct {
+		Vertical   int `json:"vertical"`
+		Horizontal int `json:"horizontal"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("body %q: %v", w.Body.String(), err)
+	}
+	if got.Vertical != 12 || got.Horizontal != 345 {
+		t.Fatalf("state = %+v, want {Vertical:12 Horizontal:345}", got)
 	}
 }

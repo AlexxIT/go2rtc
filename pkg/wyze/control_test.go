@@ -61,7 +61,10 @@ func TestControlPayloads(t *testing.T) {
 		{"hflip", func(c *Client) error { return c.SetHorizontalFlip(true) }, KCmdSetHFlip, []byte{0, 0, 0, 0, 1, 0}},
 		{"vflip", func(c *Client) error { return c.SetVerticalFlip(true) }, KCmdSetVFlip, []byte{0, 0, 0, 0, 0, 1}},
 		{"take_photo", func(c *Client) error { return c.TakePhoto() }, KCmdTakePhoto, []byte{1}},
-		{"rotate_action", func(c *Client) error { return c.RotateByAction(2, 5) }, KCmdRotateByAction, []byte{2, 2, 5}},
+		{"rotate_action_left", func(c *Client) error { return c.RotateByAction(1, 5) }, KCmdRotateByAction, []byte{1, 0, 5}},
+		{"rotate_action_right", func(c *Client) error { return c.RotateByAction(2, 5) }, KCmdRotateByAction, []byte{2, 0, 5}},
+		{"rotate_action_up", func(c *Client) error { return c.RotateByAction(3, 5) }, KCmdRotateByAction, []byte{0, 1, 5}},
+		{"rotate_action_down", func(c *Client) error { return c.RotateByAction(4, 0) }, KCmdRotateByAction, []byte{0, 2, 5}},
 		{"rotate_degree", func(c *Client) error { return c.RotateByDegree(10, -5, 5) }, KCmdRotateByDegree, []byte{0x0a, 0x00, 0xfb, 0xff, 0x05}},
 		{"reset_rotation", func(c *Client) error { return c.ResetRotation() }, KCmdResetRotate, []byte{3}},
 	}
@@ -125,8 +128,8 @@ func TestControlValidation(t *testing.T) {
 		{"SetIRLED(0)", c.SetIRLED(0)},
 		{"RotateByAction(9, 1)", c.RotateByAction(9, 1)},
 		{"RotateByDegree(0, 200, 1)", c.RotateByDegree(0, 200, 1)}, // vDeg outside int8
-		{"SetPTZPosition(99, 0)", c.SetPTZPosition(99, 0)},         // vertical > 40
-		{"SetPTZPosition(0, 999)", c.SetPTZPosition(0, 999)},       // horizontal > 350
+		{"SetPTZPosition(181, 0)", c.SetPTZPosition(181, 0)},       // vertical > 180
+		{"SetPTZPosition(0, 360)", c.SetPTZPosition(0, 360)},       // horizontal > 359
 	}
 	for _, tt := range tests {
 		if tt.err == nil {
@@ -158,5 +161,20 @@ func TestSendControl_HLBytes(t *testing.T) {
 	}
 	if want := tutk.HL(10042, []byte{3}); !bytes.Equal(rc.lastWrite, want) {
 		t.Fatalf("lastWrite = %x, want %x", rc.lastWrite, want)
+	}
+}
+
+func TestParsePTZPosition(t *testing.T) {
+	hl := tutk.HL(KCmdGetCurCruise+1, []byte{0x01, 0x02, 0x03, 0x04, 20, 0x2c, 0x01}) // v=20 h=300
+	v, h, err := parsePTZPosition(hl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != 20 || h != 300 {
+		t.Fatalf("position = (%d, %d), want (20, 300)", v, h)
+	}
+
+	if _, _, err = parsePTZPosition(tutk.HL(KCmdGetCurCruise+1, []byte{1, 2})); err == nil {
+		t.Fatal("short payload: err = nil, want error")
 	}
 }
