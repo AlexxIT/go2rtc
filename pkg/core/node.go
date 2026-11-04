@@ -41,6 +41,15 @@ func (n *Node) WithParent(parent *Node) *Node {
 }
 
 func (n *Node) AppendChild(child *Node) {
+	child.mu.Lock()
+	parent := child.parent
+	child.mu.Unlock()
+
+	// a node has a single parent, so a reused backchannel sender must leave its old source
+	if parent != nil && parent != n {
+		parent.RemoveChild(child)
+	}
+
 	n.mu.Lock()
 	n.childs = append(n.childs, child)
 	n.mu.Unlock()
