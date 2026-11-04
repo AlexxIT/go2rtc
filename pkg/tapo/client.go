@@ -308,24 +308,31 @@ func (c *Client) Request(conn net.Conn, body []byte) (string, error) {
 
 	mpReader := multipart.NewReader(conn, "--device-stream-boundary--")
 
-	for {
-		p, err := mpReader.NextRawPart()
-		if err != nil {
-			return "", err
-		}
-
-		var v struct {
-			Params struct {
-				SessionID string `json:"session_id"`
-			} `json:"params"`
-		}
-
-		if err = json.NewDecoder(p).Decode(&v); err != nil {
-			return "", err
-		}
-
-		return v.Params.SessionID, nil
+	p, err := mpReader.NextRawPart()
+	if err != nil {
+		return "", err
 	}
+
+	var v struct {
+		Params struct {
+			ErrorCode int    `json:"error_code"`
+			SessionID string `json:"session_id"`
+		} `json:"params"`
+	}
+
+	if err = json.NewDecoder(p).Decode(&v); err != nil {
+		return "", err
+	}
+
+	// the camera fills session_id even on errors, e.g. -52411 when talk is busy
+	if v.Params.ErrorCode != 0 {
+		return "", fmt.Errorf("tapo: request error_code=%d", v.Params.ErrorCode)
+	}
+	if v.Params.SessionID == "" {
+		return "", errors.New("tapo: empty session_id")
+	}
+
+	return v.Params.SessionID, nil
 }
 
 func dial(req *http.Request, brand, username, password string) (net.Conn, *http.Response, error) {
