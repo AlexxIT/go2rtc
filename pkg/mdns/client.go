@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/miekg/dns" // awesome library for parsing mDNS records
+	"golang.org/x/net/ipv6"
 )
 
 const (
@@ -70,7 +72,7 @@ var MulticastAddr = &net.UDPAddr{
 	Port: 5353,
 }
 
-// MulticastAddrV6 is the IPv6 link-local mDNS group (RFC 6762 §3).
+// MulticastAddrV6 is the IPv6 link-local mDNS group.
 var MulticastAddrV6 = &net.UDPAddr{
 	IP:   net.ParseIP("ff02::fb"),
 	Port: 5353,
@@ -167,11 +169,12 @@ type Browser struct {
 	Recv  net.PacketConn
 	Sends []net.PacketConn
 
-	// IPv6 senders and receiver run alongside the IPv4 path. NetsV6 keeps
-	// only the addresses (IPv6 mDNS group is per-link, no subnet match).
 	SendsV6 []net.PacketConn
 	NetsV6  []net.IP
 	RecvV6  net.PacketConn
+
+	ifacesV6 []net.Interface
+	recvV6   *ipv6.PacketConn
 
 	RecvTimeout time.Duration
 	SendTimeout time.Duration
@@ -246,9 +249,7 @@ func (b *Browser) ListenMulticastUDP() error {
 
 	v6err := b.listenMulticastUDPv6(ctx)
 
-	// If the v4 receiver bind failed but v4 senders did open, those FDs
-	// are now orphaned — close them so we don't leak sockets just because
-	// the receive side lost a race with another responder.
+	// Close senders when their receiver failed to bind.
 	if b.Recv == nil && len(b.Sends) > 0 {
 		for _, send := range b.Sends {
 			_ = send.Close()
@@ -256,13 +257,13 @@ func (b *Browser) ListenMulticastUDP() error {
 		b.Sends = nil
 		b.Nets = nil
 	}
-	// Same for v6: senders without a receiver are useless.
 	if b.RecvV6 == nil && len(b.SendsV6) > 0 {
 		for _, send := range b.SendsV6 {
 			_ = send.Close()
 		}
 		b.SendsV6 = nil
 		b.NetsV6 = nil
+		b.ifacesV6 = nil
 	}
 
 	// At least one family must work.
@@ -279,96 +280,77 @@ func (b *Browser) ListenMulticastUDP() error {
 	return nil
 }
 
-// listenMulticastUDPv6 binds an IPv6 sender on every multicast-capable
-// up interface and one [::]:5353 receiver with IPV6_JOIN_GROUP for
-// ff02::fb on each sender's interface. Returns an error only when no
-// sender opened; in that case b.RecvV6 stays nil and the v4 path is
-// unaffected.
 func (b *Browser) listenMulticastUDPv6(ctx context.Context) error {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return err
 	}
 
-	lc1 := net.ListenConfig{
+	lc := net.ListenConfig{
 		Control: func(network, address string, c syscall.RawConn) error {
-			return c.Control(func(fd uintptr) {
-				_ = SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
-			})
+			var sockErr error
+			if err := c.Control(func(fd uintptr) {
+				sockErr = SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+			}); err != nil {
+				return err
+			}
+			return sockErr
 		},
 	}
+	conn, err := lc.ListenPacket(ctx, "udp6", "[::]:5353")
+	if err != nil {
+		return err
+	}
+	recv := ipv6.NewPacketConn(conn)
+	// Windows does not expose packet info through x/net; use the source zone there.
+	if err = recv.SetControlMessage(ipv6.FlagInterface, true); err != nil && runtime.GOOS != "windows" {
+		_ = conn.Close()
+		return err
+	}
 
+	bindErrs := []error{errors.New("no ipv6 interfaces for listen")}
 	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagMulticast == 0 {
 			continue
 		}
-		if iface.Flags&net.FlagMulticast == 0 {
-			continue
-		}
-		if isDockerOrVirtualIface(iface.Name) {
-			continue
-		}
-
 		ip := pickIPv6(iface)
 		if ip == nil {
 			continue
 		}
 
-		// Bind to the specific link-local IP with the interface zone index
-		// so the kernel routes outgoing packets via that NIC.
 		addr := &net.UDPAddr{IP: ip, Port: 5353, Zone: iface.Name}
-		conn, err := lc1.ListenPacket(ctx, "udp6", addr.String())
+		send, err := lc.ListenPacket(ctx, "udp6", addr.String())
+		if err == nil {
+			packet := ipv6.NewPacketConn(send)
+			if err = packet.SetMulticastInterface(&iface); err == nil {
+				err = packet.SetMulticastHopLimit(255)
+			}
+			if err == nil {
+				err = recv.JoinGroup(&iface, MulticastAddrV6)
+			}
+			if err != nil {
+				_ = send.Close()
+			}
+		}
 		if err != nil {
+			bindErrs = append(bindErrs, fmt.Errorf("%s: %w", addr, err))
 			continue
 		}
-		b.SendsV6 = append(b.SendsV6, conn)
+		b.SendsV6 = append(b.SendsV6, send)
 		b.NetsV6 = append(b.NetsV6, ip)
+		b.ifacesV6 = append(b.ifacesV6, iface)
 	}
 
 	if len(b.SendsV6) == 0 {
-		return errors.New("no ipv6 interfaces for listen")
+		_ = conn.Close()
+		return errors.Join(bindErrs...)
 	}
-
-	lc2 := net.ListenConfig{
-		Control: func(network, address string, c syscall.RawConn) error {
-			return c.Control(func(fd uintptr) {
-				_ = SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
-				_ = SetsockoptInt(fd, syscall.IPPROTO_IPV6, ipv6MulticastLoop, 0)
-				for _, conn := range b.SendsV6 {
-					addr := conn.LocalAddr().(*net.UDPAddr)
-					iface, err := net.InterfaceByName(addr.Zone)
-					if err != nil {
-						continue
-					}
-					mreq := &syscall.IPv6Mreq{}
-					copy(mreq.Multiaddr[:], MulticastAddrV6.IP.To16())
-					mreq.Interface = uint32(iface.Index)
-					_ = SetsockoptIPv6Mreq(fd, syscall.IPPROTO_IPV6, ipv6JoinGroup, mreq)
-				}
-			})
-		},
-	}
-
-	b.RecvV6, err = lc2.ListenPacket(ctx, "udp6", "[::]:5353")
-	return err
+	b.RecvV6 = conn
+	b.recvV6 = recv
+	return nil
 }
 
-// isDockerOrVirtualIface returns true for interface names container
-// runtimes and VPNs typically create. mDNS responses on those advertise
-// addresses LAN clients cannot reach, so the IPv6 path skips them.
-func isDockerOrVirtualIface(name string) bool {
-	prefixes := []string{"docker", "br-", "veth", "vmbr", "kube", "cni", "flannel", "tun", "tap", "wg"}
-	for _, p := range prefixes {
-		if len(name) >= len(p) && name[:len(p)] == p {
-			return true
-		}
-	}
-	return false
-}
-
-// pickIPv6 returns one usable IPv6 address from the interface, preferring
-// a global address (for AAAA records iOS can reach across subnets) over a
-// link-local one. ULA (fd00::/8) counts as global for our purposes.
+// pickIPv6 prefers a global or unique-local address for advertised AAAA records.
 func pickIPv6(iface net.Interface) net.IP {
 	addrs, _ := iface.Addrs()
 	var linkLocal net.IP
@@ -390,16 +372,12 @@ func pickIPv6(iface net.Interface) net.IP {
 			}
 			continue
 		}
-		// global / ULA / GUA — prefer this
-		return ip
+		if ip.IsGlobalUnicast() {
+			return ip
+		}
 	}
 	return linkLocal
 }
-
-// IPV6_MULTICAST_LOOP and IPV6_JOIN_GROUP option constants — Linux uses 19
-// and 20, the BSD/Darwin family uses 11 and 12. The actual constants live
-// in the OS-specific syscall_*.go files; the package re-exports them here
-// so client.go stays portable.
 
 func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 	msg := &dns.Msg{
@@ -413,9 +391,7 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 		return err
 	}
 
-	// Discovery-style consumers always need the IPv4 receiver. The IPv6
-	// path is only wired into Server today; if a future caller wants v6
-	// browsing it would need to drive RecvV6 in parallel here.
+	// Browsing currently uses IPv4 only.
 	if b.Recv == nil {
 		return errors.New("mdns: ipv4 listener required for browse")
 	}

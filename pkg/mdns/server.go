@@ -3,12 +3,15 @@ package mdns
 import (
 	"errors"
 	"net"
+	"strconv"
 
 	"github.com/miekg/dns"
 )
 
 // ClassCacheFlush https://datatracker.ietf.org/doc/html/rfc6762#section-10.2
 const ClassCacheFlush = 0x8001
+
+const ClassUnicastResponse = 0x8000
 
 func Serve(service string, entries []*ServiceEntry) error {
 	b := Browser{Service: service}
@@ -17,10 +20,8 @@ func Serve(service string, entries []*ServiceEntry) error {
 		return err
 	}
 
-	// IPv6 receiver, if available, runs in a sibling goroutine and feeds
-	// answers back through the same Browser.Serve loop semantics. When
-	// only IPv6 came up (e.g. avahi holds IPv4 :5353), run it on the
-	// foreground goroutine so the caller still blocks correctly.
+	defer b.Close()
+
 	if b.Recv == nil && b.RecvV6 != nil {
 		return b.serveV6(entries)
 	}
@@ -31,69 +32,65 @@ func Serve(service string, entries []*ServiceEntry) error {
 	return b.Serve(entries)
 }
 
-// serveV6 mirrors Serve but reads from RecvV6 and answers back via the
-// IPv6 multicast group on the SendsV6 senders. AAAA records are emitted
-// using the per-interface IPv6 address; A records are added as well when
-// the request also matches an IPv4 net (AppendEntry decides based on the
-// answerIP family).
 func (b *Browser) serveV6(entries []*ServiceEntry) error {
-	names := make(map[string]*ServiceEntry, len(entries))
-	for _, entry := range entries {
-		names[entry.name()+"."+b.Service] = entry
-	}
-
 	buf := make([]byte, 1500)
 	for {
-		n, addr, err := b.RecvV6.ReadFrom(buf)
+		n, cm, addr, err := b.recvV6.ReadFrom(buf)
 		if err != nil {
-			return nil
+			return err
 		}
-
 		var req dns.Msg
-		if err = req.Unpack(buf[:n]); err != nil {
+		if err = req.Unpack(buf[:n]); err != nil || len(req.Question) == 0 {
 			continue
 		}
-		if req.Question == nil {
+		var ifIndex int
+		if cm != nil {
+			ifIndex = cm.IfIndex
+		}
+		b.respondV6(&req, addr.(*net.UDPAddr), ifIndex, entries)
+	}
+}
+
+func (b *Browser) respondV6(req *dns.Msg, remote *net.UDPAddr, ifIndex int, entries []*ServiceEntry) {
+	for i, iface := range b.ifacesV6 {
+		if ifIndex != 0 {
+			if iface.Index != ifIndex {
+				continue
+			}
+		} else if remote.Zone == "" || (remote.Zone != iface.Name && remote.Zone != strconv.Itoa(iface.Index)) {
 			continue
 		}
 
-		// Resolve the local IPv6 used for the answering interface from the
-		// remote's zone (link-local) or from the matching SendsV6 entry.
-		remote := addr.(*net.UDPAddr)
-		localIP := b.matchLocalIPv6(remote)
-		if localIP == nil {
-			continue
-		}
-		peerV4 := b.peerV4ForLocalIPv6(localIP)
-
+		localIP := b.NetsV6[i]
+		peerV4 := ipv4ForInterface(iface)
 		var res dns.Msg
 		for _, q := range req.Question {
-			if q.Qtype != dns.TypePTR || q.Qclass != dns.ClassINET {
+			if q.Qtype != dns.TypePTR || q.Qclass&^ClassUnicastResponse != dns.ClassINET {
 				continue
 			}
 			if q.Name == ServiceDNSSD {
 				AppendDNSSD(&res, b.Service)
-			} else if q.Name == b.Service {
+			} else {
 				for _, entry := range entries {
-					AppendEntryDual(&res, entry, b.Service, peerV4, localIP)
+					if q.Name == b.Service || q.Name == entry.name()+"."+b.Service {
+						AppendEntryDual(&res, entry, b.Service, peerV4, localIP)
+					}
 				}
-			} else if entry, ok := names[q.Name]; ok {
-				AppendEntryDual(&res, entry, b.Service, peerV4, localIP)
 			}
 		}
-		if res.Answer == nil {
-			continue
+		if len(res.Answer) == 0 {
+			return
 		}
-		res.MsgHdr.Response = true
-		res.MsgHdr.Authoritative = true
-
+		res.Response = true
+		res.Authoritative = true
 		data, err := res.Pack()
 		if err != nil {
-			continue
+			return
 		}
-		for _, send := range b.SendsV6 {
-			_, _ = send.WriteTo(data, MulticastAddrV6)
-		}
+		dst := *MulticastAddrV6
+		dst.Zone = iface.Name
+		_, _ = b.SendsV6[i].WriteTo(data, &dst)
+		return
 	}
 }
 
@@ -132,13 +129,11 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 			continue
 		}
 
-		// emit AAAA alongside A when the same interface has a v6 too,
-		// so iOS HomeKit can fall back across families during streaming
 		peerV6 := b.peerV6ForLocalIP(localIP)
 
 		var res dns.Msg // response
 		for _, q := range req.Question {
-			if q.Qtype != dns.TypePTR || q.Qclass != dns.ClassINET {
+			if q.Qtype != dns.TypePTR || q.Qclass&^ClassUnicastResponse != dns.ClassINET {
 				continue
 			}
 
@@ -166,7 +161,9 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 		}
 
 		for _, send := range b.Sends {
-			_, _ = send.WriteTo(data, MulticastAddr)
+			if send.LocalAddr().(*net.UDPAddr).IP.Equal(localIP) {
+				_, _ = send.WriteTo(data, MulticastAddr)
+			}
 		}
 	}
 
@@ -182,110 +179,28 @@ func (b *Browser) MatchLocalIP(remote net.IP) net.IP {
 	return nil
 }
 
-// matchLocalIPv6 returns the local IPv6 bound on the interface the
-// request was received on, identified by the zone the kernel attached
-// to the remote address. Without a zone we cannot pick an interface, so
-// we drop instead of guessing.
-func (b *Browser) matchLocalIPv6(remote *net.UDPAddr) net.IP {
-	if remote.Zone == "" {
-		return nil
-	}
-	for _, send := range b.SendsV6 {
-		la := send.LocalAddr().(*net.UDPAddr)
-		if la.Zone == remote.Zone {
-			return la.IP
-		}
-	}
-	return nil
-}
-
-// peerV6ForLocalIP returns the IPv6 address bound on the same interface
-// that owns the given IPv4 net, so the dual-stack AppendEntry path can
-// emit both A and AAAA. Returns nil when the interface has no usable v6
-// or no v6 listener was opened on it.
 func (b *Browser) peerV6ForLocalIP(ipv4 net.IP) net.IP {
-	if ipv4 == nil {
-		return nil
-	}
-	iface := ifaceForIPv4(ipv4)
-	if iface == "" {
-		return nil
-	}
-	for _, send := range b.SendsV6 {
-		la := send.LocalAddr().(*net.UDPAddr)
-		if la.Zone == iface {
-			return la.IP
+	for i, iface := range b.ifacesV6 {
+		addrs, _ := iface.Addrs()
+		for _, addr := range addrs {
+			if ipn, ok := addr.(*net.IPNet); ok && ipn.IP.Equal(ipv4) {
+				return b.NetsV6[i]
+			}
 		}
 	}
 	return nil
 }
 
-// peerV4ForLocalIPv6 is the IPv6→IPv4 inverse of peerV6ForLocalIP. It
-// reads the interface address table directly so it can find a usable
-// IPv4 even when go2rtc's own IPv4 mDNS bind never succeeded.
-func (b *Browser) peerV4ForLocalIPv6(ipv6 net.IP) net.IP {
-	if ipv6 == nil {
-		return nil
-	}
-	iface := ifaceForIPv6(ipv6)
-	if iface == "" {
-		return nil
-	}
-	target, err := net.InterfaceByName(iface)
-	if err != nil {
-		return nil
-	}
-	addrs, _ := target.Addrs()
+func ipv4ForInterface(iface net.Interface) net.IP {
+	addrs, _ := iface.Addrs()
 	for _, addr := range addrs {
-		ipn, ok := addr.(*net.IPNet)
-		if !ok {
-			continue
-		}
-		if ip4 := ipn.IP.To4(); ip4 != nil && !ip4.IsLinkLocalUnicast() && !ip4.IsLoopback() {
-			return ip4
+		if ipn, ok := addr.(*net.IPNet); ok {
+			if ip4 := ipn.IP.To4(); ip4 != nil && ip4.IsGlobalUnicast() {
+				return ip4
+			}
 		}
 	}
 	return nil
-}
-
-func ifaceForIPv4(ip net.IP) string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-	for _, iface := range ifaces {
-		addrs, _ := iface.Addrs()
-		for _, addr := range addrs {
-			ipn, ok := addr.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			if ip4 := ipn.IP.To4(); ip4 != nil && ip4.Equal(ip) {
-				return iface.Name
-			}
-		}
-	}
-	return ""
-}
-
-func ifaceForIPv6(ip net.IP) string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-	for _, iface := range ifaces {
-		addrs, _ := iface.Addrs()
-		for _, addr := range addrs {
-			ipn, ok := addr.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			if ipn.IP.To4() == nil && ipn.IP.Equal(ip) {
-				return iface.Name
-			}
-		}
-	}
-	return ""
 }
 
 func AppendDNSSD(msg *dns.Msg, service string) {
@@ -303,10 +218,7 @@ func AppendDNSSD(msg *dns.Msg, service string) {
 	)
 }
 
-// AppendEntry adds the PTR/TXT/SRV/A records for the service. The legacy
-// signature is preserved; for IPv6 callers, use AppendEntryDual which
-// emits both A and AAAA so a query that arrived over IPv6 still gets a
-// usable IPv4 fallback.
+// AppendEntry adds service records and the given address.
 func AppendEntry(msg *dns.Msg, entry *ServiceEntry, service string, ip net.IP) {
 	if ip4 := ip.To4(); ip4 != nil {
 		appendEntry(msg, entry, service, ip4, nil)
