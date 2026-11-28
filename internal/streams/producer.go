@@ -180,6 +180,27 @@ func (p *Producer) worker(conn core.Producer, workerID int) {
 	p.reconnect(workerID, 0)
 }
 
+var afterFunc = time.AfterFunc
+
+func reconnectDelay(retry int) time.Duration {
+	if retry < 5 {
+		return time.Second
+	}
+	if retry < 10 {
+		return time.Second * 5
+	}
+	if retry < 20 {
+		return time.Second * 10
+	}
+	return time.Minute
+}
+
+func (p *Producer) retryReconnect(workerID, retry int) {
+	afterFunc(reconnectDelay(retry), func() {
+		p.reconnect(workerID, retry+1)
+	})
+}
+
 func (p *Producer) reconnect(workerID, retry int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -194,51 +215,84 @@ func (p *Producer) reconnect(workerID, retry int) {
 	conn, err := GetProducer(p.url)
 	if err != nil {
 		log.Debug().Msgf("[streams] producer=%s", err)
-
-		timeout := time.Minute
-		if retry < 5 {
-			timeout = time.Second
-		} else if retry < 10 {
-			timeout = time.Second * 5
-		} else if retry < 20 {
-			timeout = time.Second * 10
-		}
-
-		time.AfterFunc(timeout, func() {
-			p.reconnect(workerID, retry+1)
-		})
+		p.retryReconnect(workerID, retry)
 		return
 	}
 
-	for _, media := range conn.GetMedias() {
-		switch media.Direction {
-		case core.DirectionRecvonly:
-			for i, receiver := range p.receivers {
-				codec := media.MatchCodec(receiver.Codec)
-				if codec == nil {
-					continue
-				}
+	var replacements []*core.Receiver
+	if len(p.receivers) > 0 {
+		replacements = make([]*core.Receiver, len(p.receivers))
+	}
+	matchedRecv := 0
 
-				track, err := conn.GetTrack(media, codec)
-				if err != nil {
-					continue
-				}
-
-				receiver.Replace(track)
-				p.receivers[i] = track
-				break
+	medias := conn.GetMedias()
+	for _, media := range medias {
+		if media.Direction != core.DirectionRecvonly {
+			continue
+		}
+		for i, receiver := range p.receivers {
+			if replacements[i] != nil {
+				continue
+			}
+			codec := media.MatchCodec(receiver.Codec)
+			if codec == nil {
+				continue
 			}
 
-		case core.DirectionSendonly:
-			for _, sender := range p.senders {
-				codec := media.MatchCodec(sender.Codec)
-				if codec == nil {
-					continue
-				}
+			track, err := conn.GetTrack(media, codec)
+			if err != nil {
+				continue
+			}
 
-				_ = conn.(core.Consumer).AddTrack(media, codec, sender)
+			replacements[i] = track
+			matchedRecv++
+			break
+		}
+	}
+
+	if matchedRecv < len(p.receivers) {
+		log.Warn().
+			Str("url", p.url).
+			Int("matched", matchedRecv).
+			Int("need", len(p.receivers)).
+			Int("retry", retry).
+			Msg("[streams] reconnect missing tracks")
+		_ = conn.Stop()
+		p.retryReconnect(workerID, retry)
+		return
+	}
+
+	addedSenders := 0
+	for _, media := range medias {
+		if media.Direction != core.DirectionSendonly {
+			continue
+		}
+		for _, sender := range p.senders {
+			codec := media.MatchCodec(sender.Codec)
+			if codec == nil {
+				continue
+			}
+
+			if err := conn.(core.Consumer).AddTrack(media, codec, sender); err == nil {
+				addedSenders++
 			}
 		}
+	}
+
+	if len(p.receivers) == 0 && len(p.senders) > 0 && addedSenders == 0 {
+		log.Warn().
+			Str("url", p.url).
+			Int("need", len(p.senders)).
+			Int("retry", retry).
+			Msg("[streams] reconnect missing tracks")
+		_ = conn.Stop()
+		p.retryReconnect(workerID, retry)
+		return
+	}
+
+	for i, track := range replacements {
+		p.receivers[i].Replace(track)
+		p.receivers[i] = track
 	}
 
 	// stop previous connection after moving tracks (fix ghost exec/ffmpeg)
