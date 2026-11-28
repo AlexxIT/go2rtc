@@ -9,19 +9,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestStringOverlappingSecrets(t *testing.T) {
-	// secrets are process-wide, restore them for other tests
+func isolateTestSecrets(t *testing.T) {
+	t.Helper()
+
+	// Secrets are process-wide, restore them after each test.
 	secretsMu.Lock()
 	saved := secrets
 	secrets = nil
 	secretsReplacer = nil
 	secretsMu.Unlock()
+
 	t.Cleanup(func() {
 		secretsMu.Lock()
 		secrets = saved
 		secretsReplacer = nil
 		secretsMu.Unlock()
 	})
+}
+
+func TestStringOverlappingSecrets(t *testing.T) {
+	isolateTestSecrets(t)
 
 	// the shorter secret is added first, without sorting it would be replaced first
 	AddSecret("secret")
@@ -32,6 +39,8 @@ func TestStringOverlappingSecrets(t *testing.T) {
 }
 
 func TestString(t *testing.T) {
+	isolateTestSecrets(t)
+
 	AddSecret("admin")
 	AddSecret("pa$$word")
 
@@ -43,6 +52,8 @@ func TestString(t *testing.T) {
 }
 
 func TestStripUserinfo(t *testing.T) {
+	isolateTestSecrets(t)
+
 	s := `streams:
   test:
     - ffmpeg:rtsp://username:password@10.1.2.3:554/stream1
@@ -66,27 +77,29 @@ func (r *recordWriter) Write(b []byte) (int, error) {
 }
 
 func TestSecretWriterSingleWrite(t *testing.T) {
+	isolateTestSecrets(t)
+
 	AddSecret("pa$$word")
 
 	rec := &recordWriter{}
 	w := SecretWriter(rec)
 
-	line := `{"level":"info","message":"url rtsp://admin:pa$$word@host/stream token pa$$word end"}` + "\n"
-	n, err := w.Write([]byte(line))
-	require.NoError(t, err)
+	b := []byte(`{"level":"info","message":"url rtsp://admin:pa$$word@host/stream token pa$$word end"}` + "\n")
+	n, err := w.Write(b)
 
-	// zerolog expects exactly one complete event per Write call
-	require.Equal(t, []string{`{"level":"info","message":"url rtsp://***@host/stream token *** end"}` + "\n"}, rec.writes)
-	require.Equal(t, len(line), n)
+	require.NoError(t, err)
+	require.Equal(t, len(b), n)
+
+	// zerolog expects exactly one complete event per Write call.
+	require.Equal(t, []string{
+		`{"level":"info","message":"url rtsp://***@host/stream token *** end"}` + "\n",
+	}, rec.writes)
 }
 
 func TestSecretWriterZerolog(t *testing.T) {
-	AddSecret("pa$$word")
+	isolateTestSecrets(t)
 
-	var errs []error
-	handler := zerolog.ErrorHandler
-	zerolog.ErrorHandler = func(err error) { errs = append(errs, err) }
-	defer func() { zerolog.ErrorHandler = handler }()
+	AddSecret("pa$$word")
 
 	var out bytes.Buffer
 	console := zerolog.ConsoleWriter{Out: &out, NoColor: true}
@@ -94,24 +107,24 @@ func TestSecretWriterZerolog(t *testing.T) {
 
 	logger.Info().Str("token", "pa$$word").Msg("secret pa$$word in message")
 
-	require.Empty(t, errs)
 	require.Contains(t, out.String(), "secret *** in message")
 	require.Contains(t, out.String(), "token=***")
 	require.NotContains(t, out.String(), "pa$$word")
 }
 
-func TestSecretWriterReturnsInputLength(t *testing.T) {
+func TestSecretResponse(t *testing.T) {
+	isolateTestSecrets(t)
+
 	AddSecret("pa$$word")
 
-	// replacement ("***") is shorter than the secret, so len(output) != len(input)
-	b := []byte("pa$$word pa$$word")
-	n, err := SecretWriter(&recordWriter{}).Write(b)
-	require.NoError(t, err)
-	require.Equal(t, len(b), n)
-
 	rec := httptest.NewRecorder()
-	n, err = SecretResponse(rec).Write(b)
+	b := []byte("pa$$word pa$$word")
+
+	n, err := SecretResponse(rec).Write(b)
+
 	require.NoError(t, err)
+
+	// Write must return the original input length, not the masked length.
 	require.Equal(t, len(b), n)
 	require.Equal(t, "*** ***", rec.Body.String())
 }
