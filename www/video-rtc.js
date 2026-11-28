@@ -164,12 +164,17 @@ export class VideoRTC extends HTMLElement {
      * https://developer.chrome.com/blog/autoplay/
      */
     play() {
-        this.video.play().catch(() => {
-            if (!this.video.muted) {
+        this.video.play().catch(er => {
+            // The HTML spec requires NotAllowedError when autoplay is blocked.
+            // Some browsers (e.g. older Safari versions) may return AbortError,
+            // which can also indicate interrupted playback or a source change.
+            if (!this.video.muted && er.name === 'NotAllowedError') {
                 this.video.muted = true;
                 this.video.play().catch(er => {
                     console.warn(er);
                 });
+            } else {
+                console.warn(er);
             }
         });
     }
@@ -454,6 +459,10 @@ export class VideoRTC extends HTMLElement {
             const sb = ms.addSourceBuffer(msg.value);
             sb.mode = 'segments'; // segments or sequence
             sb.addEventListener('updateend', () => {
+                // MediaSource was detached (e.g. WebRTC won and replaced video.srcObject).
+                // A closed MediaSource has no attached SourceBuffers.
+                if (ms.readyState === 'closed') return;
+
                 if (!sb.updating && bufLen > 0) {
                     try {
                         const data = buf.slice(0, bufLen);
@@ -521,6 +530,10 @@ export class VideoRTC extends HTMLElement {
                 video2.addEventListener('loadeddata', () => this.onpcvideo(video2), {once: true});
                 video2.srcObject = new MediaStream(tracks);
             } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+                // release the microphone, a new one is requested on reconnect
+                pc.getSenders().forEach(sender => {
+                    if (sender.track) sender.track.stop();
+                });
                 pc.close(); // stop next events
 
                 this.pcState = WebSocket.CLOSED;
@@ -620,6 +633,9 @@ export class VideoRTC extends HTMLElement {
             } else {
                 this.pcState = WebSocket.CLOSED;
                 if (this.pc) {
+                    this.pc.getSenders().forEach(sender => {
+                        if (sender.track) sender.track.stop();
+                    });
                     this.pc.close();
                     this.pc = null;
                 }
@@ -680,7 +696,7 @@ export class VideoRTC extends HTMLElement {
             video2.src = 'data:video/mp4;base64,' + VideoRTC.btoa(data);
         };
 
-        this.send({type: 'mp4', value: this.codecs(this.video.canPlayType)});
+        this.send({type: 'mp4', value: this.codecs(type => this.video.canPlayType(type))});
     }
 
     static btoa(buffer) {

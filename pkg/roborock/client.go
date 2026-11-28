@@ -60,8 +60,7 @@ func (c *Client) Dial() error {
 		return err
 	}
 
-	c.pin = u.Query().Get("pin")
-	if c.pin != "" {		
+	if c.pin = u.Query().Get("pin"); c.pin != "" {		
 		// A 32-char lowercase hex pin is already the MD5 homesec
 		// password (pre-hashed credential); pass it through instead
 		// of hashing it a second time.
