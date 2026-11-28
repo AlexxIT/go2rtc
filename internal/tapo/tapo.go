@@ -27,7 +27,7 @@ func tapoHandler(rawURL string) (core.Producer, error) {
 	}
 	if rawQuery != "" {
 		query := streams.ParseQuery(rawQuery)
-		client.Backchannel = query.Get("backchannel") == "1"
+		client.Backchannel = query.Get("backchannel") != "0"
 		client.Media = query.Get("media")
 	}
 
