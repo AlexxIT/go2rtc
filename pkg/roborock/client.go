@@ -8,15 +8,19 @@ import (
 	"fmt"
 	"net/rpc"
 	"net/url"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
+
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/roborock/iot"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
 	pion "github.com/pion/webrtc/v4"
 )
+
+var preHashedPin = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // Deprecated: should be rewritten to core.Connection
 type Client struct {
@@ -56,16 +60,14 @@ func (c *Client) Dial() error {
 		return err
 	}
 
-	if pin := u.Query().Get("pin"); pin != "" {
-		c.pin = fmt.Sprintf("%x", md5.Sum([]byte(pin)))
-		if err = c.CheckHomesecPassword(); err != nil {
-			// some app versions use another password, so try the pin as is
-			c.pin = pin
-			if c.CheckHomesecPassword() == nil {
-				return nil
-			}
+	if c.pin = u.Query().Get("pin"); c.pin != "" {		
+		// A 32-char lowercase hex pin is already the MD5 homesec
+		// password (pre-hashed credential); pass it through instead
+		// of hashing it a second time.
+		if !preHashedPin.MatchString(c.pin) {
+			c.pin = fmt.Sprintf("%x", md5.Sum([]byte(c.pin)))
 		}
-		return err
+		return c.CheckHomesecPassword()
 	}
 
 	return nil
