@@ -23,15 +23,20 @@ streams:
   camera4: tapo://cloud-password@192.168.1.123?subtype=1 
   # HD stream (default)
   camera5: tapo://cloud-password@192.168.1.123?subtype=0 
+  # second camera channel (for example, the other lens on a dual-lens camera)
+  camera6: tapo://cloud-password@192.168.1.123?channel=1
   # ignore audio and two-way audio
-  camera6: tapo://cloud-password@192.168.1.123#media=video
+  camera7: tapo://cloud-password@192.168.1.123#media=video
   # ignore two-way audio only
-  camera7: tapo://cloud-password@192.168.1.123#backchannel=0
+  camera8: tapo://cloud-password@192.168.1.123#backchannel=0
 ```
+
+`channel` selects the camera channel and defaults to `0`. On dual-lens cameras,
+use `?channel=1` to request the second lens. `subtype` selects the stream
+resolution (`0` for HD, `1` for VGA); it does not select a lens.
 
 - Ignore audio - `#media=video` or ignore video - `#media=audio`
 - Ignore two-way audio API - `#backchannel=0`
-- Like RTSP, any `#` param disables two-way audio unless `#backchannel=1` is set
 - Same params work for `vigi://` sources
 
 ```bash

@@ -13,10 +13,11 @@ import (
 // WriteTo will be locked until Write fails or Close will be called.
 type WriteBuffer struct {
 	io.Writer
-	err   error
-	mu    sync.Mutex
-	wg    sync.WaitGroup
-	state byte
+	err    error
+	mu     sync.Mutex
+	wg     sync.WaitGroup
+	state  byte
+	closed bool
 }
 
 func NewWriteBuffer(wr io.Writer) *WriteBuffer {
@@ -47,12 +48,21 @@ func (w *WriteBuffer) WriteTo(wr io.Writer) (n int64, err error) {
 }
 
 func (w *WriteBuffer) Close() error {
-	if closer, ok := w.Writer.(io.Closer); ok {
-		return closer.Close()
-	}
+	// I'm not sure that's the best solution. This class needs a complete rewrite.
+	// https://github.com/AlexxIT/go2rtc/pull/2339
 	w.mu.Lock()
+	writer := w.Writer
+	closer, _ := writer.(io.Closer)
+	w.closed = true
+	if w.err == nil {
+		w.err = io.ErrClosedPipe
+	}
 	w.done()
 	w.mu.Unlock()
+
+	if closer != nil {
+		return closer.Close()
+	}
 	return nil
 }
 
@@ -76,7 +86,7 @@ const (
 )
 
 func (w *WriteBuffer) add() {
-	if w.state == none {
+	if w.state == none && !w.closed {
 		w.state = start
 		w.wg.Add(1)
 	}

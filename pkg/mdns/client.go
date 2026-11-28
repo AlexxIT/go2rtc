@@ -170,9 +170,7 @@ type Browser struct {
 // Receiver will get multicast responses on senders requests.
 func (b *Browser) ListenMulticastUDP() error {
 	// 1. Collect IPv4 interfaces
-	nets, err := xnet.IPNets(func(ip net.IP) bool {
-		return !xnet.Docker.Contains(ip)
-	})
+	nets, err := xnet.IPNets(nil)
 	if err != nil {
 		return err
 	}
@@ -189,9 +187,12 @@ func (b *Browser) ListenMulticastUDP() error {
 
 	ctx := context.Background()
 
+	bindErrs := []error{errors.New("no interfaces for listen")}
+
 	for _, ipn := range nets {
 		conn, err := lc1.ListenPacket(ctx, "udp4", ipn.IP.String()+":5353") // same port important
 		if err != nil {
+			bindErrs = append(bindErrs, fmt.Errorf("%s: %w", ipn.IP, err))
 			continue
 		}
 		b.Nets = append(b.Nets, ipn)
@@ -199,7 +200,7 @@ func (b *Browser) ListenMulticastUDP() error {
 	}
 
 	if b.Sends == nil {
-		return errors.New("no interfaces for listen")
+		return errors.Join(bindErrs...)
 	}
 
 	// 3. Create receiver
