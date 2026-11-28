@@ -175,8 +175,10 @@ func NewRestClient(auth interface{}, onTokenRefresh func(string)) (*RingApi, err
 	defer cacheMutex.Unlock()
 
 	if cachedClient, ok := clientCache[cacheKey]; ok {
-		// Check if token is not nil and not expired
-		if cachedClient.authToken != nil && time.Now().Before(cachedClient.tokenExpiry) {
+		// Reuse it even with an expired access token: it holds the latest refresh
+		// token, and ensureAuth renews it. Rebuilding from the original source
+		// would send Ring a refresh token it has already rotated.
+		if cachedClient.authConfig != nil {
 			cachedClient.onTokenRefresh = onTokenRefresh
 			return cachedClient, nil
 		}
@@ -320,9 +322,13 @@ func (c *RingApi) GetAuth(twoFactorAuthCode string) (*AuthTokenResponse, error) 
 	expiresIn := time.Duration(authResp.ExpiresIn-60) * time.Second
 	c.tokenExpiry = time.Now().Add(expiresIn)
 
+	oldRefreshToken := c.RefreshToken
 	c.RefreshToken = encodeAuthConfig(c.authConfig)
 	if c.onTokenRefresh != nil {
 		c.onTokenRefresh(c.RefreshToken)
+	}
+	if OnRefreshTokenChange != nil && oldRefreshToken != "" && oldRefreshToken != c.RefreshToken {
+		OnRefreshTokenChange(oldRefreshToken, c.RefreshToken)
 	}
 
 	// Refresh the cached client
@@ -649,7 +655,11 @@ func (c *RingApi) ensureAuth() error {
 	}
 
 	// Refreshn the token in the client
+	oldRefreshToken := c.RefreshToken
 	c.RefreshToken = encodeAuthConfig(c.authConfig)
+	if OnRefreshTokenChange != nil && oldRefreshToken != "" && oldRefreshToken != c.RefreshToken {
+		OnRefreshTokenChange(oldRefreshToken, c.RefreshToken)
+	}
 
 	// Refresh the cached client
 	cacheMutex.Lock()
@@ -690,6 +700,10 @@ func generateHardwareID() string {
 	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
+
+// OnRefreshTokenChange, when set, is called after Ring rotates a refresh token
+// that came from a stream source, so the new one can be saved to the config.
+var OnRefreshTokenChange func(oldToken, newToken string)
 
 func interfaceSlice(slice interface{}) []CameraData {
 	s := reflect.ValueOf(slice)
