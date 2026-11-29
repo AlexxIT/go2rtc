@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
-	"github.com/miekg/dns" // awesome library for parsing mDNS records
 )
 
 const (
@@ -234,13 +234,7 @@ func (b *Browser) ListenMulticastUDP() error {
 }
 
 func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
-	msg := &dns.Msg{
-		Question: []dns.Question{
-			{Name: b.Service, Qtype: dns.TypePTR, Qclass: dns.ClassINET},
-		},
-	}
-
-	query, err := msg.Pack()
+	query, err := packDNSQuery(b.Service)
 	if err != nil {
 		return err
 	}
@@ -270,11 +264,12 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 			break
 		}
 
-		if err = msg.Unpack(b2[:n]); err != nil {
+		msg, unpackErr := unpackDNSMessage(b2[:n])
+		if unpackErr != nil {
 			continue
 		}
 
-		ptr := GetPTR(msg, b.Service)
+		ptr := getPTR(msg, b.Service)
 
 		if _, ok := processed[ptr]; ok {
 			continue
@@ -282,10 +277,8 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 
 		ip := addr.(*net.UDPAddr).IP
 
-		for _, entry := range NewServiceEntries(msg, ip) {
-			if onentry(entry) {
-				return nil
-			}
+		if slices.ContainsFunc(newServiceEntries(msg, ip), onentry) {
+			return nil
 		}
 
 		processed[ptr] = struct{}{}
@@ -304,20 +297,20 @@ func (b *Browser) Close() error {
 	return nil
 }
 
-func GetPTR(msg *dns.Msg, service string) string {
-	for _, record := range msg.Answer {
-		if ptr, ok := record.(*dns.PTR); ok && ptr.Hdr.Name == service {
-			return ptr.Ptr
+func getPTR(msg *dnsMessage, service string) string {
+	for _, record := range msg.answers {
+		if record.typ == dnsTypePTR && record.name == service {
+			return record.ptr
 		}
 	}
 	return ""
 }
 
-func NewServiceEntries(msg *dns.Msg, ip net.IP) (entries []*ServiceEntry) {
-	records := make([]dns.RR, 0, len(msg.Answer)+len(msg.Ns)+len(msg.Extra))
-	records = append(records, msg.Answer...)
-	records = append(records, msg.Ns...)
-	records = append(records, msg.Extra...)
+func newServiceEntries(msg *dnsMessage, ip net.IP) (entries []*ServiceEntry) {
+	records := make([]dnsRecord, 0, len(msg.answers)+len(msg.authority)+len(msg.extra))
+	records = append(records, msg.answers...)
+	records = append(records, msg.authority...)
+	records = append(records, msg.extra...)
 
 	// PTR ptr=SomeName._hap._tcp.local. hdr=_hap._tcp.local.
 	// TXT txt=...                       hdr=SomeName._hap._tcp.local.
@@ -325,25 +318,20 @@ func NewServiceEntries(msg *dns.Msg, ip net.IP) (entries []*ServiceEntry) {
 	// A   a=192.168.1.123               hdr=SomeName.local.
 
 	for _, record := range records {
-		ptr, ok := record.(*dns.PTR)
-		if !ok {
+		if record.typ != dnsTypePTR {
 			continue
 		}
 
 		entry := &ServiceEntry{}
 
-		if i := strings.IndexByte(ptr.Ptr, '.'); i > 0 {
-			entry.Name = strings.ReplaceAll(ptr.Ptr[:i], `\ `, " ")
+		if i := strings.IndexByte(record.ptr, '.'); i > 0 {
+			entry.Name = strings.ReplaceAll(record.ptr[:i], `\ `, " ")
 		}
 
-		var txt *dns.TXT
-		var srv *dns.SRV
-		var a *dns.A
-
-		for _, record = range records {
-			if txt, ok = record.(*dns.TXT); ok && txt.Hdr.Name == ptr.Ptr {
-				entry.Info = make(map[string]string, len(txt.Txt))
-				for _, s := range txt.Txt {
+		for _, related := range records {
+			if related.typ == dnsTypeTXT && related.name == record.ptr {
+				entry.Info = make(map[string]string, len(related.txt))
+				for _, s := range related.txt {
 					k, v, _ := strings.Cut(s, "=")
 					entry.Info[k] = v
 				}
@@ -351,16 +339,16 @@ func NewServiceEntries(msg *dns.Msg, ip net.IP) (entries []*ServiceEntry) {
 			}
 		}
 
-		for _, record = range records {
-			if srv, ok = record.(*dns.SRV); ok && srv.Hdr.Name == ptr.Ptr {
-				entry.Port = srv.Port
+		for _, related := range records {
+			if related.typ == dnsTypeSRV && related.name == record.ptr {
+				entry.Port = related.port
 
-				for _, record = range records {
-					if a, ok = record.(*dns.A); ok && a.Hdr.Name == srv.Target {
+				for _, address := range records {
+					if address.typ == dnsTypeA && address.name == related.target {
 						// device can send multiple IP addresses (ex. Homebridge)
 						// use first IP from the list or same IP from sender
-						if entry.IP == nil || ip.Equal(a.A) {
-							entry.IP = a.A
+						if entry.IP == nil || ip.Equal(address.ip) {
+							entry.IP = address.ip
 						}
 					}
 				}
