@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,8 +25,9 @@ import (
 
 // Model a camera that keeps its stream reserved after the HAP connection closes.
 func TestProducerReleasesHomeKitStream(t *testing.T) {
-	for _, failStart := range []bool{false, true} {
-		t.Run(fmt.Sprint("failStart=", failStart), func(t *testing.T) {
+	for _, mode := range []string{"stop", "failed start", "recovery"} {
+		t.Run(mode, func(t *testing.T) {
+			failStart := mode == "failed start"
 			acc := camera.NewAccessory("test", "camera", "test", "1", "1")
 			service := acc.GetService("110")
 			status := service.GetCharacter(camera.TypeStreamingStatus)
@@ -33,6 +35,9 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 			selected := service.GetCharacter(camera.TypeSelectedStreamConfiguration)
 			var ends atomic.Int32
 			var reserved atomic.Bool
+			var rejectEnd atomic.Bool
+			var mu sync.Mutex
+			var activeID string
 			_, deviceKey, _ := ed25519.GenerateKey(nil)
 			_, clientKey, _ := ed25519.GenerateKey(nil)
 			server := &hap.Server{DeviceID: "test-camera", DevicePrivate: deviceKey}
@@ -73,6 +78,7 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 					}
 					code := http.StatusOK
 					var body any
+					mu.Lock()
 					switch req.URL.Path {
 					case hap.PathAccessories:
 						body = hap.JSONAccessories{Value: []*hap.Accessory{acc}}
@@ -84,6 +90,7 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 						} else {
 							var v hap.JSONCharacters
 							if err = json.NewDecoder(req.Body).Decode(&v); err != nil {
+								mu.Unlock()
 								t.Error(err)
 								return
 							}
@@ -94,20 +101,28 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 								if ch == setup {
 									var offer camera.SetupEndpointsRequest
 									if err = ch.ReadTLV8(&offer); err != nil {
+										mu.Unlock()
 										t.Error(err)
 										return
 									}
 									reserved.Store(true)
+									activeID = offer.SessionID
 									status.Write(camera.StreamingStatus{Status: camera.StreamingStatusInUse})
 									setup.Write(camera.SetupEndpointsResponse{SessionID: offer.SessionID, Address: offer.Address, VideoCrypto: offer.VideoCrypto, AudioCrypto: offer.AudioCrypto, VideoSSRC: 1, AudioSSRC: 2})
 								} else if ch == selected {
 									var config camera.SelectedStreamConfiguration
 									if err = ch.ReadTLV8(&config); err != nil {
+										mu.Unlock()
 										t.Error(err)
 										return
 									}
 									if config.Control.Command == camera.SessionCommandEnd {
 										ends.Add(1)
+										if rejectEnd.Load() || config.Control.SessionID != activeID {
+											code = http.StatusMultiStatus
+											body = hap.JSONCharacters{Value: []hap.JSONCharacter{{AID: 1, IID: ch.IID, Status: -70402}}}
+											continue
+										}
 										reserved.Store(false)
 										status.Write(camera.StreamingStatus{Status: camera.StreamingStatusAvailable})
 									} else if failStart {
@@ -119,6 +134,7 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 					}
 					req.Body.Close()
 					data, _ := json.Marshal(body)
+					mu.Unlock()
 					if code == http.StatusNoContent {
 						data = nil
 					}
@@ -130,6 +146,67 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 			}))
 			defer srv.Close()
 			url := fmt.Sprintf("homekit://%s?device_id=test-camera&device_public=%x&client_id=test-client&client_private=%x", strings.TrimPrefix(srv.URL, "http://"), deviceKey[32:], clientKey)
+			if mode == "recovery" {
+				store := make(testSessionStore)
+				start := func(store testSessionStore) (*Client, error) {
+					h, err := hap.Dial(url)
+					if err != nil {
+						t.Fatal(err)
+					}
+					video := &srtp.Session{Local: &srtp.Endpoint{Addr: "127.0.0.1", Port: 1234}}
+					audio := &srtp.Session{Local: &srtp.Endpoint{Addr: "127.0.0.1", Port: 1234}}
+					stream, err := camera.NewStreamWithState(h, &camera.VideoCodecConfiguration{}, &camera.AudioCodecConfiguration{}, video, audio, 0, store)
+					if err != nil {
+						_ = h.Close()
+						return nil, err
+					}
+					p := &Client{Connection: core.Connection{Transport: h}, hap: h, stream: stream}
+					t.Cleanup(func() { _ = p.Stop() })
+					return p, nil
+				}
+				p, err := start(store)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := start(store); err == nil || ends.Load() != 0 {
+					t.Fatalf("reclaimed a live reservation: err=%v end commands=%d", err, ends.Load())
+				}
+				rejectEnd.Store(true)
+				if err := p.Stop(); err == nil || !reserved.Load() || ends.Load() != 1 {
+					t.Fatalf("expected rejected release: err=%v reserved=%v end commands=%d", err, reserved.Load(), ends.Load())
+				}
+				rejectEnd.Store(false)
+				if _, err := start(make(testSessionStore)); err == nil || ends.Load() != 1 {
+					t.Fatalf("reclaimed an untracked reservation: err=%v end commands=%d", err, ends.Load())
+				}
+
+				mu.Lock()
+				savedSetup, savedSelected := setup.Value, selected.Value
+				_ = setup.Write(camera.SetupEndpointsResponse{SessionID: "foreign-session!"})
+				mu.Unlock()
+				if _, err := start(store); err == nil || ends.Load() != 1 {
+					t.Fatalf("touched a different session: err=%v end commands=%d", err, ends.Load())
+				}
+				mu.Lock()
+				setup.Value = savedSetup
+				_ = selected.Write(camera.SelectedStreamConfiguration{Control: camera.SessionControl{SessionID: "foreign-session!", Command: camera.SessionCommandStart}})
+				mu.Unlock()
+				if _, err := start(store); err == nil || ends.Load() != 1 {
+					t.Fatalf("touched an inconsistent session: err=%v end commands=%d", err, ends.Load())
+				}
+				mu.Lock()
+				selected.Value = savedSelected
+				mu.Unlock()
+
+				p, err = start(store)
+				if err != nil || ends.Load() != 2 {
+					t.Fatalf("failed to recover owned reservation: err=%v end commands=%d", err, ends.Load())
+				}
+				if err := p.Stop(); err != nil || reserved.Load() || ends.Load() != 3 {
+					t.Fatalf("failed to release recovered stream: err=%v reserved=%v end commands=%d", err, reserved.Load(), ends.Load())
+				}
+				return
+			}
 			h, err := hap.Dial(url)
 			if err != nil {
 				t.Fatal(err)
@@ -164,3 +241,32 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 		})
 	}
 }
+
+type testSessionStore map[string]*testSessionLock
+
+func (s testSessionStore) TryLockSession(key string) (camera.SessionLock, bool) {
+	lock := s[key]
+	if lock == nil {
+		lock = &testSessionLock{}
+		s[key] = lock
+	}
+	if lock.held {
+		return nil, true
+	}
+	lock.held = true
+	return lock, false
+}
+
+type testSessionLock struct {
+	id   string
+	held bool
+}
+
+func (l *testSessionLock) Owns(id string) bool { return l.id == id }
+
+func (l *testSessionLock) Save(id string) error {
+	l.id = id
+	return nil
+}
+
+func (l *testSessionLock) Close() { l.held = false }
