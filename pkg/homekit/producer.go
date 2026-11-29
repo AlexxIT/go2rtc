@@ -25,12 +25,10 @@ type Client struct {
 	videoConfig camera.SupportedVideoStreamConfiguration
 	audioConfig camera.SupportedAudioStreamConfiguration
 
-	videoSession *srtp.Session
-	audioSession *srtp.Session
-
-	stream  *camera.Stream
-	mu      sync.Mutex
-	stopped bool
+	mu       sync.Mutex
+	done     chan struct{}
+	stream   *camera.Stream
+	sessions [2]*srtp.Session
 
 	MaxWidth  int `json:"-"`
 	MaxHeight int `json:"-"`
@@ -132,97 +130,111 @@ func (c *Client) GetMedias() []*core.Media {
 }
 
 func (c *Client) Start() error {
-	if c.Receivers == nil {
+	c.mu.Lock()
+	if c.done != nil {
+		c.mu.Unlock()
+		select {
+		case <-c.done:
+			return net.ErrClosed
+		default:
+			return errors.New("homekit: producer already started")
+		}
+	}
+	if len(c.Receivers) == 0 {
+		c.mu.Unlock()
 		return errors.New("producer without tracks")
 	}
+	c.done = make(chan struct{})
+	c.mu.Unlock()
 
 	if c.Receivers[0].Codec.Name == core.CodecJPEG {
 		return c.startMJPEG()
 	}
 
-	c.mu.Lock()
-	if c.stopped {
-		c.mu.Unlock()
-		return net.ErrClosed
-	}
+	return c.startRTP()
+}
 
+func (c *Client) startRTP() error {
 	videoTrack := c.trackByKind(core.KindVideo)
-	videoCodec := trackToVideo(videoTrack, &c.videoConfig.Codecs[0], c.MaxWidth, c.MaxHeight)
-
 	audioTrack := c.trackByKind(core.KindAudio)
+	videoCodec := trackToVideo(videoTrack, &c.videoConfig.Codecs[0], c.MaxWidth, c.MaxHeight)
 	audioCodec := trackToAudio(audioTrack, &c.audioConfig.Codecs[0])
+	video := &srtp.Session{Local: c.srtpEndpoint()}
+	audio := &srtp.Session{Local: c.srtpEndpoint()}
 
-	c.videoSession = &srtp.Session{Local: c.srtpEndpoint()}
-	c.audioSession = &srtp.Session{Local: c.srtpEndpoint()}
-
-	var err error
 	_ = c.hap.Conn.SetDeadline(time.Now().Add(hap.ConnDeadline))
-	c.stream, err = camera.NewStreamWithState(c.hap, videoCodec, audioCodec, c.videoSession, c.audioSession, c.Bitrate, c.SessionStore)
+	stream, err := camera.NewStreamWithState(c.hap, videoCodec, audioCodec, video, audio, c.Bitrate, c.SessionStore)
 	_ = c.hap.Conn.SetDeadline(time.Time{})
 	if err != nil {
-		c.mu.Unlock()
 		return err
 	}
 
-	c.srtp.AddSession(c.videoSession)
-	c.srtp.AddSession(c.audioSession)
-
 	deadline := time.NewTimer(core.ConnDeadline)
-
+	defer deadline.Stop()
 	if videoTrack != nil {
-		c.videoSession.OnReadRTP = func(packet *rtp.Packet) {
+		video.OnReadRTP = func(packet *rtp.Packet) {
 			deadline.Reset(core.ConnDeadline)
 			videoTrack.WriteRTP(packet)
 			c.Recv += len(packet.Payload)
 		}
-
-		if audioTrack != nil {
-			c.audioSession.OnReadRTP = func(packet *rtp.Packet) {
-				audioTrack.WriteRTP(packet)
-				c.Recv += len(packet.Payload)
+	}
+	if audioTrack != nil {
+		audio.OnReadRTP = timekeeper(func(packet *rtp.Packet) {
+			if videoTrack == nil {
+				deadline.Reset(core.ConnDeadline)
 			}
-		}
-	} else {
-		c.audioSession.OnReadRTP = func(packet *rtp.Packet) {
-			deadline.Reset(core.ConnDeadline)
 			audioTrack.WriteRTP(packet)
 			c.Recv += len(packet.Payload)
-		}
+		})
 	}
 
-	if c.audioSession.OnReadRTP != nil {
-		c.audioSession.OnReadRTP = timekeeper(c.audioSession.OnReadRTP)
+	c.mu.Lock()
+	select {
+	case <-c.done:
+		c.mu.Unlock()
+		_ = stream.Close()
+		return net.ErrClosed
+	default:
 	}
 
+	// Install the callbacks before making the sessions visible to SRTP.
+	c.stream = stream
+	c.sessions = [2]*srtp.Session{video, audio}
+	c.srtp.AddSession(video)
+	c.srtp.AddSession(audio)
 	c.mu.Unlock()
 
-	<-deadline.C
-
+	select {
+	case <-c.done:
+	case <-deadline.C:
+	}
 	return nil
 }
 
 func (c *Client) Stop() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.stopped {
+	if c.done == nil {
+		c.done = make(chan struct{})
+	}
+	select {
+	case <-c.done:
+		c.mu.Unlock()
 		return nil
+	default:
+		close(c.done)
 	}
-	c.stopped = true
+	stream, sessions := c.stream, c.sessions
+	c.mu.Unlock()
 
-	var err error
-	if c.stream != nil {
-		// End the camera session before closing HAP; some cameras keep it reserved otherwise.
-		err = c.stream.Close()
+	// An unfinished HAP setup or an MJPEG request is interrupted if the
+	// transport closes. An established stream gets a chance to end first.
+	if stream == nil {
+		return c.Connection.Stop()
 	}
-
-	if c.videoSession != nil && c.videoSession.Remote != nil {
-		c.srtp.DelSession(c.videoSession)
+	for _, session := range sessions {
+		c.srtp.DelSession(session)
 	}
-	if c.audioSession != nil && c.audioSession.Remote != nil {
-		c.srtp.DelSession(c.audioSession)
-	}
-
-	return errors.Join(err, c.Connection.Stop())
+	return errors.Join(stream.Close(), c.Connection.Stop())
 }
 
 func (c *Client) trackByKind(kind string) *core.Receiver {
@@ -238,9 +250,19 @@ func (c *Client) startMJPEG() error {
 	receiver := c.Receivers[0]
 
 	for {
+		select {
+		case <-c.done:
+			return nil
+		default:
+		}
 		b, err := c.hap.GetImage(1920, 1080)
 		if err != nil {
-			return err
+			select {
+			case <-c.done:
+				return nil
+			default:
+				return err
+			}
 		}
 
 		c.Recv += len(b)

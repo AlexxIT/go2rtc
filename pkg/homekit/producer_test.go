@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,11 +20,12 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/hap"
 	"github.com/AlexxIT/go2rtc/pkg/hap/camera"
 	"github.com/AlexxIT/go2rtc/pkg/srtp"
+	"github.com/stretchr/testify/require"
 )
 
 // Model a camera that keeps its stream reserved after the HAP connection closes.
 func TestProducerReleasesHomeKitStream(t *testing.T) {
-	for _, mode := range []string{"stop", "failed start", "recovery"} {
+	for _, mode := range []string{"stop", "failed start", "stop during setup", "mjpeg", "recovery"} {
 		t.Run(mode, func(t *testing.T) {
 			failStart := mode == "failed start"
 			acc := camera.NewAccessory("test", "camera", "test", "1", "1")
@@ -38,6 +38,8 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 			var rejectEnd atomic.Bool
 			var mu sync.Mutex
 			var activeID string
+			requested := make(chan struct{})
+			unblock := make(chan struct{}, 1)
 			_, deviceKey, _ := ed25519.GenerateKey(nil)
 			_, clientKey, _ := ed25519.GenerateKey(nil)
 			server := &hap.Server{DeviceID: "test-camera", DevicePrivate: deviceKey}
@@ -80,6 +82,11 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 					var body any
 					mu.Lock()
 					switch req.URL.Path {
+					case hap.PathResource:
+						mu.Unlock()
+						close(requested)
+						<-unblock
+						return
 					case hap.PathAccessories:
 						body = hap.JSONAccessories{Value: []*hap.Accessory{acc}}
 					case hap.PathCharacteristics:
@@ -109,6 +116,12 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 									activeID = offer.SessionID
 									status.Write(camera.StreamingStatus{Status: camera.StreamingStatusInUse})
 									setup.Write(camera.SetupEndpointsResponse{SessionID: offer.SessionID, Address: offer.Address, VideoCrypto: offer.VideoCrypto, AudioCrypto: offer.AudioCrypto, VideoSSRC: 1, AudioSSRC: 2})
+									if mode == "stop during setup" {
+										mu.Unlock()
+										close(requested)
+										<-unblock
+										return
+									}
 								} else if ch == selected {
 									var config camera.SelectedStreamConfiguration
 									if err = ch.ReadTLV8(&config); err != nil {
@@ -117,6 +130,10 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 										return
 									}
 									if config.Control.Command == camera.SessionCommandEnd {
+										if mode == "stop" {
+											close(requested)
+											<-unblock
+										}
 										ends.Add(1)
 										if rejectEnd.Load() || config.Control.SessionID != activeID {
 											code = http.StatusMultiStatus
@@ -145,6 +162,7 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
+			defer close(unblock)
 			url := fmt.Sprintf("homekit://%s?device_id=test-camera&device_public=%x&client_id=test-client&client_private=%x", strings.TrimPrefix(srv.URL, "http://"), deviceKey[32:], clientKey)
 			if mode == "recovery" {
 				store := make(testSessionStore)
@@ -207,6 +225,65 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 				}
 				return
 			}
+			if mode == "stop" || mode == "stop during setup" || mode == "mjpeg" {
+				udp := srtp.NewServer("127.0.0.1:0")
+				client, err := Dial(url, udp)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = client.Stop() })
+				medias := client.GetMedias()
+				require.NotEmpty(t, medias)
+				media := medias[0]
+				if mode == "mjpeg" {
+					media = medias[len(medias)-1]
+				}
+				_, err = client.GetTrack(media, media.Codecs[0])
+				require.NoError(t, err)
+
+				waitForRequest := func() {
+					t.Helper()
+					select {
+					case <-requested:
+					case <-time.After(time.Second):
+						t.Fatal("camera did not receive the request")
+					}
+				}
+				running := make(chan error, 1)
+				go func() { running <- client.Start() }()
+				if mode == "stop" {
+					require.Eventually(t, func() bool { return udp.GetSession(1) != nil }, time.Second, time.Millisecond)
+				} else {
+					waitForRequest()
+				}
+				stopped := make(chan error, 1)
+				go func() { stopped <- client.Stop() }()
+				select {
+				case err := <-running:
+					if mode == "stop during setup" {
+						require.ErrorIs(t, err, net.ErrClosed)
+					} else {
+						require.NoError(t, err)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("Stop did not unblock Start")
+				}
+				if mode == "stop" {
+					// Start must return even while the camera hasn't
+					// acknowledged the end command.
+					waitForRequest()
+				}
+				unblock <- struct{}{}
+				require.NoError(t, <-stopped)
+				require.NoError(t, client.Stop())
+				require.ErrorIs(t, client.Start(), net.ErrClosed)
+				require.Nil(t, udp.GetSession(1))
+				require.Nil(t, udp.GetSession(2))
+				if mode == "stop" {
+					require.EqualValues(t, 1, ends.Load())
+					require.False(t, reserved.Load())
+				}
+				return
+			}
+
 			h, err := hap.Dial(url)
 			if err != nil {
 				t.Fatal(err)
@@ -214,27 +291,8 @@ func TestProducerReleasesHomeKitStream(t *testing.T) {
 			defer h.Close()
 			video := &srtp.Session{Local: &srtp.Endpoint{Addr: "127.0.0.1", Port: 1234}}
 			audio := &srtp.Session{Local: &srtp.Endpoint{Addr: "127.0.0.1", Port: 1234}}
-			stream, err := camera.NewStream(h, &camera.VideoCodecConfiguration{}, &camera.AudioCodecConfiguration{}, video, audio, 0)
-			if failStart {
-				if err == nil {
-					t.Fatal("expected failed start")
-				}
-			} else {
-				if err != nil {
-					t.Fatal(err)
-				}
-				c := &Client{Connection: core.Connection{Transport: h}, hap: h, stream: stream}
-				if err = c.Stop(); err != nil {
-					t.Fatal(err)
-				}
-				if err = c.Stop(); err != nil {
-					t.Fatal(err)
-				}
-				c.Receivers = []*core.Receiver{core.NewReceiver(&core.Media{Kind: core.KindVideo}, &core.Codec{Name: core.CodecH264})}
-				if err = c.Start(); !errors.Is(err, net.ErrClosed) {
-					t.Fatalf("start after stop: %v", err)
-				}
-			}
+			_, err = camera.NewStream(h, &camera.VideoCodecConfiguration{}, &camera.AudioCodecConfiguration{}, video, audio, 0)
+			require.Error(t, err, "expected failed start")
 			if reserved.Load() || ends.Load() != 1 {
 				t.Fatalf("camera slot leaked: reserved=%v end commands=%d", reserved.Load(), ends.Load())
 			}
