@@ -30,6 +30,7 @@ class VideoStream extends VideoRTC {
         video-stream {
             position: relative;
         }
+        /*noinspection CssInvalidPseudoSelector*/
         video-stream video.mse::-webkit-media-controls-timeline {
             display: none;
         }

@@ -60,7 +60,7 @@ export class VideoRTC extends HTMLElement {
 
         /**
          * [config] Run stream only when browser page on the screen. Stop when user change browser
-         * tab or minimise browser windows.
+         * tab or minimize browser windows.
          * @type {boolean}
          */
         this.visibilityCheck = true;
@@ -253,7 +253,7 @@ export class VideoRTC extends HTMLElement {
 
         this.appendChild(this.video);
 
-        this.video.addEventListener('error', ev => {
+        this.video.addEventListener('error', () => {
             const err = this.video.error;
             // https://developer.mozilla.org/en-US/docs/Web/API/MediaError/code
             const MEDIA_ERRORS = {
@@ -759,10 +759,10 @@ class MSEPlayer {
             } catch (e) {
                 if (e.name !== 'QuotaExceededError') throw e;
 
-                // Try freeing space behind the playhead. Leave a five-second
-                // margin because removal can extend to the next keyframe.
+                // Keep the same history margin as normal trimming, because
+                // removal can extend to the next keyframe.
                 const ranges = sb.buffered;
-                const cutoff = this.video.currentTime - 5;
+                const cutoff = this.video.currentTime - 15;
                 if (!ranges.length || cutoff <= ranges.start(0)) throw e;
 
                 // Removal is asynchronous. Retry from its updateend event.
@@ -794,7 +794,12 @@ class MSEPlayer {
         };
 
         // Asynchronous parser errors also require a fresh MSE session.
-        sb.addEventListener('error', () => this.onError('MSE SourceBuffer error'));
+        sb.addEventListener('error', () => {
+            // The MediaSource may already be closed after a parser error.
+            if (this.isActive() && this.isCurrent(ondata)) {
+                this.onError('MSE SourceBuffer error');
+            }
+        });
         // Both appendBuffer() and remove() finish with updateend.
         sb.addEventListener('updateend', () => {
             // Another mode can replace the WebSocket data handler before updateend.
@@ -833,6 +838,18 @@ class MSEPlayer {
             }
         });
 
+        // Simulate limited network bandwidth for testing.
+        // const handler = ondata;
+        // const bandwidth = 2 * 1024 * 1024; // bytes per second
+        // let nextTime = performance.now();
+        //
+        // ondata = data => {
+        //     const now = performance.now();
+        //     nextTime = Math.max(now, nextTime);
+        //     nextTime += data.byteLength / bandwidth * 1000;
+        //     setTimeout(() => handler(data), nextTime - now);
+        // };
+
         return ondata;
     }
 
@@ -865,11 +882,20 @@ class MSEPlayer {
             if (video.currentTime < ranges.end(i)) break;
         }
 
-        // WebKit may stutter if playbackRate changes.
-        if (this.webkit) return;
+        const gap = end - video.currentTime;
 
-        // Catch up gently when over one second behind.
-        const rate = end - video.currentTime > 1 ? 1.2 : 1;
-        if (video.playbackRate !== rate) video.playbackRate = rate;
+        // WebKit may stutter if playbackRate changes. Seek only when far behind.
+        if (this.webkit) {
+            if (gap > 5) {
+                video.currentTime = Math.max(ranges.start(ranges.length - 1), end - 1);
+            }
+            return;
+        }
+
+        if (gap > 2) {
+            video.playbackRate = 1.1;
+        } else if (gap < 1) {
+            video.playbackRate = 1;
+        }
     }
 }
