@@ -35,7 +35,8 @@ func Version() (string, error) {
 		verFF = "?"
 	}
 
-	// better to compare libavformat, because nightly/master builds
+	// FFmpeg 5.0 changed the meaning of the RTSP -timeout option:
+	// older versions use -stimeout for socket I/O timeout.
 	if verAV != "" && verAV < ffmpeg.Version50 {
 		verErr = errors.New("ffmpeg: unsupported version: " + verFF)
 	}
