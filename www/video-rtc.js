@@ -447,10 +447,10 @@ export class VideoRTC extends HTMLElement {
             console.warn(e);
             ws.close();
         };
-        const mse = new MSEPlayer(this.video, {
+        const mse = new VideoMSE(this.video, {
             isActive: active,
             isCurrent: handler => this.ondata === handler,
-            onOpen: isTypeSupported => this.send({type: 'mse', value: this.codecs(isTypeSupported)}),
+            onOpen: () => this.send({type: 'mse', value: this.codecs(VideoMSE.isTypeSupported)}),
             onError: fail,
         });
 
@@ -464,7 +464,8 @@ export class VideoRTC extends HTMLElement {
             this.mseCodecs = msg.value;
 
             try {
-                this.ondata = mse.createDataHandler(msg.value);
+                mse.addSourceBuffer(msg.value);
+                this.ondata = mse.appendBuffer;
             } catch (e) {
                 fail(e);
             }
@@ -679,42 +680,60 @@ export class VideoRTC extends HTMLElement {
     }
 }
 
-class MSEPlayer {
+class VideoMSE {
+    /**
+     * Check whether the current browser supports a MIME type for MSE.
+     * @param {string} mimeType
+     * @returns {boolean}
+     */
+    static isTypeSupported(mimeType) {
+        return (window.ManagedMediaSource || window.MediaSource).isTypeSupported(mimeType);
+    }
+
     /**
      * @param {HTMLVideoElement} video
      * @param {object} callbacks
      * @param {() => boolean} callbacks.isActive
      * @param {(handler: (data: ArrayBuffer) => void) => boolean} callbacks.isCurrent
-     * @param {(isTypeSupported: (mimeType: string) => boolean) => void} callbacks.onOpen
+     * @param {() => void} callbacks.onOpen
      * @param {(error: unknown) => void} callbacks.onError
+     * @param {number} [callbacks.maxPendingBytes=8388608]
      */
-    constructor(video, {isActive, isCurrent, onOpen, onError}) {
+    constructor(video, {isActive, isCurrent, onOpen, onError, maxPendingBytes = 8 * 1024 * 1024}) {
         this.video = video;
         this.isActive = isActive;
         this.isCurrent = isCurrent;
         this.onError = onError;
+
+        this.sourceBuffer = null;
+        this.pending = [];
+        this.pendingBytes = 0;
+        this.maxPendingBytes = maxPendingBytes;
+        this.retry = null;
+
+        // ondata calls this as a plain function, so keep `this` bound to MSEPlayer.
+        this.appendBuffer = this.appendBuffer.bind(this);
 
         const ua = window.navigator.userAgent;
         this.webkit = /AppleWebKit/.test(ua) && !/(Chrome|Chromium|Edg|OPR)\//.test(ua);
 
         /** @type {MediaSource} */
         let ms;
+
         if ('ManagedMediaSource' in window) {
-            const MediaSourceClass = window.ManagedMediaSource;
-            ms = new MediaSourceClass();
+            ms = new window.ManagedMediaSource();
             ms.addEventListener('sourceopen', () => {
-                if (isActive()) onOpen(MediaSourceClass.isTypeSupported);
+                if (isActive()) onOpen();
             }, {once: true});
 
             video.disableRemotePlayback = true;
             video.srcObject = ms;
         } else {
-            const MediaSourceClass = window.MediaSource;
-            ms = new MediaSourceClass();
+            ms = new window.MediaSource();
             const url = URL.createObjectURL(ms);
             ms.addEventListener('sourceopen', () => {
                 URL.revokeObjectURL(url);
-                if (isActive()) onOpen(MediaSourceClass.isTypeSupported);
+                if (isActive()) onOpen();
             }, {once: true});
 
             video.src = url;
@@ -722,7 +741,8 @@ class MSEPlayer {
         }
 
         this.mediaSource = ms;
-        if (!this.webkit) video.playbackRate = 1;
+
+        video.playbackRate = 1;
     }
 
     get isOpen() {
@@ -730,131 +750,120 @@ class MSEPlayer {
     }
 
     /**
+     * Add a source buffer for the negotiated stream MIME type.
      * @param {string} mimeType
-     * @returns {(data: ArrayBuffer) => void}
+     * @returns {SourceBuffer}
      */
-    createDataHandler(mimeType) {
+    addSourceBuffer(mimeType) {
         const sb = this.mediaSource.addSourceBuffer(mimeType);
         // In segments mode, MSE uses timestamps from the fMP4 fragments.
         sb.mode = 'segments';
+        this.sourceBuffer = sb;
 
         // Safari's native controls show a live label for an unbounded stream.
         if (this.webkit) this.mediaSource.duration = Infinity;
 
-        const active = () => this.isActive() && this.isOpen;
-        // Keep incoming WebSocket buffers in arrival order while an append or
-        // removal is pending. The byte limit applies to this queue.
-        const maxPendingBytes = 8 * 1024 * 1024;
-        /** @type {ArrayBuffer[]} */
-        let pending = [];
-        let pendingBytes = 0;
-        // Keep the rejected append separately so it can run first after eviction.
-        /** @type {ArrayBuffer|Uint8Array|null} */
-        let retry = null;
-
-        /** @param {ArrayBuffer|Uint8Array} data */
-        const append = data => {
-            try {
-                sb.appendBuffer(data);
-            } catch (e) {
-                if (e.name !== 'QuotaExceededError') throw e;
-
-                // Keep the same history margin as normal trimming, because
-                // removal can extend to the next keyframe.
-                const ranges = sb.buffered;
-                const cutoff = this.video.currentTime - 15;
-                if (!ranges.length || cutoff <= ranges.start(0)) throw e;
-
-                // Removal is asynchronous. Retry from its updateend event.
-                sb.remove(0, cutoff);
-                retry = data;
-            }
-        };
-
-        /** @param {ArrayBuffer} data */
-        const ondata = data => {
-            if (!active() || !data.byteLength) return;
-
-            // SourceBuffer operations are asynchronous and cannot overlap.
-            if (!sb.updating && !retry && !pending.length) {
-                try {
-                    append(data);
-                } catch (e) {
-                    this.onError(e);
-                }
-                return;
-            }
-
-            if (pendingBytes + data.byteLength > maxPendingBytes) {
-                this.onError('MSE pending fragment limit exceeded');
-                return;
-            }
-            pending.push(data);
-            pendingBytes += data.byteLength;
-        };
-
         // Asynchronous parser errors also require a fresh MSE session.
         sb.addEventListener('error', () => {
             // The MediaSource may already be closed after a parser error.
-            if (this.isActive() && this.isCurrent(ondata)) {
+            if (this.isActive() && this.isCurrent(this.appendBuffer)) {
                 this.onError('MSE SourceBuffer error');
             }
         });
+
         // Both appendBuffer() and remove() finish with updateend.
         sb.addEventListener('updateend', () => {
             // Another mode can replace the WebSocket data handler before updateend.
-            if (!active() || sb.updating || !this.isCurrent(ondata)) return;
+            if (!this.isActive() || !this.isOpen || sb.updating || !this.isCurrent(this.appendBuffer)) return;
 
             try {
-                if (retry) {
-                    const data = retry;
-                    retry = null;
+                if (this.retry) {
+                    const data = this.retry;
+                    this.retry = null;
                     // Retry directly. The outer catch reconnects if it fails.
                     sb.appendBuffer(data);
                     return;
                 }
 
-                this.updatePlayback(sb);
-                if (sb.updating || !pending.length) return;
+                this.updatePlayback();
+
+                if (sb.updating || !this.pending.length) return;
 
                 // Batch queued fragments in one append, reusing the original
                 // WebSocket buffer when there is only one.
                 /** @type {ArrayBuffer|Uint8Array} */
-                let data = pending[0];
-                if (pending.length > 1) {
-                    data = new Uint8Array(pendingBytes);
+                let data = this.pending[0];
+                if (this.pending.length > 1) {
+                    data = new Uint8Array(this.pendingBytes);
                     let offset = 0;
-                    for (const fragment of pending) {
+                    for (const fragment of this.pending) {
                         data.set(new Uint8Array(fragment), offset);
                         offset += fragment.byteLength;
                     }
                 }
 
-                pending = [];
-                pendingBytes = 0;
-                append(data);
+                this.pending = [];
+                this.pendingBytes = 0;
+                this.append(data);
             } catch (e) {
                 this.onError(e);
             }
         });
 
-        // Simulate limited network bandwidth for testing.
-        // const handler = ondata;
-        // const bandwidth = 2 * 1024 * 1024; // bytes per second
-        // let nextTime = performance.now();
-        //
-        // ondata = data => {
-        //     const now = performance.now();
-        //     nextTime = Math.max(now, nextTime);
-        //     nextTime += data.byteLength / bandwidth * 1000;
-        //     setTimeout(() => handler(data), nextTime - now);
-        // };
-
-        return ondata;
+        return sb;
     }
 
-    /** @param {SourceBuffer} sb */
-    updatePlayback(sb) {
+    /**
+     * Append data to the source buffer for the negotiated stream.
+     * @param {ArrayBuffer|Uint8Array} data
+     */
+    appendBuffer(data) {
+        const sb = this.sourceBuffer;
+        if (!sb) throw new Error('MSE SourceBuffer is not set');
+
+        if (!this.isActive() || !this.isOpen || !data.byteLength) return;
+
+        // SourceBuffer operations are asynchronous and cannot overlap.
+        if (!sb.updating && !this.retry && !this.pending.length) {
+            try {
+                this.append(data);
+            } catch (e) {
+                this.onError(e);
+            }
+            return;
+        }
+
+        if (this.pendingBytes + data.byteLength > this.maxPendingBytes) {
+            this.onError('MSE pending fragment limit exceeded');
+            return;
+        }
+
+        this.pending.push(data);
+        this.pendingBytes += data.byteLength;
+    }
+
+    /** @param {ArrayBuffer|Uint8Array} data */
+    append(data) {
+        const sb = this.sourceBuffer;
+        try {
+            sb.appendBuffer(data);
+        } catch (e) {
+            if (e.name !== 'QuotaExceededError') throw e;
+
+            // Keep the same history margin as normal trimming, because
+            // removal can extend to the next keyframe.
+            const ranges = sb.buffered;
+            const cutoff = this.video.currentTime - 15;
+            if (!ranges.length || cutoff <= ranges.start(0)) throw e;
+
+            // Removal is asynchronous. Retry from its updateend event.
+            sb.remove(0, cutoff);
+            this.retry = data;
+        }
+    }
+
+    updatePlayback() {
+        const sb = this.sourceBuffer;
         const ranges = sb.buffered;
         if (!ranges.length) return;
 
