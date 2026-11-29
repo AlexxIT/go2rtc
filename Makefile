@@ -33,11 +33,11 @@ build_$(1):
 endef
 
 $(eval $(call BUILD_BIN,linux_amd64,linux,amd64,,go2rtc_linux_amd64))
-$(eval $(call BUILD_BIN,linux_386,linux,386,,go2rtc_linux_i386))
+$(eval $(call BUILD_BIN,linux_386,linux,386,,go2rtc_linux_386))
 $(eval $(call BUILD_BIN,linux_arm64,linux,arm64,,go2rtc_linux_arm64))
 $(eval $(call BUILD_BIN,linux_armv7,linux,arm,7,go2rtc_linux_arm))
 $(eval $(call BUILD_BIN,linux_armv6,linux,arm,6,go2rtc_linux_armv6))
-$(eval $(call BUILD_BIN,linux_mipsle,linux,mipsle,,go2rtc_linux_mipsel))
+$(eval $(call BUILD_BIN,linux_mipsle,linux,mipsle,,go2rtc_linux_mipsle))
 $(eval $(call BUILD_BIN,linux_riscv64,linux,riscv64,,go2rtc_linux_riscv64))
 
 $(eval $(call BUILD_BIN,windows_amd64,windows,amd64,,go2rtc_windows_amd64.exe))
@@ -55,18 +55,33 @@ build_all: $(PLATFORM_TARGETS)
 # Use UPX where it is well supported.
 # Use tar.gz to preserve file permissions after extraction.
 build_release: build_all
-	upx --best --lzma go2rtc_linux_amd64
-	upx --best --lzma go2rtc_linux_i386
-	upx --best --lzma go2rtc_linux_arm64
-	upx --best --lzma go2rtc_linux_arm
-	upx --best --lzma go2rtc_linux_armv6
-	upx --best --lzma go2rtc_linux_mipsel
-	zip -9 --move go2rtc_win64.zip go2rtc_windows_amd64.exe
-	zip -9 --move go2rtc_win32.zip go2rtc_windows_386.exe
-	zip -9 --move go2rtc_win_arm64.zip go2rtc_windows_arm64.exe
+	# Pack this to UPX later
+	tar --mode=755 -czf go2rtc_linux_amd64.tar.gz go2rtc_linux_amd64
+	tar --mode=755 -czf go2rtc_linux_386.tar.gz go2rtc_linux_386
+	tar --mode=755 -czf go2rtc_linux_arm64.tar.gz go2rtc_linux_arm64
+	tar --mode=755 -czf go2rtc_linux_arm.tar.gz go2rtc_linux_arm
+	tar --mode=755 -czf go2rtc_linux_armv6.tar.gz go2rtc_linux_armv6
+	tar --mode=755 -czf go2rtc_linux_mipsle.tar.gz go2rtc_linux_mipsle
+
+	# Can't pack this to UPX
+	tar --mode=755 --remove-files -czf go2rtc_linux_riscv64.tar.gz go2rtc_linux_riscv64
 	tar --mode=755 --remove-files -czf go2rtc_darwin_amd64.tar.gz go2rtc_darwin_amd64
 	tar --mode=755 --remove-files -czf go2rtc_darwin_arm64.tar.gz go2rtc_darwin_arm64
 	tar --mode=755 --remove-files -czf go2rtc_freebsd_amd64.tar.gz go2rtc_freebsd_amd64
 	tar --mode=755 --remove-files -czf go2rtc_freebsd_arm64.tar.gz go2rtc_freebsd_arm64
 	tar --mode=755 --remove-files -czf go2rtc_freebsd_riscv64.tar.gz go2rtc_freebsd_riscv64
-	tar --mode=755 --remove-files -czf go2rtc_linux_riscv64.tar.gz go2rtc_linux_riscv64
+
+	# Backward compatibility
+	upx --best --lzma go2rtc_linux_amd64
+	upx --best --lzma go2rtc_linux_386
+	upx --best --lzma go2rtc_linux_arm64
+	upx --best --lzma go2rtc_linux_arm
+	upx --best --lzma go2rtc_linux_armv6
+	upx --best --lzma go2rtc_linux_mipsle
+
+	mv go2rtc_linux_386 go2rtc_linux_i386
+	mv go2rtc_linux_mipsle go2rtc_linux_mipsel
+
+	zip -9 --move go2rtc_win64.zip go2rtc_windows_amd64.exe
+	zip -9 --move go2rtc_win32.zip go2rtc_windows_386.exe
+	zip -9 --move go2rtc_win_arm64.zip go2rtc_windows_arm64.exe
