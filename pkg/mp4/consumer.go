@@ -1,7 +1,6 @@
 package mp4
 
 import (
-	"context"
 	"errors"
 	"io"
 	"sync"
@@ -20,9 +19,6 @@ type Consumer struct {
 	muxer *Muxer
 	mu    sync.Mutex
 	start bool
-
-	waitH264Config bool
-	initReady      chan struct{}
 
 	Rotate int `json:"-"`
 	ScaleX int `json:"-"`
@@ -64,13 +60,6 @@ func NewConsumer(medias []*core.Media) *Consumer {
 	}
 }
 
-func NewMSEConsumer(medias []*core.Media) *Consumer {
-	c := NewConsumer(medias)
-	c.FormatName = "mse/fmp4"
-	c.waitH264Config = true
-	return c
-}
-
 func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver) error {
 	trackID := byte(len(c.Senders))
 
@@ -79,42 +68,21 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 
 	switch track.Codec.Name {
 	case core.CodecH264:
-		var initReady chan struct{}
-		if c.waitH264Config {
-			sps, pps := h264.GetParameterSet(codec.FmtpLine)
-			if len(sps) == 0 || len(pps) == 0 {
-				initReady = make(chan struct{})
-				c.initReady = initReady
-			}
-		}
-
 		handler.Handler = func(packet *rtp.Packet) {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-
 			if !c.start {
 				if !h264.IsKeyframe(packet.Payload) {
 					return
 				}
-				if initReady != nil {
-					// Some sources (including HomeKit) send SPS/PPS in-band only.
-					// Use those values in avcC so Safari can decode the first sample.
-					fmtp := h264.AVCCToCodec(packet.Payload).FmtpLine
-					sps, pps := h264.GetParameterSet(fmtp)
-					if len(sps) >= 4 && len(pps) != 0 {
-						configured := codec.Clone()
-						configured.FmtpLine = fmtp
-						c.muxer.codecs[trackID] = configured
-					}
-					close(initReady)
-				}
 				c.start = true
 			}
 
+			// important to use Mutex because right fragment order
+			c.mu.Lock()
 			b := c.muxer.GetPayload(trackID, packet)
 			if n, err := c.wr.Write(b); err == nil {
 				c.Send += n
 			}
+			c.mu.Unlock()
 		}
 
 		if track.Codec.IsRTP() {
@@ -125,10 +93,6 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 
 	case core.CodecH265:
 		handler.Handler = func(packet *rtp.Packet) {
-			// Keep initialization and fragment writes in track order.
-			c.mu.Lock()
-			defer c.mu.Unlock()
-
 			if !c.start {
 				if !h265.IsKeyframe(packet.Payload) {
 					return
@@ -136,10 +100,13 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 				c.start = true
 			}
 
+			// important to use Mutex because right fragment order
+			c.mu.Lock()
 			b := c.muxer.GetPayload(trackID, packet)
 			if n, err := c.wr.Write(b); err == nil {
 				c.Send += n
 			}
+			c.mu.Unlock()
 		}
 
 		if track.Codec.IsRTP() {
@@ -150,17 +117,17 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 
 	default:
 		handler.Handler = func(packet *rtp.Packet) {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-
 			if !c.start {
 				return
 			}
 
+			// important to use Mutex because right fragment order
+			c.mu.Lock()
 			b := c.muxer.GetPayload(trackID, packet)
 			if n, err := c.wr.Write(b); err == nil {
 				c.Send += n
 			}
+			c.mu.Unlock()
 		}
 
 		switch track.Codec.Name {
@@ -197,30 +164,12 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 	return nil
 }
 
-// WaitInit returns the MSE content type once the first keyframe has supplied
-// any H.264 parameter sets missing from the track description.
-func (c *Consumer) WaitInit(ctx context.Context) (string, error) {
-	if c.initReady != nil {
-		select {
-		case <-c.initReady:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return ContentType(c.muxer.codecs), nil
-}
-
 func (c *Consumer) WriteTo(wr io.Writer) (int64, error) {
-	c.mu.Lock()
 	if len(c.Senders) == 1 && c.Senders[0].Codec.IsAudio() {
 		c.start = true
 	}
 
 	init, err := c.muxer.GetInit()
-	c.mu.Unlock()
 	if err != nil {
 		return 0, err
 	}

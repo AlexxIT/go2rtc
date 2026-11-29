@@ -1,9 +1,7 @@
 package mp4
 
 import (
-	"context"
 	"errors"
-	"sync"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/api/ws"
@@ -24,7 +22,8 @@ func handlerWSMSE(tr *ws.Transport, msg *ws.Message) error {
 		medias = mp4.ParseCodecs(codecs, true)
 	}
 
-	cons := mp4.NewMSEConsumer(medias)
+	cons := mp4.NewConsumer(medias)
+	cons.FormatName = "mse/fmp4"
 	cons.WithRequest(tr.Request)
 
 	if err := stream.AddConsumer(cons); err != nil {
@@ -32,20 +31,13 @@ func handlerWSMSE(tr *ws.Transport, msg *ws.Message) error {
 		return err
 	}
 
-	remove := sync.OnceFunc(func() {
+	tr.Write(&ws.Message{Type: "mse", Value: mp4.ContentType(cons.Codecs())})
+
+	go cons.WriteTo(tr.Writer())
+
+	tr.OnClose(func() {
 		stream.RemoveConsumer(cons)
 	})
-	tr.OnClose(remove)
-	ctx, cancel := context.WithTimeout(tr.Request.Context(), keyframeTimeout)
-	contentType, err := cons.WaitInit(ctx)
-	cancel()
-	if err != nil {
-		remove()
-		return err
-	}
-
-	tr.Write(&ws.Message{Type: "mse", Value: contentType})
-	go cons.WriteTo(tr.Writer())
 
 	return nil
 }
