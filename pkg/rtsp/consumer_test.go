@@ -12,17 +12,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPartialWriteClosesConn(t *testing.T) {
-	defer func(d time.Duration) { Timeout = d }(Timeout)
-	Timeout = 50 * time.Millisecond
+type shortWriteDeadlineConn struct {
+	net.Conn
+	timeout time.Duration
+}
 
+func (c shortWriteDeadlineConn) SetWriteDeadline(time.Time) error {
+	return c.Conn.SetWriteDeadline(time.Now().Add(c.timeout))
+}
+
+func TestPartialWriteClosesConn(t *testing.T) {
 	server, client := net.Pipe()
 	defer server.Close()
 	defer client.Close()
 
 	require.NoError(t, client.SetReadDeadline(time.Now().Add(time.Second)))
 
-	c := &Conn{conn: server, state: StatePlay, playOK: true}
+	c := &Conn{conn: shortWriteDeadlineConn{Conn: server, timeout: 50 * time.Millisecond}}
+	c.state.Store(StatePlay)
+	c.playOK.Store(true)
 	codec := &core.Codec{Name: core.CodecH264, ClockRate: 90000, PayloadType: 96}
 	handler := c.packetWriter(codec, 0, 96)
 	packet := &rtp.Packet{

@@ -72,13 +72,14 @@ func NewClient(rawURL string) (*Client, error) {
 		return nil, err
 	}
 
-	return &Client{Conn: conn, key: key, model: model}, nil
+	return &Client{Conn: conn, key: key, model: model, subdid: query.Get("subdid")}, nil
 }
 
 type Client struct {
 	Conn
-	key   []byte
-	model string
+	key    []byte
+	model  string
+	subdid string // camera DID behind a hub (mxiang.camera.mwc10)
 }
 
 const (
@@ -139,12 +140,27 @@ const (
 	ModelLoockV2 = "loock.cateye.v02"
 	ModelC200    = "chuangmi.camera.046c04"
 	ModelC300    = "chuangmi.camera.72ac1"
+	ModelC300v2  = "xiaomi.camera.c01a01"
+	// ModelYunluP50 is a smart door with a peephole camera.
+	// It reports media timestamps in microseconds instead of milliseconds.
+	ModelYunluP50 = "yunlu.door.sd2106"
 	// ModelXiaofang looks like it has the same firmware as the ModelDafang.
 	// There is also an older model "isa.camera.isc5" that only works with the legacy protocol.
 	ModelXiaofang = "isa.camera.isc5c1"
 )
 
 func (c *Client) StartMedia(channel, quality, audio string) error {
+	if audio == "" {
+		audio = "1"
+	}
+
+	// Battery cameras behind a hub: the hub selects the camera by its DID.
+	if c.subdid != "" {
+		data := binary.BigEndian.AppendUint32(nil, cmdVideoStart)
+		data = fmt.Appendf(data, `{"enableaudio":%s,"subdid":"%s"}`, audio, c.subdid)
+		return c.WriteCommand(data)
+	}
+
 	switch c.model {
 	case ModelDafang, ModelXiaofang:
 		var q, a byte
@@ -168,7 +184,7 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
 		// Some models have low quality in quality 2.
 		// Different models require different default quality settings.
 		switch c.model {
-		case ModelC200, ModelC300:
+		case ModelC200, ModelC300, ModelC300v2:
 			quality = "3"
 		default:
 			quality = "2"
@@ -177,10 +193,6 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
 		quality = "1"
 	case "auto":
 		quality = "0"
-	}
-
-	if audio == "" {
-		audio = "1"
 	}
 
 	data := binary.BigEndian.AppendUint32(nil, cmdVideoStart)
@@ -195,6 +207,9 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
 
 func (c *Client) StopMedia() error {
 	data := binary.BigEndian.AppendUint32(nil, cmdVideoStop)
+	if c.subdid != "" {
+		data = fmt.Appendf(data, `{"videoquality":0,"enableaudio":0,"subdid":"%s"}`, c.subdid)
+	}
 	return c.WriteCommand(data)
 }
 
@@ -248,6 +263,9 @@ func (c *Client) ReadPacket() (*Packet, error) {
 		// Dafang has ts in sec
 		// LoockV2 has ts in msec for video, but zero ts for audio
 		pkt.Timestamp = uint64(time.Now().UnixMilli())
+	case ModelYunluP50:
+		// YunluP50 has ts in usec
+		pkt.Timestamp = binary.LittleEndian.Uint64(hdr[16:]) / 1000
 	default:
 		pkt.Timestamp = binary.LittleEndian.Uint64(hdr[16:])
 	}
