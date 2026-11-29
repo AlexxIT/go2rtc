@@ -185,7 +185,14 @@ func (c *Consumer) Stop() error {
 	if c.deadline != nil {
 		c.deadline.Reset(0)
 	}
-	return c.Connection.Stop()
+	// Don't call c.Connection.Stop(): it would close the Transport, which is
+	// the controller's HAP session. The controller keeps using that session
+	// after a video session ends, starting with the response to the request
+	// that ended it.
+	for _, sender := range c.Senders {
+		sender.Close()
+	}
+	return nil
 }
 
 func (c *Consumer) srtpEndpoint() *srtp.Endpoint {
