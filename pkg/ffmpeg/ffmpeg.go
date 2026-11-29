@@ -13,6 +13,11 @@ const (
 	Version60 = "60.  3"
 	Version61 = "60. 16"
 	Version70 = "61.  1"
+	Version71 = "61.  7"
+	Version80 = "62.  3"
+	Version81 = "62. 12"
+	Version90 = "63.  1"
+	Version91 = "63. 16"
 )
 
 type Args struct {
