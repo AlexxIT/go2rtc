@@ -14,9 +14,11 @@ func Serve(service string, entries []*ServiceEntry) error {
 }
 
 func (b *Browser) Serve(entries []*ServiceEntry) error {
+	service := absoluteDNSName(b.Service)
+
 	names := make(map[string]*ServiceEntry, len(entries))
 	for _, entry := range entries {
-		name := entry.name() + "." + b.Service
+		name := entry.name() + "." + service
 		names[name] = entry
 	}
 
@@ -46,13 +48,13 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 			}
 
 			if q.name == ServiceDNSSD {
-				appendDNSSD(res, b.Service)
-			} else if q.name == b.Service {
+				appendDNSSD(res, service)
+			} else if q.name == service {
 				for _, entry := range entries {
-					appendEntry(res, entry, b.Service, localIP)
+					appendEntry(res, entry, service, localIP)
 				}
 			} else if entry, ok := names[q.name]; ok {
-				appendEntry(res, entry, b.Service, localIP)
+				appendEntry(res, entry, service, localIP)
 			}
 		}
 

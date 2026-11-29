@@ -298,6 +298,7 @@ func (b *Browser) Close() error {
 }
 
 func getPTR(msg *dnsMessage, service string) string {
+	service = absoluteDNSName(service)
 	for _, record := range msg.answers {
 		if record.typ == dnsTypePTR && record.name == service {
 			return record.ptr
@@ -322,16 +323,18 @@ func newServiceEntries(msg *dnsMessage, ip net.IP) (entries []*ServiceEntry) {
 			continue
 		}
 
-		entry := &ServiceEntry{}
-
-		if i := strings.IndexByte(record.ptr, '.'); i > 0 {
-			entry.Name = strings.ReplaceAll(record.ptr[:i], `\ `, " ")
-		}
+		// The first label of the PTR target contains the entire instance name.
+		entry := &ServiceEntry{Name: firstDNSLabel(record.ptr)}
 
 		for _, related := range records {
 			if related.typ == dnsTypeTXT && related.name == record.ptr {
+				// An empty TXT record still counts as received for Complete.
 				entry.Info = make(map[string]string, len(related.txt))
 				for _, s := range related.txt {
+					// DNS-SD encodes an empty TXT record as one empty string (RFC 6763).
+					if s == "" {
+						continue
+					}
 					k, v, _ := strings.Cut(s, "=")
 					entry.Info[k] = v
 				}

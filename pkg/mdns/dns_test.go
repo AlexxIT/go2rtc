@@ -1,8 +1,10 @@
 package mdns
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -90,6 +92,7 @@ func TestUnpackDNSMessageCompressedPTR(t *testing.T) {
 
 func TestUnpackDNSMessageRejectsMalformedPackets(t *testing.T) {
 	tests := map[string]string{
+		"impossible counts":  "000000000000ffffffffffff",
 		"short header":       "0000",
 		"truncated question": "000000000001000000000000045f686170",
 		"compression loop":   "000000000001000000000000c00c000c0001",
@@ -100,6 +103,150 @@ func TestUnpackDNSMessageRejectsMalformedPackets(t *testing.T) {
 				t.Fatal("unpackDNSMessage succeeded for malformed packet")
 			}
 		})
+	}
+}
+
+func TestDNSNameEncoding(t *testing.T) {
+	maxName := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 61) + "."
+	maxEscapedName := strings.Repeat(strings.Repeat("\\.", 63)+".", 3) + strings.Repeat("\\\\", 61) + "."
+	for _, tt := range []struct{ name, want string }{
+		{".", "."},
+		{"Camera", "Camera."},
+		{"Camera\\.1 \\\\ test.", "Camera\\.1 \\\\ test."},
+		{"Camera\\.", "Camera\\.."},
+		{"Camera\\\\.", "Camera\\\\."},
+		{maxName, maxName},
+		{maxEscapedName, maxEscapedName},
+	} {
+		packet, err := appendDNSName(nil, tt.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, next, err := readDNSName(packet, 0)
+		if err != nil || got != tt.want || next != len(packet) {
+			t.Fatalf("readDNSName(%q) = %q, %d, %v, want %q, %d, nil", tt.name, got, next, err, tt.want, len(packet))
+		}
+		if got := absoluteDNSName(tt.name); got != tt.want {
+			t.Fatalf("absoluteDNSName(%q) = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	for _, name := range []string{maxName + "a.", strings.Repeat("a", 64), "a..b.", "a\\"} {
+		if _, err := appendDNSName(nil, name); err == nil {
+			t.Fatalf("accepted invalid name %q", name)
+		}
+	}
+
+	packet, err := appendDNSName(nil, maxName)
+	if err != nil || len(packet) != 255 {
+		t.Fatalf("maximum name encoded as %d bytes: %v", len(packet), err)
+	}
+	pos := len(packet)
+	packet = append(packet, 1, 'x', 0xc0, 0)
+	if _, _, err := readDNSName(packet, pos); err == nil {
+		t.Fatal("accepted a compressed name exceeding the expanded size limit")
+	}
+}
+
+func TestDNSNameCompression(t *testing.T) {
+	packet := []byte{1, 'a', 0}
+	pos := 0
+	for range 24 {
+		target := pos
+		pos = len(packet)
+		packet = append(packet, 0xc0, byte(target))
+	}
+	name, next, err := readDNSName(packet, pos)
+	if err != nil || name != "a." || next != len(packet) {
+		t.Fatalf("readDNSName = %q, %d, %v", name, next, err)
+	}
+
+	// The referenced label's length extends into the pointer itself.
+	packet = []byte{2, 'a', 0xc0, 0}
+	if _, _, err := readDNSName(packet, 2); err == nil {
+		t.Fatal("accepted an overlapping compression pointer")
+	}
+}
+
+func TestDNSRecordNameLength(t *testing.T) {
+	for _, typ := range []uint16{dnsTypePTR, dnsTypeSRV} {
+		packet := []byte{1, 'a', 0} // Earlier name shared by the compressed target.
+		pos := len(packet)
+		packet = append(packet, 0) // Root owner.
+		packet = binary.BigEndian.AppendUint16(packet, typ)
+		packet = append(packet, make([]byte, 6)...)
+		lengthOffset := len(packet)
+		packet = append(packet, 0, 0)
+		dataOffset := len(packet)
+		if typ == dnsTypeSRV {
+			packet = append(packet, 0, 0, 0, 0, 0, 80)
+		}
+		packet = append(packet, 0xc0, 0)
+		end := len(packet)
+		packet = append(packet, 0) // Leave a byte after the encoded target.
+
+		for _, delta := range []int{-1, 0, 1} {
+			binary.BigEndian.PutUint16(packet[lengthOffset:], uint16(end-dataOffset+delta))
+			record, next, err := readDNSRecord(packet, pos)
+			if delta != 0 {
+				if err == nil {
+					t.Fatalf("type %d accepted RDLENGTH with offset %+d", typ, delta)
+				}
+				continue
+			}
+			if err != nil || next != end || (typ == dnsTypePTR && record.ptr != "a.") ||
+				(typ == dnsTypeSRV && (record.target != "a." || record.port != 80)) {
+				t.Fatalf("type %d decoded as %#v, %d, %v", typ, record, next, err)
+			}
+		}
+	}
+}
+
+func TestDNSPackLimits(t *testing.T) {
+	msg := dnsMessage{questions: make([]dnsQuestion, 1<<16)}
+	if _, err := msg.pack(); err == nil {
+		t.Fatal("accepted a section count that overflows the DNS header")
+	}
+
+	record := dnsRecord{typ: dnsTypeTXT, txt: make([]string, 256)}
+	value := strings.Repeat("a", 255)
+	for i := range record.txt {
+		record.txt[i] = value
+	}
+	if _, err := appendDNSRecord(nil, record); err == nil {
+		t.Fatal("accepted TXT data that overflows RDLENGTH")
+	}
+}
+
+func TestUnpackServiceEntry(t *testing.T) {
+	const name = "Caméra. Porch. Garage"
+	const instance = "Caméra\\. Porch\\. Garage." + ServiceHAP
+	msg := dnsMessage{
+		answers: []dnsRecord{{name: ServiceHAP, typ: dnsTypePTR, ptr: instance}},
+		extra: []dnsRecord{
+			{name: instance, typ: dnsTypeTXT},
+			{name: instance, typ: dnsTypeSRV, port: 80, target: "camera.local."},
+			{name: "camera.local.", typ: dnsTypeA, ip: net.IPv4(192, 0, 2, 10)},
+		},
+	}
+	packet, err := msg.pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := unpackDNSMessage(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(packet) // The discovery loop reuses the packet buffer.
+	if txt := parsed.extra[0].txt; len(txt) != 1 || txt[0] != "" {
+		t.Fatalf("empty TXT record decoded as %#v", txt)
+	}
+	if ptr := getPTR(parsed, strings.TrimSuffix(ServiceHAP, ".")); ptr != instance {
+		t.Fatalf("PTR = %q, want %q", ptr, instance)
+	}
+	entries := newServiceEntries(parsed, nil)
+	if len(entries) != 1 || !entries[0].Complete() || entries[0].Name != name ||
+		len(entries[0].Info) != 0 || !entries[0].IP.Equal(net.IPv4(192, 0, 2, 10)) {
+		t.Fatalf("unexpected entries: %v", entries)
 	}
 }
 
