@@ -135,7 +135,7 @@ func Query(host, service string) (entry *ServiceEntry, err error) {
 
 	err = br.Browse(func(en *ServiceEntry) bool {
 		entry = en
-		return true
+		return en.Complete()
 	})
 
 	return
