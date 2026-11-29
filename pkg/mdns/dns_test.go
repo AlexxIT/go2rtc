@@ -4,8 +4,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"net"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // This packet was produced by github.com/miekg/dns v1.1.73 for the same
@@ -268,25 +270,77 @@ func TestUnpackServiceEntry(t *testing.T) {
 	if txt := parsed.authority[1].txt; len(txt) != 1 || txt[0] != "" {
 		t.Fatalf("empty TXT record decoded as %#v", txt)
 	}
-	if ptr := getPTR(parsed, strings.TrimSuffix(ServiceHAP, ".")); ptr != instance {
+	if len(parsed.answers) != 1 {
+		t.Fatalf("got %d answers, want 1", len(parsed.answers))
+	}
+	ptr := parsed.answers[0].ptr
+	if ptr != instance {
 		t.Fatalf("PTR = %q, want %q", ptr, instance)
 	}
-	entries := newServiceEntries(parsed, nil)
-	if len(entries) != 1 || !entries[0].Complete() || entries[0].Name != name ||
-		len(entries[0].Info) != 0 || !entries[0].IP.Equal(net.IPv4(192, 0, 2, 10)) {
-		t.Fatalf("unexpected entries: %v", entries)
+	entry := newServiceEntry(parsed, ptr, nil)
+	if !entry.Complete() || entry.Name != name ||
+		len(entry.Info) != 0 || !entry.IP.Equal(net.IPv4(192, 0, 2, 10)) {
+		t.Fatalf("unexpected entry: %v", entry)
+	}
+}
+
+func TestBrowseDeduplicatesPTRTargets(t *testing.T) {
+	cameraIP := net.IPv4(192, 0, 2, 10)
+	camera := &ServiceEntry{Name: "Camera", Port: 80}
+	doorbellIP := net.IPv4(192, 0, 2, 11)
+	doorbell := &ServiceEntry{Name: "Doorbell", Port: 81}
+
+	first := dnsMessage{flags: dnsFlagQR}
+	appendEntry(&first, camera, ServiceHAP, cameraIP)
+	mixed := dnsMessage{flags: dnsFlagQR}
+	appendEntry(&mixed, &ServiceEntry{Name: "CAMERA", Port: 80}, "_HAP._TCP.LOCAL.", cameraIP)
+	appendEntry(&mixed, &ServiceEntry{Name: "Printer", Port: 631}, "_ipp._tcp.local.", cameraIP)
+	appendEntry(&mixed, doorbell, "_Hap._Tcp.Local.", doorbellIP)
+	mixed.answers = append(mixed.answers, dnsRecord{
+		name: ServiceHAP, typ: dnsTypePTR, class: dnsClassIN, ptr: "DOORBELL." + ServiceHAP,
+	})
+	appendEntry(&mixed, &ServiceEntry{Name: "Backyard", Port: 82}, ServiceHAP, net.IPv4(192, 0, 2, 12))
+	repeated := dnsMessage{flags: dnsFlagQR}
+	appendEntry(&repeated, &ServiceEntry{Name: "DOORBELL", Port: 81}, ServiceHAP, doorbellIP)
+
+	conn := &dnsTestPackets{writeErr: net.ErrClosed}
+	for _, msg := range []*dnsMessage{&first, &mixed, &repeated} {
+		packet, err := msg.pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.incoming = append(conn.incoming, packet)
+	}
+	browser := Browser{
+		Service: strings.TrimSuffix(ServiceHAP, "."),
+		Recv:    conn,
+		Sends:   []net.PacketConn{conn},
+	}
+	var got []string
+	if err := browser.Browse(func(entry *ServiceEntry) bool {
+		if !entry.Complete() {
+			t.Errorf("incomplete entry: %v", entry)
+		}
+		got = append(got, entry.Name+" "+entry.Addr())
+		return false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Camera 192.0.2.10:80", "Doorbell 192.0.2.11:81", "Backyard 192.0.2.12:82"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("discovered %q, want %q", got, want)
 	}
 }
 
 func TestServeDNSNameMatching(t *testing.T) {
 	const service = "_HaP._TcP.LoCaL."
-	conn := &serveDNSPackets{}
+	conn := &dnsTestPackets{}
 	for _, name := range []string{"_SERVICES._DNS-SD._UDP.LOCAL.", "_HAP._TCP.LOCAL.", "cAMERA._hap._tcp.local."} {
 		packet, err := packDNSQuery(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn.requests = append(conn.requests, packet)
+		conn.incoming = append(conn.incoming, packet)
 	}
 	browser := Browser{
 		Service: strings.TrimSuffix(service, "."),
@@ -298,10 +352,10 @@ func TestServeDNSNameMatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTargets := []string{service, "Camera." + service, "Camera." + service}
-	if len(conn.responses) != len(wantTargets) {
-		t.Fatalf("got %d responses, want %d", len(conn.responses), len(wantTargets))
+	if len(conn.outgoing) != len(wantTargets) {
+		t.Fatalf("got %d responses, want %d", len(conn.outgoing), len(wantTargets))
 	}
-	for i, packet := range conn.responses {
+	for i, packet := range conn.outgoing {
 		msg, err := unpackDNSMessage(packet)
 		if err != nil {
 			t.Fatal(err)
@@ -312,25 +366,31 @@ func TestServeDNSNameMatching(t *testing.T) {
 	}
 }
 
-type serveDNSPackets struct {
+type dnsTestPackets struct {
 	net.PacketConn
-	requests  [][]byte
-	responses [][]byte
+	incoming [][]byte
+	outgoing [][]byte
+	writeErr error
 }
 
-func (c *serveDNSPackets) ReadFrom(buf []byte) (int, net.Addr, error) {
-	if len(c.requests) == 0 {
+func (c *dnsTestPackets) ReadFrom(buf []byte) (int, net.Addr, error) {
+	if len(c.incoming) == 0 {
 		return 0, nil, net.ErrClosed
 	}
-	n := copy(buf, c.requests[0])
-	c.requests = c.requests[1:]
+	n := copy(buf, c.incoming[0])
+	c.incoming = c.incoming[1:]
 	return n, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 20), Port: 5353}, nil
 }
 
-func (c *serveDNSPackets) WriteTo(buf []byte, _ net.Addr) (int, error) {
-	c.responses = append(c.responses, append([]byte(nil), buf...))
+func (c *dnsTestPackets) WriteTo(buf []byte, _ net.Addr) (int, error) {
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
+	c.outgoing = append(c.outgoing, append([]byte(nil), buf...))
 	return len(buf), nil
 }
+
+func (c *dnsTestPackets) SetDeadline(time.Time) error { return nil }
 
 func decodeDNSFixture(t testing.TB, value string) []byte {
 	t.Helper()

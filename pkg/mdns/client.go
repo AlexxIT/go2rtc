@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -254,7 +253,8 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 		}
 	}()
 
-	processed := make(map[string]struct{})
+	service := absoluteDNSName(b.Service)
+	seen := make(map[string]struct{})
 
 	buf := make([]byte, 1500)
 	for {
@@ -269,23 +269,25 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 			continue
 		}
 
-		ptr := getPTR(msg, b.Service)
-		if ptr == "" {
-			continue
+		for _, answer := range msg.answers {
+			if answer.typ != dnsTypePTR || !equalDNSName(answer.name, service) {
+				continue
+			}
+
+			key := foldDNSName(answer.ptr)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+
+			entry := newServiceEntry(msg, answer.ptr, addr.(*net.UDPAddr).IP)
+			if entry.Complete() {
+				seen[key] = struct{}{}
+			}
+
+			if onentry(entry) {
+				return nil
+			}
 		}
-
-		key := foldDNSName(ptr)
-		if _, ok := processed[key]; ok {
-			continue
-		}
-
-		ip := addr.(*net.UDPAddr).IP
-
-		if slices.ContainsFunc(newServiceEntries(msg, ip), onentry) {
-			return nil
-		}
-
-		processed[key] = struct{}{}
 	}
 
 	return nil
@@ -301,73 +303,58 @@ func (b *Browser) Close() error {
 	return nil
 }
 
-func getPTR(msg *dnsMessage, service string) string {
-	service = absoluteDNSName(service)
-	for _, record := range msg.answers {
-		if record.typ == dnsTypePTR && equalDNSName(record.name, service) {
-			return record.ptr
-		}
-	}
-	return ""
-}
-
-func newServiceEntries(msg *dnsMessage, ip net.IP) []*ServiceEntry {
-	records := make([]dnsRecord, 0, len(msg.answers)+len(msg.authority)+len(msg.extra))
-	records = append(records, msg.answers...)
-	records = append(records, msg.authority...)
-	records = append(records, msg.extra...)
-
+func newServiceEntry(msg *dnsMessage, ptr string, senderIP net.IP) *ServiceEntry {
 	// PTR ptr=SomeName._hap._tcp.local. hdr=_hap._tcp.local.
 	// TXT txt=...                       hdr=SomeName._hap._tcp.local.
 	// SRV target=SomeName.local.        hdr=SomeName._hap._tcp.local.
 	// A   a=192.168.1.123               hdr=SomeName.local.
 
-	var entries []*ServiceEntry
-	for _, record := range records {
-		if record.typ != dnsTypePTR {
-			continue
-		}
+	// The first label of the PTR target contains the entire instance name.
+	entry := &ServiceEntry{Name: firstDNSLabel(ptr)}
+	sections := [][]dnsRecord{msg.answers, msg.authority, msg.extra}
 
-		// The first label of the PTR target contains the entire instance name.
-		entry := &ServiceEntry{Name: firstDNSLabel(record.ptr)}
-
-		for _, related := range records {
-			if related.typ != dnsTypeTXT || !equalDNSName(related.name, record.ptr) {
+	if txt := findDNSRecord(sections, dnsTypeTXT, ptr); txt != nil {
+		// An empty TXT record still counts as received for Complete.
+		entry.Info = make(map[string]string, len(txt.txt))
+		for _, text := range txt.txt {
+			// DNS-SD encodes an empty TXT record as one empty string (RFC 6763).
+			if text == "" {
 				continue
 			}
-			// An empty TXT record still counts as received for Complete.
-			entry.Info = make(map[string]string, len(related.txt))
-			for _, text := range related.txt {
-				// DNS-SD encodes an empty TXT record as one empty string (RFC 6763).
-				if text == "" {
-					continue
-				}
-				key, value, _ := strings.Cut(text, "=")
-				entry.Info[key] = value
-			}
-			break
+			key, value, _ := strings.Cut(text, "=")
+			entry.Info[key] = value
 		}
-
-		for _, related := range records {
-			if related.typ != dnsTypeSRV || !equalDNSName(related.name, record.ptr) {
-				continue
-			}
-			entry.Port = related.port
-
-			for _, address := range records {
-				if address.typ != dnsTypeA || !equalDNSName(address.name, related.target) {
-					continue
-				}
-				// Prefer the sender's address and fall back to the first match.
-				if entry.IP == nil || ip.Equal(address.ip) {
-					entry.IP = address.ip
-				}
-			}
-			break
-		}
-
-		entries = append(entries, entry)
 	}
 
-	return entries
+	srv := findDNSRecord(sections, dnsTypeSRV, ptr)
+	if srv == nil {
+		return entry
+	}
+	entry.Port = srv.port
+
+	for _, records := range sections {
+		for _, address := range records {
+			if address.typ != dnsTypeA || !equalDNSName(address.name, srv.target) {
+				continue
+			}
+			// Prefer the sender's address and fall back to the first match.
+			if entry.IP == nil || senderIP.Equal(address.ip) {
+				entry.IP = address.ip
+			}
+		}
+	}
+
+	return entry
+}
+
+func findDNSRecord(sections [][]dnsRecord, typ uint16, name string) *dnsRecord {
+	for _, records := range sections {
+		for i := range records {
+			record := &records[i]
+			if record.typ == typ && equalDNSName(record.name, name) {
+				return record
+			}
+		}
+	}
+	return nil
 }
