@@ -71,6 +71,7 @@ var MulticastAddr = &net.UDPAddr{
 
 const sendTimeout = time.Millisecond * 505
 const respTimeout = time.Second * 3
+const mdnsReceiveSize = 9000 // Room for a full-sized mDNS datagram (RFC 6762, Section 17).
 
 // BasicDiscovery - default golang Multicast UDP listener.
 // Does not work well with multiple interfaces.
@@ -228,6 +229,11 @@ func (b *Browser) ListenMulticastUDP() error {
 	}
 
 	b.Recv, err = lc2.ListenPacket(ctx, "udp4", ":5353")
+	if err != nil {
+		_ = b.Close()
+		b.Nets = nil
+		b.Sends = nil
+	}
 
 	return err
 }
@@ -256,7 +262,7 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 	service := absoluteDNSName(b.Service)
 	seen := make(map[string]struct{})
 
-	buf := make([]byte, 1500)
+	buf := make([]byte, mdnsReceiveSize)
 	for {
 		// in the Hass docker network can receive same msg from different address
 		n, addr, err := b.Recv.ReadFrom(buf)
@@ -265,12 +271,13 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 		}
 
 		msg, err := unpackDNSMessage(buf[:n])
-		if err != nil {
+		if err != nil || msg.flags&dnsFlagQR == 0 {
 			continue
 		}
 
 		for _, answer := range msg.answers {
-			if answer.typ != dnsTypePTR || !equalDNSName(answer.name, service) {
+			// A zero TTL signals a goodbye (RFC 6762, Section 10.1).
+			if answer.typ != dnsTypePTR || answer.ttl == 0 || !equalDNSName(answer.name, service) {
 				continue
 			}
 
@@ -334,7 +341,8 @@ func newServiceEntry(msg *dnsMessage, ptr string, senderIP net.IP) *ServiceEntry
 
 	for _, records := range sections {
 		for _, address := range records {
-			if address.typ != dnsTypeA || !equalDNSName(address.name, srv.target) {
+			// A zero TTL signals a goodbye (RFC 6762, Section 10.1).
+			if address.typ != dnsTypeA || address.ttl == 0 || !equalDNSName(address.name, srv.target) {
 				continue
 			}
 			// Prefer the sender's address and fall back to the first match.
@@ -351,7 +359,8 @@ func findDNSRecord(sections [][]dnsRecord, typ uint16, name string) *dnsRecord {
 	for _, records := range sections {
 		for i := range records {
 			record := &records[i]
-			if record.typ == typ && equalDNSName(record.name, name) {
+			// A zero TTL signals a goodbye (RFC 6762, Section 10.1).
+			if record.typ == typ && record.ttl != 0 && equalDNSName(record.name, name) {
 				return record
 			}
 		}

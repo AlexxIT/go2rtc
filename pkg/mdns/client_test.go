@@ -3,6 +3,7 @@ package mdns
 import (
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,14 +26,14 @@ func TestUnpackServiceEntry(t *testing.T) {
 	const instance = "Caméra\\. Porch\\. Garage." + ServiceHAP
 	const relatedName = "CAMéRA\\. PORCH\\. GARAGE._HAP._TCP.LOCAL."
 	msg := dnsMessage{
-		answers: []dnsRecord{{name: "_HAP._TCP.LOCAL.", typ: dnsTypePTR, ptr: instance}},
+		answers: []dnsRecord{{name: "_HAP._TCP.LOCAL.", typ: dnsTypePTR, ttl: 4500, ptr: instance}},
 		authority: []dnsRecord{
-			{name: "CAMÉRA\\. PORCH\\. GARAGE._HAP._TCP.LOCAL.", typ: dnsTypeTXT, txt: []string{"id=wrong"}},
-			{name: relatedName, typ: dnsTypeTXT},
+			{name: "CAMÉRA\\. PORCH\\. GARAGE._HAP._TCP.LOCAL.", typ: dnsTypeTXT, ttl: 4500, txt: []string{"id=wrong"}},
+			{name: relatedName, typ: dnsTypeTXT, ttl: 4500},
 		},
 		extra: []dnsRecord{
-			{name: relatedName, typ: dnsTypeSRV, port: 80, target: "camera.local."},
-			{name: "CAMERA.LOCAL.", typ: dnsTypeA, ip: net.IPv4(192, 0, 2, 10)},
+			{name: relatedName, typ: dnsTypeSRV, ttl: 120, port: 80, target: "camera.local."},
+			{name: "CAMERA.LOCAL.", typ: dnsTypeA, ttl: 120, ip: net.IPv4(192, 0, 2, 10)},
 		},
 	}
 	packet, err := msg.pack()
@@ -77,7 +78,7 @@ func TestBrowseDeduplicatesPTRTargets(t *testing.T) {
 	appendEntry(&mixed, &ServiceEntry{Name: "Printer", Port: 631}, "_ipp._tcp.local.", cameraIP)
 	appendEntry(&mixed, doorbell, "_Hap._Tcp.Local.", doorbellIP)
 	mixed.answers = append(mixed.answers, dnsRecord{
-		name: ServiceHAP, typ: dnsTypePTR, class: dnsClassIN, ptr: "DOORBELL." + ServiceHAP,
+		name: ServiceHAP, typ: dnsTypePTR, class: dnsClassIN, ttl: 4500, ptr: "DOORBELL." + ServiceHAP,
 	})
 	appendEntry(&mixed, &ServiceEntry{Name: "Backyard", Port: 82}, ServiceHAP, net.IPv4(192, 0, 2, 12))
 	repeated := dnsMessage{flags: dnsFlagQR}
@@ -116,7 +117,7 @@ func TestBrowseCompletesPreviouslyIncompleteEntry(t *testing.T) {
 	incomplete := dnsMessage{
 		flags: dnsFlagQR,
 		answers: []dnsRecord{{
-			name: ServiceHAP, typ: dnsTypePTR, class: dnsClassIN, ptr: "Camera." + ServiceHAP,
+			name: ServiceHAP, typ: dnsTypePTR, class: dnsClassIN, ttl: 4500, ptr: "Camera." + ServiceHAP,
 		}},
 	}
 	complete := dnsMessage{flags: dnsFlagQR}
@@ -147,6 +148,59 @@ func TestBrowseCompletesPreviouslyIncompleteEntry(t *testing.T) {
 	}
 	if entry := entries[1]; entry.Name != "Camera" || !entry.Complete() || entry.Addr() != "192.0.2.10:80" {
 		t.Fatalf("second entry = %v, want complete Camera at 192.0.2.10:80", entry)
+	}
+}
+
+func TestBrowseFiltersRecordsAndReadsLargeResponse(t *testing.T) {
+	stale := &ServiceEntry{Name: "Camera", Port: 81, Info: map[string]string{"id": "stale"}}
+	// The stale address matches the sender, so it would otherwise be preferred.
+	staleIP := net.IPv4(192, 0, 2, 20)
+	query := dnsMessage{questions: []dnsQuestion{{name: ServiceHAP, typ: dnsTypePTR, class: dnsClassIN}}}
+	appendEntry(&query, stale, ServiceHAP, staleIP)
+
+	goodbye := dnsMessage{flags: dnsFlagQR}
+	appendEntry(&goodbye, stale, ServiceHAP, staleIP)
+	goodbye.answers[0].ttl = 0
+	for i := range goodbye.extra {
+		goodbye.extra[i].ttl = 0
+	}
+
+	response := dnsMessage{flags: dnsFlagQR}
+	live := &ServiceEntry{Name: "Camera", Port: 80, Info: map[string]string{"id": "live"}}
+	appendEntry(&response, live, ServiceHAP, net.IPv4(192, 0, 2, 10))
+	padding := strings.Repeat("x", 240)
+	for i := range 32 {
+		response.extra[0].txt = append(response.extra[0].txt, "padding"+strconv.Itoa(i)+"="+padding)
+	}
+	response.extra = slices.Concat(goodbye.extra, response.extra)
+
+	conn := &dnsTestPackets{writeErr: net.ErrClosed}
+	for _, msg := range []*dnsMessage{&query, &goodbye, &response} {
+		packet, err := msg.pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg == &response && len(packet) <= 1500 {
+			t.Fatalf("response is only %d bytes", len(packet))
+		}
+		conn.incoming = append(conn.incoming, packet)
+	}
+	browser := Browser{Service: ServiceHAP, Recv: conn, Sends: []net.PacketConn{conn}}
+
+	var entries []*ServiceEntry
+	if err := browser.Browse(func(entry *ServiceEntry) bool {
+		entries = append(entries, entry)
+		return false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want one live entry", len(entries))
+	}
+	entry := entries[0]
+	if !entry.Complete() || entry.Name != "Camera" || entry.Addr() != "192.0.2.10:80" ||
+		entry.Info["id"] != "live" || entry.Info["padding31"] != padding {
+		t.Fatalf("unexpected entry: name=%q addr=%q id=%q", entry.Name, entry.Addr(), entry.Info["id"])
 	}
 }
 

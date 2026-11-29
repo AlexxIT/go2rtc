@@ -22,7 +22,7 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 		names[foldDNSName(name)] = entry
 	}
 
-	buf := make([]byte, 1500)
+	buf := make([]byte, mdnsReceiveSize)
 	for {
 		n, addr, err := b.Recv.ReadFrom(buf)
 		if err != nil {
@@ -30,7 +30,7 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 		}
 
 		req, err := unpackDNSMessage(buf[:n])
-		if err != nil || len(req.questions) == 0 {
+		if err != nil || req.flags&dnsFlagQR != 0 || len(req.questions) == 0 {
 			continue
 		}
 
