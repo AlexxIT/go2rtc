@@ -1,16 +1,19 @@
 {
   "devDependencies": {
     "@types/node": "^25.2.0",
-    "eslint": "^9.39.2",
+    "eslint": "8.57.1",
     "eslint-plugin-html": "^8.1.4",
     "vitepress": "^2.0.0-alpha.16"
   },
   "scripts": {
     "docs:dev": "vitepress dev website --host",
     "docs:build": "vitepress build website",
-    "docs:preview": "vitepress preview website"
+    "docs:preview": "vitepress preview website",
+    "lint": "eslint www --ext .js,.html",
+    "lint:fix": "eslint www --ext .js,.html --fix"
   },
   "eslintConfig": {
+    "root": true,
     "env": {
       "browser": true,
       "es6": true
