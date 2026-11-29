@@ -47,7 +47,7 @@ func NewClient(rawURL string) (*Client, error) {
 
 	s = FindTagValue(b, "Events.+?XAddr")
 	if s != "" {
-		client.eventURL = baseURL + getURLPath(s, "/onvif/event_service")
+		client.eventURL = baseURL + GetPath(s, "/onvif/event_service")
 	}
 
 	return client, nil
@@ -188,7 +188,7 @@ func (c *Client) Request(url, body string) ([]byte, error) {
 	e := NewEnvelopeWithUser(c.url.User)
 	e.Append(body)
 
-	client := &http.Client{Timeout: time.Second * 5000}
+	client := &http.Client{Timeout: 5 * time.Second}
 	res, err := client.Post(url, `application/soap+xml;charset=utf-8`, bytes.NewReader(e.Bytes()))
 	if err != nil {
 		return nil, err
