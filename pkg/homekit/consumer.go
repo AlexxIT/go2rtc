@@ -87,10 +87,16 @@ func (c *Consumer) GetAnswer() *camera.SetupEndpointsResponse {
 	c.videoSession.Local = c.srtpEndpoint()
 	c.audioSession.Local = c.srtpEndpoint()
 
+	var ipVersion byte
+	if c.conn.LocalAddr().(*net.TCPAddr).IP.To4() == nil {
+		ipVersion = 1
+	}
+
 	return &camera.SetupEndpointsResponse{
 		SessionID: c.sessionID,
 		Status:    camera.StreamingStatusAvailable,
 		Address: camera.Address{
+			IPVersion:    ipVersion,
 			IPAddr:       c.videoSession.Local.Addr,
 			VideoRTPPort: c.videoSession.Local.Port,
 			AudioRTPPort: c.audioSession.Local.Port,
@@ -124,6 +130,9 @@ func (c *Consumer) SetConfig(conf *camera.SelectedStreamConfiguration) bool {
 	c.audioSession.RTCPInterval = toDuration(conf.AudioCodec.RTPParams[0].RTCPInterval)
 	c.audioRTPTime = conf.AudioCodec.CodecParams[0].RTPTime[0]
 
+	addr := c.conn.LocalAddr().(*net.TCPAddr)
+	c.videoSession.SetZone(addr.Zone)
+	c.audioSession.SetZone(addr.Zone)
 	c.srtp.AddSession(c.videoSession)
 	c.srtp.AddSession(c.audioSession)
 
@@ -191,7 +200,7 @@ func (c *Consumer) Stop() error {
 func (c *Consumer) srtpEndpoint() *srtp.Endpoint {
 	addr := c.conn.LocalAddr().(*net.TCPAddr)
 	return &srtp.Endpoint{
-		Addr:       addr.IP.To4().String(),
+		Addr:       addr.IP.String(),
 		Port:       uint16(c.srtp.Port()),
 		MasterKey:  []byte(core.RandString(16, 0)),
 		MasterSalt: []byte(core.RandString(14, 0)),

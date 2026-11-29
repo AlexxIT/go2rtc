@@ -33,15 +33,27 @@ type Endpoint struct {
 	MasterKey  []byte
 	MasterSalt []byte
 	SSRC       uint32
+	Zone       string
 
 	addr net.Addr
 	srtp *srtp.Context
 }
 
 func (e *Endpoint) init() (err error) {
-	e.addr = &net.UDPAddr{IP: net.ParseIP(e.Addr), Port: int(e.Port)}
+	addr := &net.UDPAddr{IP: net.ParseIP(e.Addr), Port: int(e.Port)}
+	if addr.IP.To4() == nil && addr.IP.IsLinkLocalUnicast() {
+		addr.Zone = e.Zone
+	}
+	e.addr = addr
 	e.srtp, err = srtp.CreateContext(e.MasterKey, e.MasterSalt, profile(e.MasterKey))
 	return
+}
+
+// SetZone sets the interface for a link-local remote endpoint before registration.
+func (s *Session) SetZone(zone string) {
+	if s.Remote != nil {
+		s.Remote.Zone = zone
+	}
 }
 
 func profile(key []byte) srtp.ProtectionProfile {

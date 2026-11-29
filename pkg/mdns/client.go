@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/miekg/dns" // awesome library for parsing mDNS records
+	"golang.org/x/net/ipv6"
 )
 
 const (
@@ -67,6 +69,12 @@ func (e *ServiceEntry) name() string {
 
 var MulticastAddr = &net.UDPAddr{
 	IP:   net.IP{224, 0, 0, 251},
+	Port: 5353,
+}
+
+// MulticastAddrV6 is the IPv6 link-local mDNS group.
+var MulticastAddrV6 = &net.UDPAddr{
+	IP:   net.ParseIP("ff02::fb"),
 	Port: 5353,
 }
 
@@ -161,6 +169,13 @@ type Browser struct {
 	Recv  net.PacketConn
 	Sends []net.PacketConn
 
+	SendsV6 []net.PacketConn
+	NetsV6  []net.IP
+	RecvV6  net.PacketConn
+
+	ifacesV6 []net.Interface
+	recvV6   *ipv6.PacketConn
+
 	RecvTimeout time.Duration
 	SendTimeout time.Duration
 }
@@ -199,38 +214,169 @@ func (b *Browser) ListenMulticastUDP() error {
 		b.Sends = append(b.Sends, conn)
 	}
 
-	if b.Sends == nil {
-		return errors.Join(bindErrs...)
+	// V4 receiver is best-effort: if no senders bound or :5353 is busy, fall
+	// through to the IPv6 path. Only abort when neither family came up.
+	var v4err error
+	if b.Sends != nil {
+		// 3. Create receiver
+		lc2 := net.ListenConfig{
+			Control: func(network, address string, c syscall.RawConn) error {
+				return c.Control(func(fd uintptr) {
+					// 1. Allow multicast UDP to listen concurrently across multiple listeners
+					_ = SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+
+					// 2. Disable loop responses
+					_ = SetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_MULTICAST_LOOP, 0)
+
+					// 3. Allow receive multicast responses on all this addresses
+					mreq := &syscall.IPMreq{
+						Multiaddr: [4]byte{224, 0, 0, 251},
+					}
+					_ = SetsockoptIPMreq(fd, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, mreq)
+
+					for _, send := range b.Sends {
+						addr := send.LocalAddr().(*net.UDPAddr)
+						mreq.Interface = [4]byte(addr.IP.To4())
+						_ = SetsockoptIPMreq(fd, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, mreq)
+					}
+				})
+			},
+		}
+		b.Recv, v4err = lc2.ListenPacket(ctx, "udp4", ":5353")
+	} else {
+		v4err = errors.Join(bindErrs...)
 	}
 
-	// 3. Create receiver
-	lc2 := net.ListenConfig{
+	v6err := b.listenMulticastUDPv6(ctx)
+
+	// Close senders when their receiver failed to bind.
+	if b.Recv == nil && len(b.Sends) > 0 {
+		for _, send := range b.Sends {
+			_ = send.Close()
+		}
+		b.Sends = nil
+		b.Nets = nil
+	}
+	if b.RecvV6 == nil && len(b.SendsV6) > 0 {
+		for _, send := range b.SendsV6 {
+			_ = send.Close()
+		}
+		b.SendsV6 = nil
+		b.NetsV6 = nil
+		b.ifacesV6 = nil
+	}
+
+	// At least one family must work.
+	if b.Recv == nil && b.RecvV6 == nil {
+		if v4err != nil && v6err != nil {
+			return fmt.Errorf("no interfaces for listen: %w", errors.Join(v4err, v6err))
+		}
+		if v4err != nil {
+			return v4err
+		}
+		return v6err
+	}
+
+	return nil
+}
+
+func (b *Browser) listenMulticastUDPv6(ctx context.Context) error {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return err
+	}
+
+	lc := net.ListenConfig{
 		Control: func(network, address string, c syscall.RawConn) error {
-			return c.Control(func(fd uintptr) {
-				// 1. Allow multicast UDP to listen concurrently across multiple listeners
-				_ = SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
-
-				// 2. Disable loop responses
-				_ = SetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_MULTICAST_LOOP, 0)
-
-				// 3. Allow receive multicast responses on all this addresses
-				mreq := &syscall.IPMreq{
-					Multiaddr: [4]byte{224, 0, 0, 251},
-				}
-				_ = SetsockoptIPMreq(fd, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, mreq)
-
-				for _, send := range b.Sends {
-					addr := send.LocalAddr().(*net.UDPAddr)
-					mreq.Interface = [4]byte(addr.IP.To4())
-					_ = SetsockoptIPMreq(fd, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, mreq)
-				}
-			})
+			var sockErr error
+			if err := c.Control(func(fd uintptr) {
+				sockErr = SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+			}); err != nil {
+				return err
+			}
+			return sockErr
 		},
 	}
+	conn, err := lc.ListenPacket(ctx, "udp6", "[::]:5353")
+	if err != nil {
+		return err
+	}
+	recv := ipv6.NewPacketConn(conn)
+	// Windows does not expose packet info through x/net; use the source zone there.
+	if err = recv.SetControlMessage(ipv6.FlagInterface, true); err != nil && runtime.GOOS != "windows" {
+		_ = conn.Close()
+		return err
+	}
 
-	b.Recv, err = lc2.ListenPacket(ctx, "udp4", ":5353")
+	bindErrs := []error{errors.New("no ipv6 interfaces for listen")}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagMulticast == 0 {
+			continue
+		}
+		ip := pickIPv6(iface)
+		if ip == nil {
+			continue
+		}
 
-	return err
+		addr := &net.UDPAddr{IP: ip, Port: 5353, Zone: iface.Name}
+		send, err := lc.ListenPacket(ctx, "udp6", addr.String())
+		if err == nil {
+			packet := ipv6.NewPacketConn(send)
+			if err = packet.SetMulticastInterface(&iface); err == nil {
+				err = packet.SetMulticastHopLimit(255)
+			}
+			if err == nil {
+				err = recv.JoinGroup(&iface, MulticastAddrV6)
+			}
+			if err != nil {
+				_ = send.Close()
+			}
+		}
+		if err != nil {
+			bindErrs = append(bindErrs, fmt.Errorf("%s: %w", addr, err))
+			continue
+		}
+		b.SendsV6 = append(b.SendsV6, send)
+		b.NetsV6 = append(b.NetsV6, ip)
+		b.ifacesV6 = append(b.ifacesV6, iface)
+	}
+
+	if len(b.SendsV6) == 0 {
+		_ = conn.Close()
+		return errors.Join(bindErrs...)
+	}
+	b.RecvV6 = conn
+	b.recvV6 = recv
+	return nil
+}
+
+// pickIPv6 prefers a global or unique-local address for advertised AAAA records.
+func pickIPv6(iface net.Interface) net.IP {
+	addrs, _ := iface.Addrs()
+	var linkLocal net.IP
+	for _, addr := range addrs {
+		ipn, ok := addr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		if ip4 := ipn.IP.To4(); ip4 != nil {
+			continue // skip v4
+		}
+		ip := ipn.IP.To16()
+		if ip == nil || ip.IsLoopback() {
+			continue
+		}
+		if ip.IsLinkLocalUnicast() {
+			if linkLocal == nil {
+				linkLocal = ip
+			}
+			continue
+		}
+		if ip.IsGlobalUnicast() {
+			return ip
+		}
+	}
+	return linkLocal
 }
 
 func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
@@ -243,6 +389,11 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 	query, err := msg.Pack()
 	if err != nil {
 		return err
+	}
+
+	// Browsing currently uses IPv4 only.
+	if b.Recv == nil {
+		return errors.New("mdns: ipv4 listener required for browse")
 	}
 
 	if err = b.Recv.SetDeadline(time.Now().Add(b.RecvTimeout)); err != nil {
@@ -298,7 +449,13 @@ func (b *Browser) Close() error {
 	if b.Recv != nil {
 		_ = b.Recv.Close()
 	}
+	if b.RecvV6 != nil {
+		_ = b.RecvV6.Close()
+	}
 	for _, send := range b.Sends {
+		_ = send.Close()
+	}
+	for _, send := range b.SendsV6 {
 		_ = send.Close()
 	}
 	return nil
