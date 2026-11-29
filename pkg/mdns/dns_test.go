@@ -244,9 +244,11 @@ func TestUnpackServiceEntry(t *testing.T) {
 	const relatedName = "CAMéRA\\. PORCH\\. GARAGE._HAP._TCP.LOCAL."
 	msg := dnsMessage{
 		answers: []dnsRecord{{name: "_HAP._TCP.LOCAL.", typ: dnsTypePTR, ptr: instance}},
-		extra: []dnsRecord{
+		authority: []dnsRecord{
 			{name: "CAMÉRA\\. PORCH\\. GARAGE._HAP._TCP.LOCAL.", typ: dnsTypeTXT, txt: []string{"id=wrong"}},
 			{name: relatedName, typ: dnsTypeTXT},
+		},
+		extra: []dnsRecord{
 			{name: relatedName, typ: dnsTypeSRV, port: 80, target: "camera.local."},
 			{name: "CAMERA.LOCAL.", typ: dnsTypeA, ip: net.IPv4(192, 0, 2, 10)},
 		},
@@ -260,7 +262,10 @@ func TestUnpackServiceEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	clear(packet) // The discovery loop reuses the packet buffer.
-	if txt := parsed.extra[1].txt; len(txt) != 1 || txt[0] != "" {
+	if len(parsed.authority) != 2 {
+		t.Fatalf("got %d authority records, want 2", len(parsed.authority))
+	}
+	if txt := parsed.authority[1].txt; len(txt) != 1 || txt[0] != "" {
 		t.Fatalf("empty TXT record decoded as %#v", txt)
 	}
 	if ptr := getPTR(parsed, strings.TrimSuffix(ServiceHAP, ".")); ptr != instance {

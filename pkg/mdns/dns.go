@@ -76,13 +76,13 @@ func packDNSQuery(name string) ([]byte, error) {
 // pack writes a DNS header followed by questions and resource records.
 func (msg *dnsMessage) pack() ([]byte, error) {
 	// Leave the multicast query or response ID at zero (RFC 6762, Section 18.1).
-	buf := make([]byte, dnsHeaderSize)
-	binary.BigEndian.PutUint16(buf[2:4], msg.flags)
-	for i, count := range [...]int{len(msg.questions), len(msg.answers), len(msg.authority), len(msg.extra)} {
+	buf := make([]byte, 2, dnsHeaderSize)
+	buf = binary.BigEndian.AppendUint16(buf, msg.flags)
+	for _, count := range [...]int{len(msg.questions), len(msg.answers), len(msg.authority), len(msg.extra)} {
 		if count > math.MaxUint16 {
 			return nil, errors.New("DNS section count exceeds 65535")
 		}
-		binary.BigEndian.PutUint16(buf[4+i*2:], uint16(count))
+		buf = binary.BigEndian.AppendUint16(buf, uint16(count))
 	}
 
 	var err error
@@ -116,33 +116,34 @@ func appendDNSName(buf []byte, name string) ([]byte, error) {
 	}
 
 	start := len(buf)
-	for i := 0; i < len(name); {
+	for name != "" {
 		label := len(buf)
 		buf = append(buf, 0) // Fill in the label length after unescaping.
-		for i < len(name) && name[i] != '.' {
-			c := name[i]
-			i++
+		for name != "" && name[0] != '.' {
+			c := name[0]
+			name = name[1:]
 			if c == '\\' {
-				if i == len(name) || (name[i] != '.' && name[i] != '\\') {
+				if name == "" || (name[0] != '.' && name[0] != '\\') {
 					return nil, errors.New("invalid DNS name escape")
 				}
-				c = name[i]
-				i++
+				c = name[0]
+				name = name[1:]
 			}
 			if len(buf)-label-1 == dnsMaxLabelSize {
 				return nil, errors.New("DNS label exceeds 63 bytes")
 			}
 			buf = append(buf, c)
 		}
-		if len(buf) == label+1 {
+		labelSize := len(buf) - label - 1
+		if labelSize == 0 {
 			return nil, errors.New("empty DNS label")
 		}
 		if len(buf)-start >= dnsMaxNameSize {
 			return nil, errors.New("DNS name exceeds 255 bytes")
 		}
-		buf[label] = byte(len(buf) - label - 1)
-		if i < len(name) {
-			i++ // Skip the label separator.
+		buf[label] = byte(labelSize)
+		if name != "" {
+			name = name[1:] // Skip the label separator.
 		}
 	}
 
@@ -219,8 +220,7 @@ func firstDNSLabel(name string) string {
 // appendDNSRecord writes a resource record and fills in the 16-bit RDLENGTH
 // after encoding RDATA (RFC 1035, Section 4.1.3).
 func appendDNSRecord(buf []byte, record dnsRecord) ([]byte, error) {
-	var err error
-	buf, err = appendDNSName(buf, record.name)
+	buf, err := appendDNSName(buf, record.name)
 	if err != nil {
 		return nil, err
 	}
@@ -283,18 +283,15 @@ func unpackDNSMessage(packet []byte) (*dnsMessage, error) {
 		return nil, errors.New("short DNS message")
 	}
 
-	counts := [...]uint16{
-		binary.BigEndian.Uint16(packet[4:6]),   // questions
-		binary.BigEndian.Uint16(packet[6:8]),   // answers
-		binary.BigEndian.Uint16(packet[8:10]),  // authority records
-		binary.BigEndian.Uint16(packet[10:12]), // additional records
-	}
+	questionCount := int(binary.BigEndian.Uint16(packet[4:6]))
+	answerCount := int(binary.BigEndian.Uint16(packet[6:8]))
+	authorityCount := int(binary.BigEndian.Uint16(packet[8:10]))
+	extraCount := int(binary.BigEndian.Uint16(packet[10:12]))
+
 	// Check that the claimed entries fit in the packet (RFC 9267, Section 6).
 	// Each entry needs at least one name byte in addition to its fixed fields.
-	minSize := int(counts[0]) * (1 + dnsQuestionSize)
-	for _, count := range counts[1:] {
-		minSize += int(count) * (1 + dnsRecordSize)
-	}
+	minSize := questionCount*(1+dnsQuestionSize) +
+		(answerCount+authorityCount+extraCount)*(1+dnsRecordSize)
 	if minSize > len(packet)-dnsHeaderSize {
 		return nil, errors.New("invalid DNS section counts")
 	}
@@ -302,37 +299,36 @@ func unpackDNSMessage(packet []byte) (*dnsMessage, error) {
 	// Ignore the multicast message ID on receipt (RFC 6762, Section 18.1).
 	msg := &dnsMessage{flags: binary.BigEndian.Uint16(packet[2:4])}
 	pos := dnsHeaderSize
-	for range counts[0] {
+	for range questionCount {
 		name, next, err := readDNSName(packet, pos)
 		if err != nil {
 			return nil, err
 		}
 
-		pos = next
-		if pos+dnsQuestionSize > len(packet) {
+		if len(packet)-next < dnsQuestionSize {
 			return nil, errors.New("truncated DNS question")
 		}
-
+		fields := packet[next : next+dnsQuestionSize]
 		msg.questions = append(msg.questions, dnsQuestion{
 			name:  name,
-			typ:   binary.BigEndian.Uint16(packet[pos : pos+2]),
-			class: binary.BigEndian.Uint16(packet[pos+2 : pos+4]),
+			typ:   binary.BigEndian.Uint16(fields[:2]),
+			class: binary.BigEndian.Uint16(fields[2:4]),
 		})
-		pos += dnsQuestionSize
+		pos = next + dnsQuestionSize
 	}
 
 	var err error
-	msg.answers, pos, err = readDNSRecords(packet, pos, counts[1])
+	msg.answers, pos, err = readDNSRecords(packet, pos, answerCount)
 	if err != nil {
 		return nil, err
 	}
 
-	msg.authority, pos, err = readDNSRecords(packet, pos, counts[2])
+	msg.authority, pos, err = readDNSRecords(packet, pos, authorityCount)
 	if err != nil {
 		return nil, err
 	}
 
-	msg.extra, _, err = readDNSRecords(packet, pos, counts[3])
+	msg.extra, _, err = readDNSRecords(packet, pos, extraCount)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +337,7 @@ func unpackDNSMessage(packet []byte) (*dnsMessage, error) {
 }
 
 // readDNSRecords reads count resource records from one DNS message section.
-func readDNSRecords(packet []byte, pos int, count uint16) ([]dnsRecord, int, error) {
+func readDNSRecords(packet []byte, pos, count int) ([]dnsRecord, int, error) {
 	// Grow the slice only as records are decoded. The count comes from the packet.
 	var records []dnsRecord
 	for range count {
@@ -366,9 +362,9 @@ func readDNSName(packet []byte, pos int) (string, int, error) {
 	// Assemble the name on the stack. Escaping can add a backslash to each label byte.
 	var name [2 * (dnsMaxNameSize - 1)]byte
 	decoded := name[:0]
-	var end int
-	size := 1 // Include the terminating root label in the expanded wire size.
-	start, limit := pos, len(packet)
+	var next int
+	wireSize := 1 // Include the terminating root label in the expanded wire size.
+	fragmentStart, limit := pos, len(packet)
 	for {
 		if pos >= limit {
 			return "", 0, errors.New("truncated DNS name")
@@ -384,34 +380,35 @@ func readDNSName(packet []byte, pos int) (string, int, error) {
 			// A pointer refers to an earlier occurrence of the name
 			// (RFC 1035, Section 4.1.4). Bounding each fragment by the
 			// previous start prevents overlaps and pointer loops.
-			if pointer >= start {
+			if pointer >= fragmentStart {
 				return "", 0, errors.New("invalid DNS pointer")
 			}
-			if end == 0 {
-				end = pos + 2
+			if next == 0 {
+				next = pos + 2
 			}
-			limit = start
-			start, pos = pointer, pointer
+			limit = fragmentStart
+			fragmentStart = pointer
+			pos = pointer
 			continue
 		}
 
 		pos++
 		if length == 0 {
-			if end == 0 {
-				end = pos
+			if next == 0 {
+				next = pos
 			}
 			if len(decoded) == 0 {
-				return ".", end, nil
+				return ".", next, nil
 			}
-			return string(decoded), end, nil
+			return string(decoded), next, nil
 		}
 
 		if length&0xc0 != 0 || length > limit-pos {
 			return "", 0, errors.New("invalid DNS label")
 		}
 
-		size += 1 + length
-		if size > dnsMaxNameSize {
+		wireSize += 1 + length
+		if wireSize > dnsMaxNameSize {
 			return "", 0, errors.New("DNS name exceeds 255 bytes")
 		}
 
@@ -435,42 +432,42 @@ func readDNSName(packet []byte, pos int) (string, int, error) {
 // readDNSRecord decodes a record header and the RDATA fields supported by
 // mDNS discovery. Unknown RDATA is skipped using its declared length.
 func readDNSRecord(packet []byte, pos int) (dnsRecord, int, error) {
-	var record dnsRecord
 	name, next, err := readDNSName(packet, pos)
 	if err != nil {
-		return record, 0, err
+		return dnsRecord{}, 0, err
+	}
+	if len(packet)-next < dnsRecordSize {
+		return dnsRecord{}, 0, errors.New("truncated DNS record header")
 	}
 
-	pos = next
-	if pos+dnsRecordSize > len(packet) {
-		return record, 0, errors.New("truncated DNS record header")
+	pos = next + dnsRecordSize
+	header := packet[next:pos]
+	record := dnsRecord{
+		name:  name,
+		typ:   binary.BigEndian.Uint16(header[:2]),
+		class: binary.BigEndian.Uint16(header[2:4]),
+		ttl:   binary.BigEndian.Uint32(header[4:8]),
 	}
-
-	record.name = name
-	record.typ = binary.BigEndian.Uint16(packet[pos : pos+2])
-	record.class = binary.BigEndian.Uint16(packet[pos+2 : pos+4])
-	record.ttl = binary.BigEndian.Uint32(packet[pos+4 : pos+8])
-	rdataLength := int(binary.BigEndian.Uint16(packet[pos+8 : pos+10]))
-
-	pos += dnsRecordSize
-	end := pos + rdataLength
+	rdataLength := int(binary.BigEndian.Uint16(header[8:10]))
 	// Validate RDLENGTH against the remaining bytes (RFC 9267, Section 5).
-	if end > len(packet) {
+	if rdataLength > len(packet)-pos {
 		return record, 0, errors.New("truncated DNS record data")
 	}
+	end := pos + rdataLength
 
 	switch record.typ {
 	case dnsTypePTR:
 		record.ptr, err = readDNSRecordName(packet, pos, end)
 	case dnsTypeTXT:
-		for pos < end {
-			length := int(packet[pos])
-			pos++
-			if pos+length > end {
+		data := packet[pos:end]
+		for len(data) != 0 {
+			length := int(data[0])
+			data = data[1:]
+			if length > len(data) {
 				return record, 0, errors.New("truncated DNS TXT string")
 			}
-			record.txt = append(record.txt, string(packet[pos:pos+length]))
-			pos += length
+			record.txt = append(record.txt, string(data[:length]))
+			data = data[length:]
 		}
 	case dnsTypeSRV:
 		const srvFieldsSize = 6 // Priority, weight, and port.

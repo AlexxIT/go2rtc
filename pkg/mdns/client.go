@@ -254,24 +254,28 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 		}
 	}()
 
-	processed := map[string]struct{}{"": {}}
+	processed := make(map[string]struct{})
 
-	b2 := make([]byte, 1500)
+	buf := make([]byte, 1500)
 	for {
 		// in the Hass docker network can receive same msg from different address
-		n, addr, err := b.Recv.ReadFrom(b2)
+		n, addr, err := b.Recv.ReadFrom(buf)
 		if err != nil {
 			break
 		}
 
-		msg, unpackErr := unpackDNSMessage(b2[:n])
-		if unpackErr != nil {
+		msg, err := unpackDNSMessage(buf[:n])
+		if err != nil {
 			continue
 		}
 
-		ptr := foldDNSName(getPTR(msg, b.Service))
+		ptr := getPTR(msg, b.Service)
+		if ptr == "" {
+			continue
+		}
 
-		if _, ok := processed[ptr]; ok {
+		key := foldDNSName(ptr)
+		if _, ok := processed[key]; ok {
 			continue
 		}
 
@@ -281,7 +285,7 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 			return nil
 		}
 
-		processed[ptr] = struct{}{}
+		processed[key] = struct{}{}
 	}
 
 	return nil
@@ -307,7 +311,7 @@ func getPTR(msg *dnsMessage, service string) string {
 	return ""
 }
 
-func newServiceEntries(msg *dnsMessage, ip net.IP) (entries []*ServiceEntry) {
+func newServiceEntries(msg *dnsMessage, ip net.IP) []*ServiceEntry {
 	records := make([]dnsRecord, 0, len(msg.answers)+len(msg.authority)+len(msg.extra))
 	records = append(records, msg.answers...)
 	records = append(records, msg.authority...)
@@ -318,6 +322,7 @@ func newServiceEntries(msg *dnsMessage, ip net.IP) (entries []*ServiceEntry) {
 	// SRV target=SomeName.local.        hdr=SomeName._hap._tcp.local.
 	// A   a=192.168.1.123               hdr=SomeName.local.
 
+	var entries []*ServiceEntry
 	for _, record := range records {
 		if record.typ != dnsTypePTR {
 			continue
@@ -327,40 +332,42 @@ func newServiceEntries(msg *dnsMessage, ip net.IP) (entries []*ServiceEntry) {
 		entry := &ServiceEntry{Name: firstDNSLabel(record.ptr)}
 
 		for _, related := range records {
-			if related.typ == dnsTypeTXT && equalDNSName(related.name, record.ptr) {
-				// An empty TXT record still counts as received for Complete.
-				entry.Info = make(map[string]string, len(related.txt))
-				for _, s := range related.txt {
-					// DNS-SD encodes an empty TXT record as one empty string (RFC 6763).
-					if s == "" {
-						continue
-					}
-					k, v, _ := strings.Cut(s, "=")
-					entry.Info[k] = v
-				}
-				break
+			if related.typ != dnsTypeTXT || !equalDNSName(related.name, record.ptr) {
+				continue
 			}
+			// An empty TXT record still counts as received for Complete.
+			entry.Info = make(map[string]string, len(related.txt))
+			for _, text := range related.txt {
+				// DNS-SD encodes an empty TXT record as one empty string (RFC 6763).
+				if text == "" {
+					continue
+				}
+				key, value, _ := strings.Cut(text, "=")
+				entry.Info[key] = value
+			}
+			break
 		}
 
 		for _, related := range records {
-			if related.typ == dnsTypeSRV && equalDNSName(related.name, record.ptr) {
-				entry.Port = related.port
-
-				for _, address := range records {
-					if address.typ == dnsTypeA && equalDNSName(address.name, related.target) {
-						// device can send multiple IP addresses (ex. Homebridge)
-						// use first IP from the list or same IP from sender
-						if entry.IP == nil || ip.Equal(address.ip) {
-							entry.IP = address.ip
-						}
-					}
-				}
-				break
+			if related.typ != dnsTypeSRV || !equalDNSName(related.name, record.ptr) {
+				continue
 			}
+			entry.Port = related.port
+
+			for _, address := range records {
+				if address.typ != dnsTypeA || !equalDNSName(address.name, related.target) {
+					continue
+				}
+				// Prefer the sender's address and fall back to the first match.
+				if entry.IP == nil || ip.Equal(address.ip) {
+					entry.IP = address.ip
+				}
+			}
+			break
 		}
 
 		entries = append(entries, entry)
 	}
 
-	return
+	return entries
 }

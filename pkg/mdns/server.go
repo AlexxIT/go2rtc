@@ -92,8 +92,9 @@ func appendDNSSD(msg *dnsMessage, service string) {
 }
 
 func appendEntry(msg *dnsMessage, entry *ServiceEntry, service string, ip net.IP) {
-	ptrName := entry.name() + "." + service
-	srvName := entry.name() + ".local."
+	name := entry.name()
+	ptrName := name + "." + service
+	srvName := name + ".local."
 	msg.answers = append(msg.answers, dnsRecord{
 		name: service, typ: dnsTypePTR, class: dnsClassIN, ttl: 4500, ptr: ptrName,
 	})
