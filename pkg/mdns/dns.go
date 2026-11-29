@@ -166,6 +166,43 @@ func absoluteDNSName(name string) string {
 	return name + "."
 }
 
+// DNS case folding applies only to ASCII letters (RFC 4343, Section 3).
+func lowerDNSByte(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
+}
+
+func equalDNSName(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		if a[i] != b[i] && lowerDNSByte(a[i]) != lowerDNSByte(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// foldDNSName returns a case-insensitive map key for a DNS name.
+func foldDNSName(name string) string {
+	for i := 0; i < len(name); i++ {
+		if lowerDNSByte(name[i]) != name[i] {
+			buf := []byte(name)
+			for j := i; j < len(buf); j++ {
+				buf[j] = lowerDNSByte(buf[j])
+			}
+			return string(buf)
+		}
+	}
+	return name
+}
+
 // firstDNSLabel returns the first label with literal dots and backslashes
 // restored for display (RFC 6763, Sections 4.2 and 4.3).
 func firstDNSLabel(name string) string {
@@ -379,7 +416,7 @@ func readDNSName(packet []byte, pos int) (string, int, error) {
 		}
 
 		label := packet[pos : pos+length]
-		// For short labels, escaping in one pass costs less than separate searches.
+		// Copy long labels in bulk when they need no escaping.
 		if len(label) >= 16 && bytes.IndexByte(label, '.') < 0 && bytes.IndexByte(label, '\\') < 0 {
 			decoded = append(decoded, label...)
 		} else {

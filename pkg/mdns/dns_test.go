@@ -13,6 +13,16 @@ import (
 // check compatibility without adding miekg/dns back to the module.
 const miekgResponseHex = "000084000000000100000003045f686170045f746370056c6f63616c00000c00010000119400180643616d657261045f686170045f746370056c6f63616c000643616d657261045f686170045f746370056c6f63616c00001080010000119400050469643d310643616d657261045f686170045f746370056c6f63616c00002180010000007800140000000000500643616d657261056c6f63616c000643616d657261056c6f63616c0000018001000000780004c000020a"
 
+// The PTR target reuses the owner suffix with a DNS compression pointer.
+const compressedPTRHex = "000084000000000100000000045f686170045f746370056c6f63616c00000c00010000119400090643616d657261c00c"
+
+var malformedDNSFixtures = map[string]string{
+	"impossible counts":  "000000000000ffffffffffff",
+	"short header":       "0000",
+	"truncated question": "000000000001000000000000045f686170",
+	"compression loop":   "000000000001000000000000c00c000c0001",
+}
+
 func TestPackDNSQuery(t *testing.T) {
 	got, err := packDNSQuery(ServiceHAP)
 	if err != nil {
@@ -76,9 +86,7 @@ func TestUnpackDNSMessageMiekgResponse(t *testing.T) {
 }
 
 func TestUnpackDNSMessageCompressedPTR(t *testing.T) {
-	// The PTR target reuses the owner suffix with a DNS compression pointer.
-	const packetHex = "000084000000000100000000045f686170045f746370056c6f63616c00000c00010000119400090643616d657261c00c"
-	msg, err := unpackDNSMessage(decodeDNSFixture(t, packetHex))
+	msg, err := unpackDNSMessage(decodeDNSFixture(t, compressedPTRHex))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,19 +99,32 @@ func TestUnpackDNSMessageCompressedPTR(t *testing.T) {
 }
 
 func TestUnpackDNSMessageRejectsMalformedPackets(t *testing.T) {
-	tests := map[string]string{
-		"impossible counts":  "000000000000ffffffffffff",
-		"short header":       "0000",
-		"truncated question": "000000000001000000000000045f686170",
-		"compression loop":   "000000000001000000000000c00c000c0001",
-	}
-	for name, packetHex := range tests {
+	for name, packetHex := range malformedDNSFixtures {
 		t.Run(name, func(t *testing.T) {
 			if _, err := unpackDNSMessage(decodeDNSFixture(t, packetHex)); err == nil {
 				t.Fatal("unpackDNSMessage succeeded for malformed packet")
 			}
 		})
 	}
+}
+
+func FuzzUnpackDNSMessage(f *testing.F) {
+	query, err := packDNSQuery(ServiceHAP)
+	if err != nil {
+		f.Fatal(err)
+	}
+	response := decodeDNSFixture(f, miekgResponseHex)
+	f.Add(query)
+	f.Add(response)
+	f.Add(decodeDNSFixture(f, compressedPTRHex))
+	f.Add(response[:len(response)-1])
+	for _, packetHex := range malformedDNSFixtures {
+		f.Add(decodeDNSFixture(f, packetHex))
+	}
+
+	f.Fuzz(func(_ *testing.T, packet []byte) {
+		_, _ = unpackDNSMessage(packet)
+	})
 }
 
 func TestDNSNameEncoding(t *testing.T) {
@@ -220,12 +241,14 @@ func TestDNSPackLimits(t *testing.T) {
 func TestUnpackServiceEntry(t *testing.T) {
 	const name = "Caméra. Porch. Garage"
 	const instance = "Caméra\\. Porch\\. Garage." + ServiceHAP
+	const relatedName = "CAMéRA\\. PORCH\\. GARAGE._HAP._TCP.LOCAL."
 	msg := dnsMessage{
-		answers: []dnsRecord{{name: ServiceHAP, typ: dnsTypePTR, ptr: instance}},
+		answers: []dnsRecord{{name: "_HAP._TCP.LOCAL.", typ: dnsTypePTR, ptr: instance}},
 		extra: []dnsRecord{
-			{name: instance, typ: dnsTypeTXT},
-			{name: instance, typ: dnsTypeSRV, port: 80, target: "camera.local."},
-			{name: "camera.local.", typ: dnsTypeA, ip: net.IPv4(192, 0, 2, 10)},
+			{name: "CAMÉRA\\. PORCH\\. GARAGE._HAP._TCP.LOCAL.", typ: dnsTypeTXT, txt: []string{"id=wrong"}},
+			{name: relatedName, typ: dnsTypeTXT},
+			{name: relatedName, typ: dnsTypeSRV, port: 80, target: "camera.local."},
+			{name: "CAMERA.LOCAL.", typ: dnsTypeA, ip: net.IPv4(192, 0, 2, 10)},
 		},
 	}
 	packet, err := msg.pack()
@@ -237,7 +260,7 @@ func TestUnpackServiceEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	clear(packet) // The discovery loop reuses the packet buffer.
-	if txt := parsed.extra[0].txt; len(txt) != 1 || txt[0] != "" {
+	if txt := parsed.extra[1].txt; len(txt) != 1 || txt[0] != "" {
 		t.Fatalf("empty TXT record decoded as %#v", txt)
 	}
 	if ptr := getPTR(parsed, strings.TrimSuffix(ServiceHAP, ".")); ptr != instance {
@@ -250,7 +273,61 @@ func TestUnpackServiceEntry(t *testing.T) {
 	}
 }
 
-func decodeDNSFixture(t *testing.T, value string) []byte {
+func TestServeDNSNameMatching(t *testing.T) {
+	const service = "_HaP._TcP.LoCaL."
+	conn := &serveDNSPackets{}
+	for _, name := range []string{"_SERVICES._DNS-SD._UDP.LOCAL.", "_HAP._TCP.LOCAL.", "cAMERA._hap._tcp.local."} {
+		packet, err := packDNSQuery(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.requests = append(conn.requests, packet)
+	}
+	browser := Browser{
+		Service: strings.TrimSuffix(service, "."),
+		Recv:    conn,
+		Sends:   []net.PacketConn{conn},
+		Nets:    []*net.IPNet{{IP: net.IPv4(192, 0, 2, 10), Mask: net.CIDRMask(24, 32)}},
+	}
+	if err := browser.Serve([]*ServiceEntry{{Name: "Camera", Port: 80}}); err != nil {
+		t.Fatal(err)
+	}
+	wantTargets := []string{service, "Camera." + service, "Camera." + service}
+	if len(conn.responses) != len(wantTargets) {
+		t.Fatalf("got %d responses, want %d", len(conn.responses), len(wantTargets))
+	}
+	for i, packet := range conn.responses {
+		msg, err := unpackDNSMessage(packet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.answers) != 1 || msg.answers[0].ptr != wantTargets[i] {
+			t.Fatalf("query %d returned %#v, want PTR target %q", i, msg.answers, wantTargets[i])
+		}
+	}
+}
+
+type serveDNSPackets struct {
+	net.PacketConn
+	requests  [][]byte
+	responses [][]byte
+}
+
+func (c *serveDNSPackets) ReadFrom(buf []byte) (int, net.Addr, error) {
+	if len(c.requests) == 0 {
+		return 0, nil, net.ErrClosed
+	}
+	n := copy(buf, c.requests[0])
+	c.requests = c.requests[1:]
+	return n, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 20), Port: 5353}, nil
+}
+
+func (c *serveDNSPackets) WriteTo(buf []byte, _ net.Addr) (int, error) {
+	c.responses = append(c.responses, append([]byte(nil), buf...))
+	return len(buf), nil
+}
+
+func decodeDNSFixture(t testing.TB, value string) []byte {
 	t.Helper()
 	packet, err := hex.DecodeString(value)
 	if err != nil {

@@ -19,7 +19,7 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 	names := make(map[string]*ServiceEntry, len(entries))
 	for _, entry := range entries {
 		name := entry.name() + "." + service
-		names[name] = entry
+		names[foldDNSName(name)] = entry
 	}
 
 	buf := make([]byte, 1500)
@@ -47,13 +47,13 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 				continue
 			}
 
-			if q.name == ServiceDNSSD {
+			if equalDNSName(q.name, ServiceDNSSD) {
 				appendDNSSD(res, service)
-			} else if q.name == service {
+			} else if equalDNSName(q.name, service) {
 				for _, entry := range entries {
 					appendEntry(res, entry, service, localIP)
 				}
-			} else if entry, ok := names[q.name]; ok {
+			} else if entry, ok := names[foldDNSName(q.name)]; ok {
 				appendEntry(res, entry, service, localIP)
 			}
 		}

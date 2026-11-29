@@ -269,7 +269,7 @@ func (b *Browser) Browse(onentry func(*ServiceEntry) bool) error {
 			continue
 		}
 
-		ptr := getPTR(msg, b.Service)
+		ptr := foldDNSName(getPTR(msg, b.Service))
 
 		if _, ok := processed[ptr]; ok {
 			continue
@@ -300,7 +300,7 @@ func (b *Browser) Close() error {
 func getPTR(msg *dnsMessage, service string) string {
 	service = absoluteDNSName(service)
 	for _, record := range msg.answers {
-		if record.typ == dnsTypePTR && record.name == service {
+		if record.typ == dnsTypePTR && equalDNSName(record.name, service) {
 			return record.ptr
 		}
 	}
@@ -327,7 +327,7 @@ func newServiceEntries(msg *dnsMessage, ip net.IP) (entries []*ServiceEntry) {
 		entry := &ServiceEntry{Name: firstDNSLabel(record.ptr)}
 
 		for _, related := range records {
-			if related.typ == dnsTypeTXT && related.name == record.ptr {
+			if related.typ == dnsTypeTXT && equalDNSName(related.name, record.ptr) {
 				// An empty TXT record still counts as received for Complete.
 				entry.Info = make(map[string]string, len(related.txt))
 				for _, s := range related.txt {
@@ -343,11 +343,11 @@ func newServiceEntries(msg *dnsMessage, ip net.IP) (entries []*ServiceEntry) {
 		}
 
 		for _, related := range records {
-			if related.typ == dnsTypeSRV && related.name == record.ptr {
+			if related.typ == dnsTypeSRV && equalDNSName(related.name, record.ptr) {
 				entry.Port = related.port
 
 				for _, address := range records {
-					if address.typ == dnsTypeA && address.name == related.target {
+					if address.typ == dnsTypeA && equalDNSName(address.name, related.target) {
 						// device can send multiple IP addresses (ex. Homebridge)
 						// use first IP from the list or same IP from sender
 						if entry.IP == nil || ip.Equal(address.ip) {
