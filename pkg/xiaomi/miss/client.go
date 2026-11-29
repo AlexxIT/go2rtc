@@ -72,7 +72,27 @@ func NewClient(rawURL string) (*Client, error) {
 		return nil, err
 	}
 
-	return &Client{Conn: conn, key: key, model: model}, nil
+	c := &Client{Conn: conn, key: key, model: model}
+
+	// cs2 delivers command responses (e.g. cmdMotorRes after every motor step)
+	// on channel 0, which nothing reads after login. Its buffer holds only 10
+	// messages; once it is full the cs2 worker exits and the whole session,
+	// video included, is torn down. Keep the channel drained.
+	// (tutk drops responses when its command buffer is full, so it is not affected.)
+	if _, ok := conn.(*cs2.Conn); ok {
+		go c.drainCommands()
+	}
+
+	return c, nil
+}
+
+// drainCommands discards command responses until the connection is closed.
+func (c *Client) drainCommands() {
+	for {
+		if _, _, err := c.Conn.ReadCommand(); err != nil {
+			return
+		}
+	}
 }
 
 type Client struct {

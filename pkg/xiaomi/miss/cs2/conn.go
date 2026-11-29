@@ -26,6 +26,7 @@ func Dial(host, transport string) (*Conn, error) {
 		channels: [4]*dataChannel{
 			newDataChannel(0, 10), nil, newDataChannel(250, 100), nil,
 		},
+		done: make(chan struct{}),
 	}
 	go c.worker()
 	return c, nil
@@ -43,6 +44,8 @@ type Conn struct {
 
 	cmdMu  sync.Mutex
 	cmdAck func()
+
+	done chan struct{} // closed when the worker exits
 }
 
 const (
@@ -110,6 +113,7 @@ func (c *Conn) worker() {
 	defer func() {
 		c.channels[0].Close()
 		c.channels[2].Close()
+		close(c.done)
 	}()
 
 	var keepaliveTS time.Time // only for TCP
@@ -206,6 +210,15 @@ func (c *Conn) WriteCommand(cmd uint32, data []byte) error {
 	c.cmdMu.Lock()
 	defer c.cmdMu.Unlock()
 
+	// The worker is the only reader of the socket. Once it has exited no ACK
+	// can arrive, so retrying for 5 seconds only stalls the caller (e.g. Stop()
+	// during a stream reconnect, which delays the new session).
+	select {
+	case <-c.done:
+		return c.closedErr()
+	default:
+	}
+
 	req := marshalCmd(0, c.seqCh0, cmd, data)
 	c.seqCh0++
 
@@ -229,7 +242,11 @@ func (c *Conn) WriteCommand(cmd uint32, data []byte) error {
 		if _, err := c.Conn.Write(req); err != nil {
 			return err
 		}
-		<-timeout.C
+		select {
+		case <-timeout.C:
+		case <-c.done:
+			return c.closedErr()
+		}
 		r := repeat.Add(-1)
 		if r < 0 {
 			return nil
@@ -238,6 +255,10 @@ func (c *Conn) WriteCommand(cmd uint32, data []byte) error {
 			return fmt.Errorf("%s: can't send command %d", "cs2", cmd)
 		}
 	}
+}
+
+func (c *Conn) closedErr() error {
+	return fmt.Errorf("cs2: connection closed: %w", c.Error())
 }
 
 const hdrSize = 32
