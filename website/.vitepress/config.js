@@ -42,6 +42,7 @@ export default defineConfig({
     themeConfig: {
         nav: [
             {text: 'Home', link: '/'},
+            {text: 'API', link: '/api/'},
         ],
         sidebar: [
             {
