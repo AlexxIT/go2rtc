@@ -183,7 +183,7 @@ func TestPatch(t *testing.T) {
 			src:    "streams:\r\n  camera1: old\r\n  camera2: safe\r\n",
 			path:   []string{"streams", "camera1"},
 			value:  "new",
-			expect: "streams:\r\n  camera1: new\n  camera2: safe\r\n",
+			expect: "streams:\r\n  camera1: new\r\n  camera2: safe\r\n",
 		},
 		{
 			name:   "bom",
@@ -229,6 +229,17 @@ func TestPatchErrors(t *testing.T) {
 		{name: "scalar root", src: "hello", path: []string{"streams", "camera1"}, value: "url"},
 		{name: "invalid yaml", src: "streams: [", path: []string{"streams", "camera1"}, value: "url"},
 		{name: "unencodable value", src: "streams: {}", path: []string{"streams", "camera1"}, value: func() {}},
+		{name: "duplicate keys", src: "streams:\n  camera1: old\n  camera1: duplicate\n", path: []string{"streams", "camera1"}, value: "new"},
+		{name: "multiple documents", src: "streams: {}\n---\nother: value\n", path: []string{"streams", "camera1"}, value: "url"},
+		{name: "complex key", src: "? [complex]\n: value\n", path: []string{"streams", "camera1"}, value: "url"},
+		{name: "sequence parent", src: "streams:\n  - camera1\n", path: []string{"streams", "camera1"}, value: "url"},
+		{name: "non-null scalar parent", src: "streams: value\n", path: []string{"streams", "camera1"}, value: "url"},
+		{name: "non-empty flow insertion", src: "streams: {camera1: old, camera2: safe}\n", path: []string{"streams", "camera3"}, value: "new"},
+		{name: "root flow", src: "{streams: {}}\n", path: []string{"streams", "camera1"}, value: "url"},
+		{name: "nested null intermediate", src: "homekit:\n  camera1:\n", path: []string{"homekit", "camera1", "pairings", "id"}, value: "new"},
+		{name: "flow inline comment", src: "streams: {} # keep comment\n", path: []string{"streams", "camera1"}, value: "url"},
+		{name: "anchored mapping edit", src: "defaults: &base\n  url: old\ncopy: *base\n", path: []string{"defaults", "url"}, value: "new"},
+		{name: "anchored value replace", src: "streams:\n  camera1: &base old\n  camera2: *base\n", path: []string{"streams", "camera1"}, value: "new"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -236,6 +247,58 @@ func TestPatchErrors(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestPatchSafeRangesAndFlow(t *testing.T) {
+	tests := []struct {
+		name, src string
+		path      []string
+		value     any
+		want      string
+	}{
+		{name: "indentless sequence replace", src: "streams:\n  camera1:\n  - rtsp://first\n  - rtsp://second\n  camera2: rtsp://other\n", path: []string{"streams", "camera1"}, value: "new", want: "streams:\n  camera1: new\n  camera2: rtsp://other\n"},
+		{name: "indentless sequence delete", src: "streams:\n  camera1:\n  - rtsp://first\n  - rtsp://second\n  camera2: rtsp://other\n", path: []string{"streams", "camera1"}, value: nil, want: "streams:\n  camera2: rtsp://other\n"},
+		{name: "empty flow insertion", src: "streams: {}\n", path: []string{"streams", "camera1"}, value: "url", want: "streams: \n  camera1: url\n"},
+		{name: "flow value replacement", src: "streams:\n  camera1: [old, older]\n  camera2: safe\n", path: []string{"streams", "camera1"}, value: "new", want: "streams:\n  camera1: new\n  camera2: safe\n"},
+		{name: "unicode key", src: "streams:\n  камера: старое\n  запасная: оставить\n", path: []string{"streams", "камера"}, value: "новое", want: "streams:\n  камера: новое\n  запасная: оставить\n"},
+		{name: "BOM first line", src: "\uFEFFstreams:\n  camera1: old\n", path: []string{"streams", "camera1"}, value: "new", want: "\uFEFFstreams:\n  camera1: new\n"},
+		{name: "EOF insertion", src: "streams:\n  camera1: old", path: []string{"streams", "camera2"}, value: "new", want: "streams:\n  camera1: old\n  camera2: new\n"},
+		{name: "EOF insertion with CRLF", src: "streams:\r\n  camera1: old", path: []string{"streams", "camera2"}, value: "new", want: "streams:\r\n  camera1: old\r\n  camera2: new\r\n"},
+		{name: "EOF insertion into implicit null", src: "streams:", path: []string{"streams", "camera1"}, value: "new", want: "streams:\n  camera1: new\n"},
+		{name: "BOM only append", src: "\uFEFF", path: []string{"streams", "camera1"}, value: "new", want: "\uFEFF\nstreams:\n  camera1: new\n"},
+		{name: "mixed endings", src: "streams:\r\n  camera1: old\n  camera2: safe\r\n", path: []string{"streams", "camera1"}, value: "new", want: "streams:\r\n  camera1: new\r\n  camera2: safe\r\n"},
+		{name: "unusual indentation", src: "streams:\n    camera1: old\n    camera2: safe\n", path: []string{"streams", "camera1"}, value: "new", want: "streams:\n    camera1: new\n    camera2: safe\n"},
+		{name: "preserve sibling comment", src: "streams:\n  camera1: old\n  # belongs to camera2\n  camera2: safe\n", path: []string{"streams", "camera1"}, value: "new", want: "streams:\n  camera1: new\n  # belongs to camera2\n  camera2: safe\n"},
+		{name: "preserve trailing comment on replace", src: "streams:\n  camera1: old\n# trailing comment\n\n", path: []string{"streams", "camera1"}, value: "new", want: "streams:\n  camera1: new\n# trailing comment\n\n"},
+		{name: "preserve trailing comment on delete", src: "streams:\n  camera1: old\n# trailing comment\n", path: []string{"streams", "camera1"}, value: nil, want: "streams:\n# trailing comment\n"},
+		{name: "block scalar comment content", src: "streams:\n  camera1: |\n    first\n    # literal content\n# trailing comment\n", path: []string{"streams", "camera1"}, value: "new", want: "streams:\n  camera1: new\n# trailing comment\n"},
+		{name: "preserve ancestor sibling comment", src: "root:\n  child:\n    name: old\n  # belongs to next\n  next: safe\n", path: []string{"root", "child", "name"}, value: "new", want: "root:\n  child:\n    name: new\n  # belongs to next\n  next: safe\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Patch([]byte(tt.src), tt.path, tt.value)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, string(got))
+		})
+	}
+}
+
+func FuzzPatch(f *testing.F) {
+	f.Add("streams:\n  camera1: old\n  camera2: safe\n")
+	f.Add("streams:\n  camera1:\n  - first\n  - second\n  camera2: safe\n")
+	f.Add("streams: {}\n")
+	f.Fuzz(func(t *testing.T, src string) {
+		if len(src) > 4096 {
+			t.Skip()
+		}
+		out, err := Patch([]byte(src), []string{"streams", "camera1"}, "patched")
+		if err != nil {
+			require.Nil(t, out)
+			return
+		}
+		var doc yaml4.Node
+		require.NoError(t, yaml4.Unmarshal(out, &doc))
+	})
 }
 
 func TestPatchOutputIsValidYAML(t *testing.T) {
