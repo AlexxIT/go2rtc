@@ -2,17 +2,66 @@ package iot
 
 import (
 	"crypto/md5"
-	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/rpc"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/mqtt"
 )
+
+type Client struct {
+	*rpc.Client
+}
+
+func (c *Client) Call(method string, args, reply any) error {
+	return c.call(method, args, reply, mqtt.Timeout)
+}
+
+func (c *Client) call(method string, args, reply any, timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	started := make(chan *rpc.Call, 1)
+	go func() { started <- c.Go(method, args, reply, nil) }()
+
+	var call *rpc.Call
+	select {
+	case call = <-started:
+	case <-timer.C:
+		select {
+		case call = <-started:
+			select {
+			case <-call.Done:
+				return call.Error
+			default:
+			}
+		default:
+		}
+		_ = c.Close()
+		if call == nil {
+			call = <-started
+		}
+		<-call.Done
+		return fmt.Errorf("roborock: RPC response: %w", os.ErrDeadlineExceeded)
+	}
+
+	select {
+	case <-call.Done:
+		return call.Error
+	case <-timer.C:
+		select {
+		case <-call.Done:
+			return call.Error
+		default:
+		}
+		_ = c.Close()
+		<-call.Done // The RPC input goroutine must stop using reply before we return.
+		return fmt.Errorf("roborock: RPC response: %w", os.ErrDeadlineExceeded)
+	}
+}
 
 type Codec struct {
 	mqtt *mqtt.Client
@@ -65,15 +114,9 @@ func (c *Codec) WriteRequest(r *rpc.Request, v any) error {
 
 func (c *Codec) ReadResponseHeader(r *rpc.Response) error {
 	for {
-		// receive any message from MQTT
 		_, payload, err := c.mqtt.Read()
 		if err != nil {
 			return err
-		}
-
-		// skip if it is not PUBLISH message
-		if payload == nil {
-			continue
 		}
 
 		// decrypt MQTT PUBLISH payload
@@ -127,22 +170,14 @@ func (c *Codec) Close() error {
 	return c.mqtt.Close()
 }
 
-func Dial(rawURL string) (*rpc.Client, error) {
+func Dial(rawURL string) (*Client, error) {
 	link, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
 	}
 
-	// dial to MQTT
-	conn, err := net.DialTimeout("tcp", link.Host, time.Second*5)
+	conn, err := mqtt.Dial(link.Host, true, mqtt.Timeout)
 	if err != nil {
-		return nil, err
-	}
-
-	// process MQTT SSL
-	conf := &tls.Config{ServerName: link.Hostname()}
-	sconn := tls.Client(conn, conf)
-	if err = sconn.Handshake(); err != nil {
 		return nil, err
 	}
 
@@ -155,7 +190,7 @@ func Dial(rawURL string) (*rpc.Client, error) {
 	pass := hex.EncodeToString(sk[8:])
 
 	c := &Codec{
-		mqtt:     mqtt.NewClient(sconn),
+		mqtt:     mqtt.NewClient(conn),
 		devKey:   query.Get("key"),
 		devTopic: query.Get("u") + "/" + user + "/" + query.Get("did"),
 	}
@@ -166,8 +201,9 @@ func Dial(rawURL string) (*rpc.Client, error) {
 
 	// subscribe on device topic
 	if err = c.mqtt.Subscribe("rr/m/o/" + c.devTopic); err != nil {
+		_ = c.Close()
 		return nil, err
 	}
 
-	return rpc.NewClientWithCodec(c), nil
+	return &Client{rpc.NewClientWithCodec(c)}, nil
 }

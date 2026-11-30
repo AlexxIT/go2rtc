@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
@@ -21,7 +22,7 @@ type Client struct {
 	conn      *webrtc.Conn
 	pc        *pion.PeerConnection
 	connected core.Waiter
-	closed    bool
+	closed    atomic.Bool
 
 	// HEVC only:
 	dc         *pion.DataChannel
@@ -124,10 +125,7 @@ func Dial(rawURL string) (core.Producer, error) {
 	}
 
 	// protect from sending ICE candidate before Offer
-	var sendOffer core.Waiter
-
-	// protect from blocking on errors
-	defer sendOffer.Done(nil)
+	offerSent := make(chan struct{})
 
 	// Create new WebRTC connection
 	client.conn = webrtc.NewConn(client.pc)
@@ -151,12 +149,12 @@ func Dial(rawURL string) (core.Producer, error) {
 			SDP:  answer.Sdp,
 		}
 
-		if err = client.pc.SetRemoteDescription(desc); err != nil {
+		if err := client.pc.SetRemoteDescription(desc); err != nil {
 			client.Close(err)
 			return
 		}
 
-		if err = client.conn.SetAnswer(answer.Sdp); err != nil {
+		if err := client.conn.SetAnswer(answer.Sdp); err != nil {
 			client.Close(err)
 			return
 		}
@@ -202,10 +200,8 @@ func Dial(rawURL string) (core.Producer, error) {
 		// fmt.Printf("tuya: candidate: %s\n", candidate.Candidate)
 
 		if candidate.Candidate != "" {
-			client.conn.AddCandidate(candidate.Candidate)
-			if err != nil {
-				client.Close(err)
-			}
+			// A candidate can arrive before the remote description.
+			_ = client.conn.AddCandidate(candidate.Candidate)
 		}
 	}
 
@@ -226,6 +222,10 @@ func Dial(rawURL string) (core.Producer, error) {
 			MaxRetransmits: &maxRetransmits,
 			Ordered:        &ordered,
 		})
+		if err != nil {
+			client.Close(err)
+			return nil, err
+		}
 
 		// DataChannel receives two types of messages:
 		// 1. String messages: Control messages (codec, recv)
@@ -280,7 +280,11 @@ func Dial(rawURL string) (core.Producer, error) {
 	client.conn.Listen(func(msg any) {
 		switch msg := msg.(type) {
 		case *pion.ICECandidate:
-			_ = sendOffer.Wait()
+			select {
+			case <-offerSent:
+			case <-mqttClient.done:
+				return
+			}
 			if err := mqttClient.SendCandidate("a=" + msg.ToJSON().Candidate); err != nil {
 				client.Close(err)
 			}
@@ -332,7 +336,8 @@ func Dial(rawURL string) (core.Producer, error) {
 		return nil, err
 	}
 
-	sendOffer.Done(nil)
+	close(offerSent)
+	go mqttClient.readLoop()
 
 	// Wait for connection
 	if err = client.connected.Wait(); err != nil {
@@ -481,24 +486,29 @@ func (c *Client) Start() error {
 		c.setHandler(*c.audioSSRC, reclockPCM(audio.Codec, audio.WriteRTP))
 	}
 
-	return c.conn.Start()
+	if err := c.conn.Start(); err != nil {
+		return err
+	}
+	// Pass an unexpected MQTT loss to the source worker after playback ends.
+	_, err := c.api.GetMqtt().connection()
+	if errors.Is(err, errMQTTStopped) {
+		return nil
+	}
+	return err
 }
 
 func (c *Client) Stop() error {
-	if c.closed {
+	if !c.closed.CompareAndSwap(false, true) {
 		return nil
 	}
 
-	c.closed = true
-
 	c.clearHandlers()
-
-	if c.conn != nil {
-		_ = c.conn.Stop()
-	}
 
 	if c.api != nil {
 		c.api.Close()
+	}
+	if c.conn != nil {
+		_ = c.conn.Stop()
 	}
 
 	return nil

@@ -1,23 +1,32 @@
 package tuya
 
 import (
-	"encoding/hex"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/AlexxIT/go2rtc/pkg/mqtt"
 )
 
+const mqttConnectTimeout = 30 * time.Second
+
+var errMQTTStopped = errors.New("mqtt: stopped")
+
 type TuyaMqttClient struct {
-	client           mqtt.Client
-	waiter           core.Waiter
-	wakeupWaiter     core.Waiter
-	speakerWaiter    core.Waiter
+	mu           sync.Mutex
+	client       *mqtt.Client
+	stopErr      error
+	done         chan struct{}
+	speakerMu    sync.Mutex
+	speakerReply chan error
+
 	publishTopic     string
 	subscribeTopic   string
 	auth             string
@@ -26,7 +35,6 @@ type TuyaMqttClient struct {
 	motoId           string
 	deviceId         string
 	sessionId        string
-	closed           bool
 	webrtcVersion    int
 	handleAnswer     func(answer AnswerFrame)
 	handleCandidate  func(candidate CandidateFrame)
@@ -82,21 +90,6 @@ type DisconnectFrame struct {
 	Mode string `json:"mode"`
 }
 
-type MqttLowPowerMessage struct {
-	Protocol int    `json:"protocol"`
-	T        int    `json:"t"`
-	S        int    `json:"s,omitempty"`
-	Type     string `json:"type,omitempty"`
-	Data     struct {
-		DevID                string                 `json:"devId,omitempty"`
-		Online               bool                   `json:"online,omitempty"`
-		LastOnlineChangeTime int64                  `json:"lastOnlineChangeTime,omitempty"`
-		GwID                 string                 `json:"gwId,omitempty"`
-		Cmd                  string                 `json:"cmd,omitempty"`
-		Dps                  map[string]interface{} `json:"dps,omitempty"`
-	} `json:"data"`
-}
-
 type MqttMessage struct {
 	Protocol int       `json:"protocol"`
 	Pv       string    `json:"pv"`
@@ -106,14 +99,39 @@ type MqttMessage struct {
 
 func NewTuyaMqttClient(deviceId string) *TuyaMqttClient {
 	return &TuyaMqttClient{
-		deviceId:     deviceId,
-		sessionId:    core.RandString(6, 62),
-		waiter:       core.Waiter{},
-		wakeupWaiter: core.Waiter{},
+		deviceId:  deviceId,
+		sessionId: core.RandString(6, 62),
+		done:      make(chan struct{}),
 	}
 }
 
 func (c *TuyaMqttClient) Start(hubConfig *MQTTConfig, webrtcConfig *WebRTCConfig, webrtcVersion int) error {
+	parts := strings.Split(hubConfig.SubscribeTopic, "/")
+	if len(parts) < 4 || parts[3] == "" || strings.ContainsAny(hubConfig.SubscribeTopic, "+#") {
+		return errors.New("mqtt: unsupported Tuya subscription topic")
+	}
+	address, secure, err := mqttBroker(hubConfig.Url)
+	if err != nil {
+		return err
+	}
+	conn, err := mqtt.Dial(address, secure, mqttConnectTimeout)
+	if err != nil {
+		return err
+	}
+	client := mqtt.NewClientWithConfig(conn, mqtt.Config{
+		ConnectTimeout: mqttConnectTimeout,
+		KeepAlive:      60 * time.Second,
+		PingTimeout:    20 * time.Second,
+		AckTimeout:     10 * time.Second,
+	})
+
+	c.mu.Lock()
+	if c.stopErr != nil || c.client != nil {
+		c.mu.Unlock()
+		_ = client.Close()
+		return errors.New("mqtt: Tuya client already started or stopped")
+	}
+	c.client = client
 	c.webrtcVersion = webrtcVersion
 	c.motoId = webrtcConfig.MotoID
 	c.auth = webrtcConfig.Auth
@@ -125,78 +143,106 @@ func (c *TuyaMqttClient) Start(hubConfig *MQTTConfig, webrtcConfig *WebRTCConfig
 	c.publishTopic = strings.Replace(c.publishTopic, "moto_id", c.motoId, 1)
 	c.publishTopic = strings.Replace(c.publishTopic, "{device_id}", c.deviceId, 1)
 
-	parts := strings.Split(c.subscribeTopic, "/")
 	c.uid = parts[3]
+	c.mu.Unlock()
 
-	opts := mqtt.NewClientOptions().AddBroker(hubConfig.Url).
-		SetClientID(hubConfig.ClientID).
-		SetUsername(hubConfig.Username).
-		SetPassword(hubConfig.Password).
-		SetOnConnectHandler(c.onConnect).
-		SetAutoReconnect(true).
-		SetMaxReconnectInterval(30 * time.Second).
-		SetConnectTimeout(30 * time.Second).
-		SetKeepAlive(60 * time.Second).
-		SetPingTimeout(20 * time.Second)
-
-	c.client = mqtt.NewClient(opts)
-
-	if token := c.client.Connect(); token.Wait() && token.Error() != nil {
-		return token.Error()
-	}
-
-	if err := c.waiter.Wait(); err != nil {
+	if err = client.Connect(hubConfig.ClientID, hubConfig.Username, hubConfig.Password); err != nil {
+		c.stop(err, false)
 		return err
 	}
-
+	if err = client.Subscribe(c.subscribeTopic); err != nil {
+		c.stop(err, false)
+		return err
+	}
 	return nil
 }
 
-func (c *TuyaMqttClient) Stop() {
-	c.waiter.Done(errors.New("mqtt: stopped"))
-	c.wakeupWaiter.Done(errors.New("mqtt: stopped"))
-	c.speakerWaiter.Done(errors.New("mqtt: stopped"))
-
-	if c.client != nil {
-		_ = c.SendDisconnect()
-		c.client.Disconnect(100)
+func mqttBroker(rawURL string) (address string, secure bool, err error) {
+	if strings.HasPrefix(rawURL, ":") {
+		rawURL = "127.0.0.1" + rawURL
 	}
+	if !strings.Contains(rawURL, "://") {
+		rawURL = "tcp://" + rawURL
+	}
+	broker, err := url.Parse(rawURL)
+	if err != nil {
+		return "", false, err
+	}
+	if broker.Hostname() == "" || broker.Port() == "" {
+		return "", false, errors.New("mqtt: Tuya broker must specify a host and port")
+	}
+	switch broker.Scheme {
+	case "mqtt", "tcp":
+		return broker.Host, false, nil
+	case "ssl", "tls", "mqtts", "mqtt+ssl", "tcps":
+		return broker.Host, true, nil
+	default:
+		return "", false, fmt.Errorf("mqtt: unsupported Tuya broker scheme %q", broker.Scheme)
+	}
+}
 
-	c.closed = true
+func (c *TuyaMqttClient) connection() (*mqtt.Client, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopErr != nil {
+		return nil, c.stopErr
+	}
+	if c.client == nil {
+		return nil, errors.New("mqtt: Tuya client not connected")
+	}
+	return c.client, nil
+}
+
+func (c *TuyaMqttClient) Stop() {
+	c.stop(errMQTTStopped, true)
+}
+
+func (c *TuyaMqttClient) stop(err error, disconnect bool) bool {
+	c.mu.Lock()
+	if c.stopErr != nil {
+		c.mu.Unlock()
+		return false
+	}
+	c.stopErr = err
+	close(c.done)
+	client := c.client
+	c.mu.Unlock()
+
+	if client != nil {
+		if disconnect {
+			sent := make(chan struct{})
+			go func() {
+				defer close(sent)
+				_ = c.publish(client, "disconnect", 302, "", DisconnectFrame{Mode: "webrtc"})
+			}()
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-sent:
+			case <-timer.C:
+			}
+		}
+		_ = client.Close()
+	}
+	return true
 }
 
 // WakeUp sends a wake-up signal to battery-powered cameras (LowPower mode).
 // The camera wakes up and starts responding immediately - we don't wait for dps[149].
 // Note: LowPower cameras sleep after ~3 minutes of inactivity.
 func (c *TuyaMqttClient) WakeUp(localKey string) error {
-	// Calculate CRC32 of localKey as wake-up payload
-	crc := crc32.ChecksumIEEE([]byte(localKey))
-
-	// Convert to hex string
-	hexStr := fmt.Sprintf("%08x", crc)
-
-	// Convert hex string to byte array (2 chars at a time)
-	payload := make([]byte, len(hexStr)/2)
-	for i := 0; i < len(hexStr); i += 2 {
-		b, err := hex.DecodeString(hexStr[i : i+2])
-		if err != nil {
-			return fmt.Errorf("failed to decode hex: %w", err)
-		}
-		payload[i/2] = b[0]
+	client, err := c.connection()
+	if err != nil {
+		return err
 	}
-
-	// Publish to wake-up topic: m/w/{deviceId}
-	wakeUpTopic := fmt.Sprintf("m/w/%s", c.deviceId)
-	token := c.client.Publish(wakeUpTopic, 1, false, payload)
-	if token.Wait() && token.Error() != nil {
-		return fmt.Errorf("failed to publish wake-up message: %w", token.Error())
+	var payload [4]byte
+	binary.BigEndian.PutUint32(payload[:], crc32.ChecksumIEEE([]byte(localKey)))
+	if err = client.Publish("m/w/"+c.deviceId, payload[:]); err != nil {
+		return fmt.Errorf("failed to publish wake-up message: %w", err)
 	}
-
-	// Subscribe to lowPower topic to receive dps[149] status updates
-	// (we don't wait for this signal - camera responds immediately)
-	lowPowerTopic := fmt.Sprintf("smart/decrypt/in/%s", c.deviceId)
-	if token := c.client.Subscribe(lowPowerTopic, 1, c.onLowPowerMessage); token.Wait() && token.Error() != nil {
-		return fmt.Errorf("failed to subscribe to lowPower topic: %w", token.Error())
+	// Keep the low-power subscription. The DPS 149 update does not gate signaling.
+	if err = client.Subscribe("smart/decrypt/in/" + c.deviceId); err != nil {
+		return fmt.Errorf("failed to subscribe to lowPower topic: %w", err)
 	}
 
 	return nil
@@ -251,6 +297,19 @@ func (c *TuyaMqttClient) SendResolution(resolution int) error {
 }
 
 func (c *TuyaMqttClient) SendSpeaker(speaker int) error {
+	c.speakerMu.Lock()
+	defer c.speakerMu.Unlock()
+
+	reply := make(chan error, 1)
+	c.mu.Lock()
+	c.speakerReply = reply
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.speakerReply = nil
+		c.mu.Unlock()
+	}()
+
 	if err := c.sendMqttMessage("speaker", 312, "", SpeakerFrame{
 		Mode:  "webrtc",
 		Value: speaker, // 0: off, 1: on
@@ -258,8 +317,13 @@ func (c *TuyaMqttClient) SendSpeaker(speaker int) error {
 		return err
 	}
 
-	// Wait for camera response
-	if err := c.speakerWaiter.Wait(); err != nil {
+	var err error
+	select {
+	case err = <-reply:
+	case <-c.done:
+		err = c.stopErr
+	}
+	if err != nil {
 		return fmt.Errorf("speaker wait failed: %w", err)
 	}
 
@@ -272,18 +336,36 @@ func (c *TuyaMqttClient) SendDisconnect() error {
 	})
 }
 
-func (c *TuyaMqttClient) onConnect(client mqtt.Client) {
-	if token := client.Subscribe(c.subscribeTopic, 1, c.onMessage); token.Wait() && token.Error() != nil {
-		c.waiter.Done(token.Error())
+// Start the application reader after all WebRTC handlers are installed. The
+// native reader already handles ACKs, queues publishes and records errors.
+func (c *TuyaMqttClient) readLoop() {
+	client, err := c.connection()
+	if err != nil {
 		return
 	}
-
-	c.waiter.Done(nil)
+	for {
+		topic, payload, err := client.Read()
+		if err != nil {
+			// End this signaling session so a fresh producer can start a new one.
+			if c.stop(err, false) {
+				c.onError(err)
+			}
+			return
+		}
+		select {
+		case <-c.done:
+			return
+		default:
+		}
+		if topic == c.subscribeTopic {
+			c.onMessage(payload)
+		}
+	}
 }
 
-func (c *TuyaMqttClient) onMessage(client mqtt.Client, msg mqtt.Message) {
+func (c *TuyaMqttClient) onMessage(payload []byte) {
 	var rmqtt MqttMessage
-	if err := json.Unmarshal(msg.Payload(), &rmqtt); err != nil {
+	if err := json.Unmarshal(payload, &rmqtt); err != nil {
 		c.onError(err)
 		return
 	}
@@ -302,28 +384,6 @@ func (c *TuyaMqttClient) onMessage(client mqtt.Client, msg mqtt.Message) {
 		c.onMqttDisconnect()
 	case "speaker":
 		c.onMqttSpeaker(&rmqtt)
-	}
-}
-
-func (c *TuyaMqttClient) onLowPowerMessage(client mqtt.Client, msg mqtt.Message) {
-	var message MqttLowPowerMessage
-	if err := json.Unmarshal(msg.Payload(), &message); err != nil {
-		return
-	}
-
-	// Check if protocol is 4 and dps[149] is true
-	// https://developer.tuya.com/en/docs/iot-device-dev/doorbell_solution?id=Kayamyivh15ox#title-2-Battery
-	if message.Protocol == 4 {
-		if val, ok := message.Data.Dps["149"]; ok {
-			if ready, ok := val.(bool); ok && ready {
-				// Camera is now ready after wake-up (dps[149]:true received).
-				// However, we don't wait for this signal (like ismartlife.me doesn't either).
-				// The camera starts responding immediately after WakeUp() is called,
-				// so we proceed with the connection without blocking.
-				// This waiter is kept for potential future use.
-				c.wakeupWaiter.Done(nil)
-			}
-		}
 	}
 }
 
@@ -352,8 +412,9 @@ func (c *TuyaMqttClient) onMqttCandidate(msg *MqttMessage) {
 }
 
 func (c *TuyaMqttClient) onMqttDisconnect() {
-	c.closed = true
-	c.onDisconnect()
+	if c.stop(errors.New("mqtt: disconnect"), false) && c.handleDisconnect != nil {
+		c.handleDisconnect()
+	}
 }
 
 func (c *TuyaMqttClient) onMqttSpeaker(msg *MqttMessage) {
@@ -361,14 +422,18 @@ func (c *TuyaMqttClient) onMqttSpeaker(msg *MqttMessage) {
 		ResCode int `json:"resCode"`
 	}
 
-	if err := json.Unmarshal(msg.Data.Message, &speakerResponse); err == nil {
-		if speakerResponse.ResCode != 0 {
-			c.speakerWaiter.Done(fmt.Errorf("speaker failed with resCode: %d", speakerResponse.ResCode))
-			return
+	var err error
+	if json.Unmarshal(msg.Data.Message, &speakerResponse) == nil && speakerResponse.ResCode != 0 {
+		err = fmt.Errorf("speaker failed with resCode: %d", speakerResponse.ResCode)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.speakerReply != nil {
+		select {
+		case c.speakerReply <- err:
+		default:
 		}
 	}
-
-	c.speakerWaiter.Done(nil)
 }
 
 func (c *TuyaMqttClient) onAnswer(answer AnswerFrame) {
@@ -383,23 +448,21 @@ func (c *TuyaMqttClient) onCandidate(candidate CandidateFrame) {
 	}
 }
 
-func (c *TuyaMqttClient) onDisconnect() {
-	if c.handleDisconnect != nil {
-		c.handleDisconnect()
-	}
-}
-
 func (c *TuyaMqttClient) onError(err error) {
 	if c.handleError != nil {
 		c.handleError(err)
 	}
 }
 
-func (c *TuyaMqttClient) sendMqttMessage(messageType string, protocol int, transactionID string, data interface{}) error {
-	if c.closed {
-		return fmt.Errorf("mqtt client is closed, send mqtt message fail")
+func (c *TuyaMqttClient) sendMqttMessage(messageType string, protocol int, transactionID string, data any) error {
+	client, err := c.connection()
+	if err != nil {
+		return err
 	}
+	return c.publish(client, messageType, protocol, transactionID, data)
+}
 
+func (c *TuyaMqttClient) publish(client *mqtt.Client, messageType string, protocol int, transactionID string, data any) error {
 	jsonMessage, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -427,9 +490,8 @@ func (c *TuyaMqttClient) sendMqttMessage(messageType string, protocol int, trans
 		return err
 	}
 
-	token := c.client.Publish(c.publishTopic, 1, false, payload)
-	if !token.WaitTimeout(10 * time.Second) {
-		return fmt.Errorf("mqtt: timeout publishing %s", messageType)
+	if err = client.Publish(c.publishTopic, payload); errors.Is(err, mqtt.ErrAckTimeout) {
+		return fmt.Errorf("mqtt: timeout publishing %s: %w", messageType, err)
 	}
-	return token.Error()
+	return err
 }

@@ -129,7 +129,6 @@ The project uses [UPX](https://github.com/upx/upx) to compress binaries for Linu
   - github.com/miekg/dns
     - golang.org/x/mod
     - golang.org/x/net
-    - golang.org/x/sync
     - golang.org/x/sys
     - golang.org/x/tools
 - github.com/AlexxIT/go2rtc/pkg/pcm
@@ -193,11 +192,10 @@ The project uses [UPX](https://github.com/upx/upx) to compress binaries for Linu
 - github.com/AlexxIT/go2rtc/pkg/tutk/dtls
   - github.com/pion/dtls/v3
   - golang.org/x/crypto
+- github.com/AlexxIT/go2rtc/pkg/roborock/iot
+  - github.com/AlexxIT/go2rtc/pkg/mqtt (standard library only)
 - github.com/AlexxIT/go2rtc/pkg/tuya
-  - github.com/eclipse/paho.mqtt.golang
-    - github.com/gorilla/websocket
-    - golang.org/x/net
-    - golang.org/x/sync
+  - github.com/AlexxIT/go2rtc/pkg/mqtt (standard library only)
   - github.com/google/uuid
   - github.com/pion/rtp
   - github.com/pion/webrtc/v4
@@ -224,7 +222,6 @@ The project uses [UPX](https://github.com/upx/upx) to compress binaries for Linu
 
 ## Licenses
 
-- github.com/eclipse/paho.mqtt.golang - EPL-2.0 or BSD-3-Clause
 - github.com/expr-lang/expr - MIT
 - github.com/google/uuid - BSD-3-Clause
 - github.com/gorilla/websocket - BSD-2-Clause
@@ -258,7 +255,6 @@ The project uses [UPX](https://github.com/upx/upx) to compress binaries for Linu
 - go.yaml.in/yaml/v3 - MIT and Apache-2.0
 - golang.org/x/crypto - BSD-3-Clause
 - golang.org/x/net - BSD-3-Clause
-- golang.org/x/sync - BSD-3-Clause
 - golang.org/x/sys - BSD-3-Clause
 - golang.org/x/time - BSD-3-Clause
 - gopkg.in/yaml.v3 - MIT and Apache-2.0

@@ -13,6 +13,12 @@
 - Obtain `device_id`, `client_id`, `client_secret`, and `uid` from [Tuya IoT Platform](https://iot.tuya.com/). [Here's a guide](https://xzetsubou.github.io/hass-localtuya/cloud_api/).
 - Please ensure that you have subscribed to the `IoT Video Live Stream` service (Free Trial) in the Tuya Developer Platform, otherwise the stream will not work (Tuya Developer Platform > Service API > Authorize > IoT Video Live Stream).
 
+## MQTT signaling
+
+Tuya camera signaling uses MQTT 3.1.1 over TCP or TLS with exact subscription topics. MQTT over WebSocket and wildcard subscriptions are unsupported. The Tuya WebRTC documentation shows a TLS broker and an exact IPC topic. [Tuya WebRTC MQTT configuration](https://developer.tuya.com/en/docs/iot/webrtc?id=Kacsd4x2hl0se)
+
+If MQTT drops during playback, go2rtc ends the camera session. The stream lifecycle can start a fresh session while viewers remain connected. Playback may briefly interrupt during recovery.
+
 ## Configuration
 
 Use the `resolution` parameter to select the stream (not all cameras support an `hd` stream through WebRTC even if the camera supports it):

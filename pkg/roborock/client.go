@@ -6,13 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/rpc"
 	"net/url"
 	"regexp"
 	"strconv"
-	"sync"
 	"time"
-
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/roborock/iot"
@@ -29,7 +26,7 @@ type Client struct {
 	url string
 
 	conn *webrtc.Conn
-	iot  *rpc.Client
+	iot  *iot.Client
 
 	devKey   string
 	pin      string
@@ -50,7 +47,13 @@ func Dial(rawURL string) (*Client, error) {
 	return client, nil
 }
 
-func (c *Client) Dial() error {
+func (c *Client) Dial() (err error) {
+	defer func() {
+		if err != nil {
+			c.close()
+		}
+	}()
+
 	u, err := url.Parse(c.url)
 	if err != nil {
 		return err
@@ -60,7 +63,7 @@ func (c *Client) Dial() error {
 		return err
 	}
 
-	if c.pin = u.Query().Get("pin"); c.pin != "" {		
+	if c.pin = u.Query().Get("pin"); c.pin != "" {
 		// A 32-char lowercase hex pin is already the MD5 homesec
 		// password (pre-hashed credential); pass it through instead
 		// of hashing it a second time.
@@ -73,7 +76,13 @@ func (c *Client) Dial() error {
 	return nil
 }
 
-func (c *Client) Connect() error {
+func (c *Client) Connect() (err error) {
+	defer func() {
+		if err != nil {
+			c.close()
+		}
+	}()
+
 	// 1. Check if camera ready for connection
 	for i := 0; ; i++ {
 		clientID, err := c.GetHomesecConnectStatus()
@@ -116,7 +125,8 @@ func (c *Client) Connect() error {
 	}
 
 	var connected = make(chan bool)
-	var sendOffer sync.WaitGroup
+	offerReady := make(chan struct{})
+	offerSent := false
 
 	c.conn = webrtc.NewConn(pc)
 	c.conn.FormatName = "roborock"
@@ -127,8 +137,9 @@ func (c *Client) Connect() error {
 		switch msg := msg.(type) {
 		case *pion.ICECandidate:
 			if msg != nil && msg.Component == 1 {
-				sendOffer.Wait()
-				_ = c.SendICEtoRobot(msg.ToJSON().Candidate, "0")
+				if candidateAfterSDP(offerReady, &offerSent) {
+					_ = c.SendICEtoRobot(msg.ToJSON().Candidate, "0")
+				}
 			}
 		case pion.PeerConnectionState:
 			if msg == pion.PeerConnectionStateConnecting {
@@ -143,7 +154,11 @@ func (c *Client) Connect() error {
 	})
 
 	// 5. Send Offer
-	sendOffer.Add(1)
+	defer func() {
+		if !offerSent {
+			close(offerReady)
+		}
+	}()
 
 	medias := []*core.Media{
 		{Kind: core.KindVideo, Direction: core.DirectionRecvonly},
@@ -159,8 +174,8 @@ func (c *Client) Connect() error {
 	if err = c.SendSDPtoRobot(offer); err != nil {
 		return err
 	}
-
-	sendOffer.Done()
+	offerSent = true
+	close(offerReady)
 
 	// 6. Receive answer
 	ts := time.Now().Add(time.Second * 5)
@@ -181,6 +196,7 @@ func (c *Client) Connect() error {
 	}
 
 	ticker := time.NewTicker(time.Second * 2)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
@@ -205,6 +221,11 @@ func (c *Client) Connect() error {
 			return nil
 		}
 	}
+}
+
+func candidateAfterSDP(ready <-chan struct{}, sent *bool) bool {
+	<-ready
+	return *sent
 }
 
 func (c *Client) CheckHomesecPassword() (err error) {
@@ -386,4 +407,13 @@ func (c *Client) Request(method string, args any) (err error) {
 	}
 
 	return
+}
+
+func (c *Client) close() {
+	if c.conn != nil {
+		_ = c.conn.Close()
+	}
+	if c.iot != nil {
+		_ = c.iot.Close()
+	}
 }
