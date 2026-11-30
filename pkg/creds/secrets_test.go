@@ -5,8 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/rs/zerolog"
-	"github.com/stretchr/testify/require"
 )
 
 func isolateTestSecrets(t *testing.T) {

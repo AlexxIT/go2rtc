@@ -5,7 +5,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 )
 
 func TestDemuxerReadsLatePMT(t *testing.T) {

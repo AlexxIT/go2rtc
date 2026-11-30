@@ -7,7 +7,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/onvif"
-	"github.com/stretchr/testify/require"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 )
 
 func TestMediaURIEscapesStreamName(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/assert"
+	"github.com/AlexxIT/go2rtc/pkg/testing/assert"
 )
 
 func TestURLParse(t *testing.T) {

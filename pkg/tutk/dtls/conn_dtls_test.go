@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/dtls/v3"
-	"github.com/stretchr/testify/require"
 )
 
 // dtlsPair connects a DTLS client and server through in-memory channels.

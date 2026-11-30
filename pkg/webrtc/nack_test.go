@@ -4,10 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 // Exercise the actual connection lifecycle and Pion NACK responder over local ICE.

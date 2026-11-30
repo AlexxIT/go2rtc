@@ -5,9 +5,9 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/assert"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/sdp/v3"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestSDP(t *testing.T) {

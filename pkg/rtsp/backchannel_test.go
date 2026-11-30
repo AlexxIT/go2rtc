@@ -12,8 +12,8 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 const backchannelSDP = "v=0\r\n" +

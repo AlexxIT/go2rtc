@@ -7,7 +7,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flv"
-	"github.com/stretchr/testify/require"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 )
 
 // A tag with an empty payload fills a buffer of exactly the 15-byte header.

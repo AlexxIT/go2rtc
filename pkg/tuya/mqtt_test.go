@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/stretchr/testify/require"
 )
 
 type publishToken struct {

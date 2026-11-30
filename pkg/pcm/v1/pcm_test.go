@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	v2 "github.com/AlexxIT/go2rtc/pkg/pcm"
-	"github.com/stretchr/testify/require"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 )
 
 func TestPCMUtoPCM(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 )
 
 // packetConn returns each packet with a separate Read call

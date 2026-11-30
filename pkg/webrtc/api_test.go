@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 func TestFiltersIPFilter(t *testing.T) {

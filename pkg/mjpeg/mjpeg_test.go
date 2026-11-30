@@ -3,7 +3,7 @@ package mjpeg
 import (
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 )
 
 func TestRFC2435(t *testing.T) {

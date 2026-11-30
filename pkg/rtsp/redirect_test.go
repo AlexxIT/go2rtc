@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
-	"github.com/stretchr/testify/require"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 )
 
 const redirectSDP = "v=0\r\n" +

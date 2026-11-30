@@ -3,8 +3,8 @@ package webrtc
 import (
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 func TestAlexa(t *testing.T) {

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 // nackPeer is a go2rtc server connection (production API, production

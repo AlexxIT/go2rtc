@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/internal/api/ws"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	pion "github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 func TestWebRTCAPIv1(t *testing.T) {

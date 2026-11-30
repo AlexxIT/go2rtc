@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/rtcp"
-	"github.com/stretchr/testify/require"
 )
 
 // readRTCP reads one interleaved frame and returns its channel and RTCP packet

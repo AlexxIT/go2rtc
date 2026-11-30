@@ -7,8 +7,8 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
+	"github.com/AlexxIT/go2rtc/pkg/testing/require"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 func tagTimeMS(tag []byte) uint32 {
