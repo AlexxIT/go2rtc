@@ -1,5 +1,6 @@
 {
   "devDependencies": {
+    "@scalar/server-side-rendering": "0.1.65",
     "@types/node": "^25.2.0",
     "eslint": "8.57.1",
     "eslint-plugin-html": "^8.1.4",
