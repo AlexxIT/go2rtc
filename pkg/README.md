@@ -207,13 +207,10 @@ The project uses [UPX](https://github.com/upx/upx) to compress binaries for Linu
   - github.com/pion/rtp
 - github.com/AlexxIT/go2rtc/pkg/ring
   - github.com/google/uuid
-  - github.com/gorilla/websocket
   - github.com/pion/rtp
   - github.com/pion/webrtc/v4
 - github.com/AlexxIT/go2rtc/pkg/flussonic
-  - github.com/gorilla/websocket
 - github.com/AlexxIT/go2rtc/pkg/ivideon
-  - github.com/gorilla/websocket
 - github.com/rs/zerolog
   - github.com/mattn/go-colorable
     - github.com/mattn/go-isatty
@@ -227,7 +224,7 @@ The project uses [UPX](https://github.com/upx/upx) to compress binaries for Linu
 - github.com/eclipse/paho.mqtt.golang - EPL-2.0 or BSD-3-Clause
 - github.com/expr-lang/expr - MIT
 - github.com/google/uuid - BSD-3-Clause
-- github.com/gorilla/websocket - BSD-2-Clause
+- github.com/gorilla/websocket - BSD-2-Clause (transitive dependency of Paho MQTT)
 - github.com/mattn/go-colorable - MIT
 - github.com/mattn/go-isatty - MIT
 - github.com/miekg/dns - BSD-3-Clause

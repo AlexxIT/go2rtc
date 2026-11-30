@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/AlexxIT/go2rtc/pkg/tcp/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/websocket"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
@@ -55,7 +55,7 @@ func (c *Conn) Dial() (err error) {
 			c.Protocol = "rtsp+udp"
 		}
 	default:
-		conn, err = websocket.Dial(c.Transport)
+		conn, err = websocket.DialStream(c.Transport)
 		c.Protocol = "ws"
 	}
 	if err != nil {

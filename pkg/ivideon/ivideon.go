@@ -9,7 +9,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/mp4"
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/websocket"
 )
 
 type Producer struct {
@@ -29,7 +29,7 @@ func Dial(source string) (core.Producer, error) {
 		return nil, err
 	}
 
-	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	conn, err := websocket.Dial(url, nil)
 	if err != nil {
 		return nil, err
 	}

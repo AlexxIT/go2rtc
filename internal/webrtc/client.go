@@ -14,7 +14,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/websocket"
 	pion "github.com/pion/webrtc/v4"
 )
 
@@ -70,7 +70,7 @@ func streamsHandler(rawURL string) (core.Producer, error) {
 // ex: ws://localhost:1984/api/ws?src=camera1
 func go2rtcClient(url string) (core.Producer, error) {
 	// 1. Connect to signalign server
-	conn, _, err := Dial(url)
+	conn, err := Dial(url)
 	if err != nil {
 		return nil, err
 	}
@@ -239,14 +239,14 @@ func whepClient(url string) (core.Producer, error) {
 }
 
 // Dial - websocket.Dial with Basic auth support
-func Dial(rawURL string) (*websocket.Conn, *http.Response, error) {
+func Dial(rawURL string) (*websocket.Conn, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if u.User == nil {
-		return websocket.DefaultDialer.Dial(rawURL, nil)
+		return websocket.Dial(rawURL, nil)
 	}
 
 	user := u.User.Username()
@@ -259,5 +259,5 @@ func Dial(rawURL string) (*websocket.Conn, *http.Response, error) {
 		},
 	}
 
-	return websocket.DefaultDialer.Dial(u.String(), header)
+	return websocket.Dial(u.String(), header)
 }

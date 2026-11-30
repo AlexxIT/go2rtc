@@ -1,14 +1,15 @@
 package ring
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/websocket"
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 )
 
 type SessionBody struct {
@@ -118,15 +119,10 @@ func StartWebsocket(cameraID int, api *RingApi) (*WSClient, error) {
 	httpHeader := http.Header{}
 	httpHeader.Set("User-Agent", "android:com.ringapp")
 
-	client.ws, _, err = websocket.DefaultDialer.Dial(url, httpHeader)
+	client.ws, err = websocket.Dial(url, httpHeader)
 	if err != nil {
 		return nil, err
 	}
-
-	client.ws.SetCloseHandler(func(code int, text string) error {
-		client.onWsClose()
-		return nil
-	})
 
 	go client.startPingLoop()
 	go client.startMessageLoop()
@@ -178,6 +174,10 @@ func (c *WSClient) startMessageLoop() {
 		default:
 			var res WSMessage
 			if err := c.ws.ReadJSON(&res); err != nil {
+				var closeErr *websocket.CloseError
+				if errors.As(err, &closeErr) {
+					c.onWsClose()
+				}
 				select {
 				case <-c.closed:
 					// Ignore error if closed

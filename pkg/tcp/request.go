@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -91,39 +92,9 @@ func Do(req *http.Request) (*http.Response, error) {
 			return nil, errors.New("unsupported auth: " + auth)
 		}
 
-		realm := Between(auth, `realm="`, `"`)
-		nonce := Between(auth, `nonce="`, `"`)
-		qop := Between(auth, `qop="`, `"`)
-
-		username := user.Username()
-		password, _ := user.Password()
-		ha1 := HexMD5(username, realm, password)
-
-		uri := req.URL.RequestURI()
-		ha2 := HexMD5(req.Method, uri)
-
-		var header string
-
-		switch qop {
-		case "":
-			response := HexMD5(ha1, nonce, ha2)
-			header = fmt.Sprintf(
-				`Digest username="%s", realm="%s", nonce="%s", uri="%s", response="%s"`,
-				username, realm, nonce, uri, response,
-			)
-		case "auth":
-			nc := "00000001"
-			cnonce := core.RandString(32, 64)
-			response := HexMD5(ha1, nonce, nc, cnonce, qop, ha2)
-			header = fmt.Sprintf(
-				`Digest username="%s", realm="%s", nonce="%s", uri="%s", qop=%s, nc=%s, cnonce="%s", response="%s"`,
-				username, realm, nonce, uri, qop, nc, cnonce, response,
-			)
-		default:
-			return nil, errors.New("unsupported qop: " + auth)
+		if err := DigestAuth(req, user, auth); err != nil {
+			return nil, err
 		}
-
-		req.Header.Set("Authorization", header)
 
 		if res, err = client.Do(req); err != nil {
 			return nil, err
@@ -131,6 +102,42 @@ func Do(req *http.Request) (*http.Response, error) {
 	}
 
 	return res, nil
+}
+
+// DigestAuth sets the Authorization header from a Digest challenge.
+func DigestAuth(req *http.Request, user *url.Userinfo, challenge string) error {
+	if user == nil || !strings.HasPrefix(challenge, "Digest") {
+		return errors.New("unsupported auth: " + challenge)
+	}
+	realm := Between(challenge, `realm="`, `"`)
+	nonce := Between(challenge, `nonce="`, `"`)
+	qop := Between(challenge, `qop="`, `"`)
+	username := user.Username()
+	password, _ := user.Password()
+	ha1 := HexMD5(username, realm, password)
+	uri := req.URL.RequestURI()
+	ha2 := HexMD5(req.Method, uri)
+
+	var header string
+	switch qop {
+	case "":
+		response := HexMD5(ha1, nonce, ha2)
+		header = fmt.Sprintf(`Digest username=%q, realm=%q, nonce=%q, uri=%q, response=%q`, username, realm, nonce, uri, response)
+	case "auth":
+		const nc = "00000001"
+		cnonce := core.RandString(32, 64)
+		response := HexMD5(ha1, nonce, nc, cnonce, qop, ha2)
+		header = fmt.Sprintf(`Digest username=%q, realm=%q, nonce=%q, uri=%q, qop=%s, nc=%s, cnonce=%q, response=%q`, username, realm, nonce, uri, qop, nc, cnonce, response)
+	default:
+		return errors.New("unsupported qop: " + challenge)
+	}
+	req.Header.Set("Authorization", header)
+	return nil
+}
+
+// InsecureTLSConfig returns the legacy camera TLS config for explicitly insecure schemes.
+func InsecureTLSConfig() *tls.Config {
+	return insecureConfig.Clone()
 }
 
 var client *http.Client
