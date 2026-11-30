@@ -37,6 +37,8 @@ func Init() {
 	})
 
 	api.HandleFunc("api/wyze", apiWyze)
+	api.HandleFunc("api/wyze/position", apiPosition)
+	api.HandleFunc("api/wyze/ptz", apiPTZ)
 }
 
 func getCloud(email string) (*wyze.Cloud, error) {
