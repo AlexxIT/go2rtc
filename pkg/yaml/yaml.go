@@ -3,15 +3,23 @@ package yaml
 import (
 	"bytes"
 	"errors"
+	"fmt"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func Unmarshal(in []byte, out interface{}) (err error) {
 	return yaml.Unmarshal(in, out)
 }
 
-func Encode(v any, indent int) ([]byte, error) {
+func Encode(v any, indent int) (out []byte, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			out = nil
+			err = fmt.Errorf("yaml: encode: %v", recovered)
+		}
+	}()
+
 	b := bytes.NewBuffer(nil)
 	e := yaml.NewEncoder(b)
 	e.SetIndent(indent)
@@ -38,6 +46,10 @@ func Patch(in []byte, path []string, value any) ([]byte, error) {
 }
 
 func patch(in []byte, path []string, value any) ([]byte, error) {
+	if len(path) == 0 {
+		return nil, errors.New("yaml: path not exist")
+	}
+
 	var root yaml.Node
 	if err := yaml.Unmarshal(in, &root); err != nil {
 		// invalid yaml
