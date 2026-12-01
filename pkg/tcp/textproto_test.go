@@ -3,6 +3,7 @@ package tcp
 import (
 	"bufio"
 	"bytes"
+	"io"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -25,6 +26,59 @@ WWW-Authenticate: Digest realm="testrealm@host.com",
 	res, err := ReadResponse(r)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+}
+
+func TestReadContentLength(t *testing.T) {
+	readers := []struct {
+		name, startLine string
+		read            func(*bufio.Reader) ([]byte, error)
+	}{
+		{"request", "SET_PARAMETER rtsp://example.com/stream RTSP/1.0\r\n", func(r *bufio.Reader) ([]byte, error) {
+			req, err := ReadRequest(r)
+			if err != nil {
+				return nil, err
+			}
+			return req.Body, nil
+		}},
+		{"response", "RTSP/1.0 200 OK\r\n", func(r *bufio.Reader) ([]byte, error) {
+			res, err := ReadResponse(r)
+			if err != nil {
+				return nil, err
+			}
+			return res.Body, nil
+		}},
+	}
+
+	tests := []struct {
+		name, headers, data string
+		body                []byte
+		rest, err           string
+	}{
+		{"missing", "", "next", nil, "next", ""},
+		{"zero", "Content-Length: 0\r\n", "next", nil, "next", ""},
+		{"valid", "Content-Length: 4\r\n", "testnext", []byte("test"), "next", ""},
+		{"identical lengths", "Content-Length: 4\r\nContent-Length: 4\r\n", "testnext", []byte("test"), "next", ""},
+		{"over limit", "Content-Length: 1048577\r\n", "next", nil, "next", "Content-Length exceeds"},
+		{"truncated", "Content-Length: 4\r\n", "tes", nil, "", "unexpected EOF"},
+	}
+
+	for _, reader := range readers {
+		for _, tt := range tests {
+			t.Run(reader.name+"/"+tt.name, func(t *testing.T) {
+				r := bufio.NewReader(strings.NewReader(reader.startLine + tt.headers + "\r\n" + tt.data))
+				body, err := reader.read(r)
+				if tt.err != "" {
+					require.ErrorContains(t, err, tt.err)
+				} else {
+					require.NoError(t, err)
+				}
+				require.Equal(t, tt.body, body)
+				rest, err := io.ReadAll(r)
+				require.NoError(t, err)
+				require.Equal(t, tt.rest, string(rest))
+			})
+		}
+	}
 }
 
 func TestRequestStringHeaderOrder(t *testing.T) {
