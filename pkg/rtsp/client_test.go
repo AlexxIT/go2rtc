@@ -1,10 +1,14 @@
 package rtsp
 
 import (
+	"fmt"
 	"net"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/stretchr/testify/require"
 )
 
@@ -107,4 +111,90 @@ Session: 1
 	ch, err := client.SetupMedia(client.Medias[2])
 	require.Nil(t, err)
 	require.Equal(t, ch, byte(4))
+}
+
+func TestSetupMediaUDPTimeoutRetriesAndMixedServerPorts(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+
+	var setups atomic.Int32
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		buf := make([]byte, 8192)
+		for {
+			n, err := conn.Read(buf)
+			if err != nil {
+				return
+			}
+			req := string(buf[:n])
+			cseq := "1"
+			for _, line := range strings.Split(req, "\r\n") {
+				if strings.HasPrefix(strings.ToLower(line), "cseq:") {
+					cseq = strings.TrimSpace(line[5:])
+					break
+				}
+			}
+
+			switch {
+			case strings.HasPrefix(req, "SETU"):
+				count := setups.Add(1)
+				if count <= 6 {
+					// Simulate 6 i/o timeouts on initial SETUP attempts.
+					continue
+				}
+				if count == 7 {
+					// 7th attempt succeeds without server_port (OpenIPC-style).
+					_, _ = fmt.Fprintf(conn, "RTSP/1.0 200 OK\r\nCseq: %s\r\nSession: 1\r\nTransport: RTP/AVP/UDP;unicast;client_port=5000-5001\r\n\r\n", cseq)
+				} else {
+					// Second track succeeds with server_port, triggering hole-punch WriteToUDP.
+					_, _ = fmt.Fprintf(conn, "RTSP/1.0 200 OK\r\nCseq: %s\r\nSession: 1\r\nTransport: RTP/AVP/UDP;unicast;client_port=5002-5003;server_port=40000-40001;ssrc=1234\r\n\r\n", cseq)
+				}
+			case strings.HasPrefix(req, "TEAR"):
+				return
+			}
+		}
+	}()
+
+	client := NewClient("rtsp://" + ln.Addr().String() + "/stream")
+	client.Transport = "udp"
+	client.Timeout = 1
+	require.NoError(t, client.Dial())
+	defer client.Close()
+
+	video := &core.Media{ID: "trackID=0"}
+	audio := &core.Media{ID: "trackID=1"}
+
+	for i := 0; i < 6; i++ {
+		_, err = client.SetupMedia(video)
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	}
+	require.Empty(t, client.udpConn)
+	require.Empty(t, client.udpAddr)
+
+	ch0, err := client.SetupMedia(video)
+	require.NoError(t, err)
+	require.Equal(t, byte(0), ch0)
+	require.Len(t, client.udpConn, 2)
+	require.Len(t, client.udpAddr, 2)
+	require.Nil(t, client.udpAddr[0])
+
+	_, err = client.WriteToUDP([]byte{0x80}, ch0)
+	require.Error(t, err)
+
+	ch1, err := client.SetupMedia(audio)
+	require.NoError(t, err)
+	require.Equal(t, byte(2), ch1)
+	require.Len(t, client.udpConn, 4)
+	require.Len(t, client.udpAddr, 4)
+	require.NotNil(t, client.udpAddr[2])
+	require.NotNil(t, client.udpAddr[3])
+
+	_, err = client.WriteToUDP([]byte{0x80}, byte(99))
+	require.Error(t, err)
 }

@@ -72,6 +72,11 @@ func (c *Conn) Dial() (err error) {
 	c.sequence = 0
 	c.state.Store(StateConn)
 
+	for _, conn := range c.udpConn {
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}
 	c.udpConn = nil
 	c.udpAddr = nil
 
@@ -258,14 +263,21 @@ func (c *Conn) Record() (err error) {
 
 func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 	var transport string
+	var conn1, conn2 *net.UDPConn
+	var committed bool
 
 	if c.Transport == "udp" {
-		conn1, conn2, err := ListenUDPPair()
+		var err error
+		conn1, conn2, err = ListenUDPPair()
 		if err != nil {
 			return 0, err
 		}
-
-		c.udpConn = append(c.udpConn, conn1, conn2)
+		defer func() {
+			if !committed {
+				_ = conn1.Close()
+				_ = conn2.Close()
+			}
+		}()
 
 		port := conn1.LocalAddr().(*net.UDPAddr).Port
 		transport = fmt.Sprintf("RTP/AVP;unicast;client_port=%d-%d", port, port+1)
@@ -343,8 +355,10 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 	transport = res.Header.Get("Transport")
 
 	if c.Transport == "udp" {
-		channel := byte(len(c.udpConn) - 2)
+		channel := byte(len(c.udpConn))
+		c.udpConn = append(c.udpConn, conn1, conn2)
 
+		var addr1, addr2 *net.UDPAddr
 		// Dahua:   RTP/AVP/UDP;unicast;client_port=49292-49293;server_port=43670-43671;ssrc=7CB694B4
 		// OpenIPC: RTP/AVP/UDP;unicast;client_port=59612-59613
 		if s := core.Between(transport, "server_port=", ";"); s != "" {
@@ -353,21 +367,23 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 			port2 := core.Atoi(s2)
 			// TODO: more smart handling empty server ports
 			if port1 > 0 && port2 > 0 {
-				remoteIP := c.conn.RemoteAddr().(*net.TCPAddr).IP
-				c.udpAddr = append(c.udpAddr,
-					&net.UDPAddr{IP: remoteIP, Port: port1},
-					&net.UDPAddr{IP: remoteIP, Port: port2},
-				)
+				if tcpAddr, ok := c.conn.RemoteAddr().(*net.TCPAddr); ok {
+					addr1 = &net.UDPAddr{IP: tcpAddr.IP, Port: port1}
+					addr2 = &net.UDPAddr{IP: tcpAddr.IP, Port: port2}
 
-				go func() {
-					// Try to open a hole in the NAT router (to allow incoming UDP packets)
-					// by send a UDP packet for RTP and RTCP to the remote RTSP server.
-					// https://github.com/FFmpeg/FFmpeg/blob/aa91ae25b88e195e6af4248e0ab30605735ca1cd/libavformat/rtpdec.c#L416-L438
-					_, _ = c.WriteToUDP([]byte{0x80, 0x00, 0x00, 0x00}, channel)
-					_, _ = c.WriteToUDP([]byte{0x80, 0xC8, 0x00, 0x01}, channel+1)
-				}()
+					go func() {
+						// Try to open a hole in the NAT router (to allow incoming UDP packets)
+						// by send a UDP packet for RTP and RTCP to the remote RTSP server.
+						// https://github.com/FFmpeg/FFmpeg/blob/aa91ae25b88e195e6af4248e0ab30605735ca1cd/libavformat/rtpdec.c#L416-L438
+						_, _ = conn1.WriteToUDP([]byte{0x80, 0x00, 0x00, 0x00}, addr1)
+						_, _ = conn2.WriteToUDP([]byte{0x80, 0xC8, 0x00, 0x01}, addr2)
+					}()
+				}
 			}
 		}
+		// Keep udpAddr aligned with udpConn so subsequent tracks with server_port keep matching channel indices.
+		c.udpAddr = append(c.udpAddr, addr1, addr2)
+		committed = true
 
 		return channel, nil
 	} else {
@@ -407,13 +423,23 @@ func (c *Conn) Close() error {
 		_ = c.OnClose()
 	}
 	for _, conn := range c.udpConn {
-		_ = conn.Close()
+		if conn != nil {
+			_ = conn.Close()
+		}
 	}
 	return c.conn.Close()
 }
 
 func (c *Conn) WriteToUDP(b []byte, channel byte) (int, error) {
-	return c.udpConn[channel].WriteToUDP(b, c.udpAddr[channel])
+	if int(channel) >= len(c.udpConn) || int(channel) >= len(c.udpAddr) {
+		return 0, fmt.Errorf("rtsp: invalid udp channel %d", channel)
+	}
+	conn := c.udpConn[channel]
+	addr := c.udpAddr[channel]
+	if conn == nil || addr == nil {
+		return 0, fmt.Errorf("rtsp: udp channel %d has no peer address", channel)
+	}
+	return conn.WriteToUDP(b, addr)
 }
 
 const listenUDPAttemps = 10
