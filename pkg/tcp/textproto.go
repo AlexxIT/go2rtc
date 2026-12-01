@@ -172,15 +172,12 @@ func readHeader(r *bufio.Reader) (string, textproto.MIMEHeader, error) {
 }
 
 func readBody(r io.Reader, header textproto.MIMEHeader) ([]byte, error) {
-	size, err := xnet.ContentLength(header)
+	size, err := xnet.ContentLength(header, maxBodySize)
 	if err != nil {
 		return nil, err
 	}
 	if size <= 0 {
 		return nil, nil
-	}
-	if size > maxBodySize {
-		return nil, fmt.Errorf("Content-Length exceeds %d bytes", maxBodySize)
 	}
 
 	body := make([]byte, int(size))

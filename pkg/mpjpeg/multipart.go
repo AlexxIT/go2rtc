@@ -3,7 +3,6 @@ package mpjpeg
 import (
 	"bufio"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/textproto"
@@ -48,15 +47,12 @@ func Next(rd *bufio.Reader) (http.Header, []byte, error) {
 		return nil, nil, err
 	}
 
-	size, err := xnet.ContentLength(header)
+	size, err := xnet.ContentLength(header, maxPartSize)
 	if err != nil {
 		return nil, nil, err
 	}
 	if size <= 0 {
-		return nil, nil, errors.New("multipart: empty part")
-	}
-	if size > maxPartSize {
-		return nil, nil, fmt.Errorf("multipart: Content-Length exceeds %d bytes", maxPartSize)
+		return nil, nil, errors.New("empty part")
 	}
 
 	buf := make([]byte, int(size))

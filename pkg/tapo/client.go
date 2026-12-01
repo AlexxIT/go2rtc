@@ -225,15 +225,12 @@ func (c *Client) Handle() error {
 			continue
 		}
 
-		size, err := xnet.ContentLength(p.Header)
+		size, err := xnet.ContentLength(p.Header, maxPartSize)
 		if err != nil {
 			return err
 		}
 		if size <= 0 {
-			return errors.New("tapo: empty part")
-		}
-		if size > maxPartSize {
-			return fmt.Errorf("tapo: Content-Length exceeds %d bytes", maxPartSize)
+			return errors.New("empty part")
 		}
 
 		body := make([]byte, size)
