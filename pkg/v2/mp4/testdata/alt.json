@@ -1,0 +1,92 @@
+{
+    "packets": [
+        {
+            "pts": 0,
+            "dts": 0,
+            "duration": 3600,
+            "flags": "K__"
+        },
+        {
+            "pts": 3600,
+            "dts": 3600,
+            "duration": 3600,
+            "flags": "___"
+        },
+        {
+            "pts": 7200,
+            "dts": 7200,
+            "duration": 3600,
+            "flags": "___"
+        },
+        {
+            "pts": 10800,
+            "dts": 10800,
+            "duration": 3600,
+            "flags": "___"
+        },
+        {
+            "pts": 14400,
+            "dts": 14400,
+            "duration": 3600,
+            "flags": "___"
+        },
+        {
+            "pts": 18000,
+            "dts": 18000,
+            "duration": 3600,
+            "flags": "___"
+        },
+        {
+            "pts": 21600,
+            "dts": 21600,
+            "duration": 3600,
+            "flags": "___"
+        },
+        {
+            "pts": 25200,
+            "dts": 25200,
+            "duration": 3600,
+            "flags": "___"
+        }
+    ],
+    "programs": [
+
+    ],
+    "stream_groups": [
+
+    ],
+    "streams": [
+        {
+            "profile": "Constrained Baseline",
+            "width": 96,
+            "height": 64,
+            "time_base": "1/90000",
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "und",
+                "handler_name": "VideoHandler",
+                "encoder": "Lavc62.11.100 libx264"
+            }
+        }
+    ]
+}
