@@ -90,6 +90,12 @@ func (c *Conn) Accept() error {
 				return err
 			}
 
+			for _, media := range c.Medias {
+				if len(media.Codecs) == 0 {
+					return errors.New("SDP media has no codecs")
+				}
+			}
+
 			// TODO: fix someday...
 			for i, media := range c.Medias {
 				track := core.NewReceiver(media, media.Codecs[0])
