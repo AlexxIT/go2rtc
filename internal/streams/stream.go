@@ -61,14 +61,21 @@ func (s *Stream) SetSource(source string) {
 	}
 }
 
-// HasAudio - check if any already dialed producer has audio. Skip the producer with this source,
-// because it may be in the middle of the Dial and holding the lock.
-func (s *Stream) HasAudio(skipSource string) bool {
+// HasAudio - check if any already dialed producer has audio. Never waits for a producer lock,
+// because the caller may hold another producer lock (it's called in the middle of the Dial).
+// Busy producer is skipped, so the answer can be false negative, but never a deadlock.
+func (s *Stream) HasAudio() bool {
 	for _, prod := range s.producers {
-		if prod.url == skipSource {
+		if !prod.mu.TryLock() {
 			continue
 		}
-		for _, media := range prod.GetMedias() {
+		var medias []*core.Media
+		if prod.conn != nil {
+			medias = prod.conn.GetMedias()
+		}
+		prod.mu.Unlock()
+
+		for _, media := range medias {
 			if media.Kind == core.KindAudio && media.Direction == core.DirectionRecvonly {
 				return true
 			}

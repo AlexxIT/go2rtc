@@ -90,7 +90,7 @@ func isLazyAudio(source string) bool {
 	}
 
 	stream := streams.Get(input)
-	return stream != nil && stream.HasAudio(source)
+	return stream != nil && stream.HasAudio()
 }
 
 // presetCodec - return output codec for audio preset or nil if it can't be known before FFmpeg start

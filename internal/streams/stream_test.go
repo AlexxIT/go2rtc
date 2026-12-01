@@ -61,11 +61,16 @@ func TestHasAudio(t *testing.T) {
 		}}
 	}
 
-	require.True(t, newStream(video, audio).HasAudio("ffmpeg:camera1#audio=opus"))
-	require.False(t, newStream(video).HasAudio("ffmpeg:camera1#audio=opus"))
-	require.False(t, newStream(video, backchannel).HasAudio("ffmpeg:camera1#audio=opus"))
-	// producer with skip source is not checked
-	require.False(t, newStream(video, audio).HasAudio("rtsp://example.com"))
+	require.True(t, newStream(video, audio).HasAudio())
+	require.False(t, newStream(video).HasAudio())
+	require.False(t, newStream(video, backchannel).HasAudio())
 	// producer is not dialed yet
-	require.False(t, (&Stream{producers: []*Producer{{url: "rtsp://example.com"}}}).HasAudio(""))
+	require.False(t, (&Stream{producers: []*Producer{{url: "rtsp://example.com"}}}).HasAudio())
+
+	// producer in the middle of the Dial or reconnect holds the lock, should skip it without waiting
+	stream := newStream(video, audio)
+	stream.producers[0].mu.Lock()
+	require.False(t, stream.HasAudio())
+	stream.producers[0].mu.Unlock()
+	require.True(t, stream.HasAudio())
 }

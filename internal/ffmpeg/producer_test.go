@@ -2,7 +2,9 @@ package ffmpeg
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/aac"
@@ -119,4 +121,31 @@ func TestIsLazyAudio(t *testing.T) {
 	require.False(t, isLazyAudio("ffmpeg:lazy_video#audio=opus"))
 
 	require.False(t, isLazyAudio("ffmpeg:rtsp://example.com/stream#audio=opus"))
+
+	// source from the redirect (ex. echo or expr) - producer url differs from FFmpeg url,
+	// so the stream is checked while this producer holds its own lock
+	streams.RedirectFunc("redirect", func(url string) (string, error) {
+		if url = "ffmpeg:" + url[9:]; isLazyAudio(url) {
+			return url, nil
+		}
+		return "", errors.New("not lazy")
+	})
+
+	stream, err := streams.New("lazy_redirect", "test:video", "redirect:lazy_redirect#audio=opus")
+	require.NoError(t, err)
+
+	cons := &testConsumer{}
+	cons.Medias = []*core.Media{
+		{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{{Name: core.CodecOpus}}},
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- stream.AddConsumer(cons) }()
+
+	select {
+	case err = <-done:
+		require.Error(t, err) // stream without audio
+	case <-time.After(5 * time.Second):
+		t.Fatal("deadlock")
+	}
 }
