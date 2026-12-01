@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/streams"
-	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +22,7 @@ func TestPresetCodec(t *testing.T) {
 		{"pcmu/16000", &core.Codec{Name: core.CodecPCMU, ClockRate: 16000}},
 		{"pcm/48000", &core.Codec{Name: core.CodecPCM, ClockRate: 48000}},
 		{"pcml/44100", &core.Codec{Name: core.CodecPCML, ClockRate: 44100}},
-		{"aac/16000", &core.Codec{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: aac.FMTP + "1408"}},
+		{"aac/16000", nil},  // FFmpeg sends ADTS, not RTP
 		{"aac", nil},        // keeps source sample rate
 		{"mp3", nil},        // unknown output params
 		{"h264", nil},       // not audio
@@ -34,6 +33,16 @@ func TestPresetCodec(t *testing.T) {
 			require.Equal(t, test.expect, presetCodec(test.preset))
 		})
 	}
+
+	// preset from the config (changed or new) can have any output codec
+	old := defaults["pcma"]
+	defer func() { defaults["pcma"] = old; delete(defaults, "pcma/22050") }()
+
+	defaults["pcma"] = "-c:a pcm_alaw -ar:a 16000 -ac:a 1"
+	require.Nil(t, presetCodec("pcma"))
+
+	defaults["pcma/22050"] = "-c:a pcm_alaw -ar:a 22050 -ac:a 1"
+	require.Nil(t, presetCodec("pcma/22050"))
 }
 
 func TestNewProducerPreset(t *testing.T) {
@@ -122,6 +131,7 @@ func TestIsLazyAudio(t *testing.T) {
 	require.True(t, isLazyAudio("ffmpeg:lazy_audio#audio=opus"))
 	require.True(t, isLazyAudio("ffmpeg:lazy_audio#audio=pcma#query=log_level=debug"))
 	require.False(t, isLazyAudio("ffmpeg:lazy_audio#audio=aac"))
+	require.False(t, isLazyAudio("ffmpeg:lazy_audio#audio=aac/16000"))
 	require.False(t, isLazyAudio("ffmpeg:lazy_audio#video=h264#audio=opus"))
 	require.False(t, isLazyAudio("ffmpeg:lazy_audio#audio=opus#raw=-ar 22050"))
 	require.False(t, isLazyAudio("ffmpeg:lazy_audio"))
@@ -194,6 +204,7 @@ func TestProducerAttach(t *testing.T) {
 func TestProducerStop(t *testing.T) {
 	var calls int
 	var ffmpeg *testProducer
+	codec := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}
 
 	start := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -203,7 +214,7 @@ func TestProducerStop(t *testing.T) {
 		calls++
 		start <- struct{}{}
 		<-release
-		ffmpeg = newTestFFmpeg(&core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2})
+		ffmpeg = newTestFFmpeg(codec)
 		return ffmpeg, nil
 	})
 
@@ -224,5 +235,11 @@ func TestProducerStop(t *testing.T) {
 	close(release)
 
 	require.ErrorIs(t, <-done, errStopped)
+	require.True(t, ffmpeg.stopped())
+
+	// 3. FFmpeg with unexpected output codec should be stopped
+	codec = &core.Codec{Name: core.CodecPCMA, ClockRate: 8000, Channels: 1}
+	lazy = newTestLazy(t)
+	require.ErrorContains(t, lazy.Start(), "unexpected output codec: PCMA/8000/1")
 	require.True(t, ffmpeg.stopped())
 }

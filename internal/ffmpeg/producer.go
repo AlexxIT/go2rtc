@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -93,9 +94,13 @@ func isLazyAudio(source string) bool {
 	return stream != nil && stream.HasAudio()
 }
 
+// builtins - presets before they are overridden from yaml
+var builtins = maps.Clone(defaults)
+
 // presetCodec - return output codec for audio preset or nil if it can't be known before FFmpeg start
 func presetCodec(preset string) *core.Codec {
-	if defaults[preset] == "" {
+	// preset from the config (changed or new) can have any output codec
+	if s := builtins[preset]; s == "" || s != defaults[preset] {
 		return nil
 	}
 
@@ -108,11 +113,8 @@ func presetCodec(preset string) *core.Codec {
 	case "opus":
 		// OPUS will always marked as OPUS/48000/2
 		return &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}
-	case "aac":
-		// AAC without rate keeps source sample rate
-		if rate == "16000" {
-			return &core.Codec{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: aac.FMTP + "1408"}
-		}
+	// AAC is not supported: without rate it keeps source sample rate, and FFmpeg sends it
+	// as ADTS (raw frames), but consumers will expect RTP from our receiver
 	case "pcm":
 		return &core.Codec{Name: core.CodecPCM, ClockRate: uint32(core.Atoi(rate))}
 	case "pcml":
@@ -168,7 +170,12 @@ func (p *Producer) attach(prod core.Producer) error {
 	}
 
 	for i, media := range prod.GetMedias() {
-		track, err := prod.GetTrack(media, media.Codecs[0])
+		codec := media.Codecs[0]
+		// consumers already have our codec, so FFmpeg can't send them anything else
+		if !codec.Match(p.Receivers[i].Codec) {
+			return errors.New("ffmpeg: unexpected output codec: " + codec.String())
+		}
+		track, err := prod.GetTrack(media, codec)
 		if err != nil {
 			return err
 		}
