@@ -80,9 +80,16 @@ func TestHandleNegativeContentLength(t *testing.T) {
 	err := runHandle(t, func(w *multipart.Writer) {
 		addPart(t, w, -1, nil)
 	})
-	if err == nil || err.Error() != "negative Content-Length" {
-		t.Fatalf("expected negative Content-Length error, got %v", err)
+	if err == nil || err.Error() != "invalid Content-Length" {
+		t.Fatalf("expected invalid Content-Length error, got %v", err)
 	}
+}
+
+func TestHandleOversizedContentLength(t *testing.T) {
+	err := runHandle(t, func(w *multipart.Writer) {
+		addPart(t, w, maxPartSize+1, nil)
+	})
+	require.ErrorContains(t, err, "Content-Length exceeds")
 }
 
 func TestHandleShortPartReturnsUnexpectedEOF(t *testing.T) {

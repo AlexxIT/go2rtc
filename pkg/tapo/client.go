@@ -23,6 +23,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 // Deprecated: should be rewritten to core.Connection
@@ -53,6 +54,8 @@ type Client struct {
 	stateMu sync.Mutex
 	started bool
 }
+
+const maxPartSize = 32 << 20 // 32 MiB
 
 // block ciphers using cipher block chaining.
 type cbcMode interface {
@@ -222,14 +225,15 @@ func (c *Client) Handle() error {
 			continue
 		}
 
-		cl := p.Header.Get("Content-Length")
-		size, err := strconv.Atoi(cl)
+		size, err := xnet.ContentLength(p.Header)
 		if err != nil {
 			return err
 		}
-
-		if size < 0 {
-			return errors.New("negative Content-Length")
+		if size <= 0 {
+			return errors.New("tapo: empty part")
+		}
+		if size > maxPartSize {
+			return fmt.Errorf("tapo: Content-Length exceeds %d bytes", maxPartSize)
 		}
 
 		body := make([]byte, size)
@@ -238,7 +242,7 @@ func (c *Client) Handle() error {
 			return err
 		}
 
-		c.recv += size
+		c.recv += int(size)
 
 		body, err = c.decrypt(body)
 		if err != nil {
