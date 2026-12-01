@@ -67,6 +67,15 @@ func (p *testProducer) Stop() error {
 	return nil
 }
 
+func (p *testProducer) stopped() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
 type testConsumer struct {
 	core.Connection
 }
@@ -148,4 +157,72 @@ func TestIsLazyAudio(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("deadlock")
 	}
+}
+
+func newTestLazy(t *testing.T) *Producer {
+	prod, err := NewProducer("ffmpeg:camera1#audio=opus")
+	require.NoError(t, err)
+
+	media := prod.GetMedias()[0]
+	_, err = prod.GetTrack(media, media.Codecs[0])
+	require.NoError(t, err)
+
+	return prod.(*Producer)
+}
+
+func newTestFFmpeg(codec *core.Codec) *testProducer {
+	prod := &testProducer{done: make(chan struct{})}
+	prod.Medias = []*core.Media{
+		{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}},
+	}
+	return prod
+}
+
+func TestProducerAttach(t *testing.T) {
+	lazy := newTestLazy(t)
+	ffmpeg := newTestFFmpeg(&core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2})
+	require.NoError(t, lazy.attach(ffmpeg))
+
+	// packets from FFmpeg should go to the receiver, that consumers already have
+	ffmpeg.Receivers[0].Input(&core.Packet{})
+	require.Equal(t, 1, lazy.Receivers[0].Packets)
+
+	require.NoError(t, lazy.Stop())
+	require.True(t, ffmpeg.stopped())
+}
+
+func TestProducerStop(t *testing.T) {
+	var calls int
+	var ffmpeg *testProducer
+
+	start := make(chan struct{}, 1)
+	release := make(chan struct{})
+
+	// FFmpeg, that publishes the stream only after the release
+	streams.HandleFunc("exec", func(string) (core.Producer, error) {
+		calls++
+		start <- struct{}{}
+		<-release
+		ffmpeg = newTestFFmpeg(&core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2})
+		return ffmpeg, nil
+	})
+
+	// 1. Stop before the start - FFmpeg should not run
+	lazy := newTestLazy(t)
+	require.NoError(t, lazy.Stop())
+	require.ErrorIs(t, lazy.Start(), errStopped)
+	require.Zero(t, calls)
+
+	// 2. Stop while FFmpeg is starting - FFmpeg should be stopped
+	lazy = newTestLazy(t)
+
+	done := make(chan error, 1)
+	go func() { done <- lazy.Start() }()
+
+	<-start
+	require.NoError(t, lazy.Stop())
+	close(release)
+
+	require.ErrorIs(t, <-done, errStopped)
+	require.True(t, ffmpeg.stopped())
 }

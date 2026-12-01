@@ -126,7 +126,17 @@ func presetCodec(preset string) *core.Codec {
 	return nil
 }
 
+var errStopped = errors.New("ffmpeg: producer stopped")
+
 func (p *Producer) Start() error {
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+
+	if closed {
+		return errStopped // don't run FFmpeg for nothing
+	}
+
 	source := p.source
 	if p.query.Get("audio") == "auto" {
 		source = p.newURL()
@@ -138,14 +148,24 @@ func (p *Producer) Start() error {
 		return err
 	}
 
-	p.mu.Lock()
-	if p.closed {
-		// producer was stopped while FFmpeg was starting
-		p.mu.Unlock()
-		return prod.Stop()
+	if err = p.attach(prod); err != nil {
+		_ = prod.Stop()
+		return err
 	}
-	p.ffmpeg = prod
-	p.mu.Unlock()
+
+	// Stop can be called from here, but it's the same as for any other producer
+	return prod.Start()
+}
+
+// attach - link FFmpeg tracks with our receivers. All under the lock, so Stop
+// will find FFmpeg or nothing linked, and FFmpeg will be stopped in both cases.
+func (p *Producer) attach(prod core.Producer) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.closed {
+		return errStopped // producer was stopped while FFmpeg was starting
+	}
 
 	for i, media := range prod.GetMedias() {
 		track, err := prod.GetTrack(media, media.Codecs[0])
@@ -156,7 +176,8 @@ func (p *Producer) Start() error {
 		track.AppendChild(&p.Receivers[i].Node)
 	}
 
-	return prod.Start()
+	p.ffmpeg = prod
+	return nil
 }
 
 func (p *Producer) Stop() error {
