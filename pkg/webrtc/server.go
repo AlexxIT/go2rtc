@@ -1,18 +1,25 @@
 package webrtc
 
 import (
+	"errors"
+
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 )
 
-func (c *Conn) SetOffer(offer string) (err error) {
-	c.offer = offer
+var errNoMediaDescriptions = errors.New("SDP has no media descriptions")
 
+func (c *Conn) SetOffer(offer string) (err error) {
 	sd := &sdp.SessionDescription{}
 	if err = sd.Unmarshal([]byte(offer)); err != nil {
 		return
 	}
+	if len(sd.MediaDescriptions) == 0 {
+		return errNoMediaDescriptions
+	}
+
+	c.offer = offer
 
 	// create transceivers with opposite direction
 	for _, md := range sd.MediaDescriptions {
@@ -31,6 +38,9 @@ func (c *Conn) SetReOffer(offer string) (medias []*core.Media, err error) {
 	sd := &sdp.SessionDescription{}
 	if err = sd.Unmarshal([]byte(offer)); err != nil {
 		return
+	}
+	if len(sd.MediaDescriptions) == 0 {
+		return nil, errNoMediaDescriptions
 	}
 
 	// pion reuses transceivers with the same mid, so create transceivers only for new mids
@@ -192,12 +202,16 @@ func (c *Conn) GetCompleteAnswer(candidates []string, filter func(*webrtc.ICECan
 		return "", err
 	}
 
-	<-done
-
 	sd := &sdp.SessionDescription{}
 	if err = sd.Unmarshal([]byte(answer)); err != nil {
 		return "", err
 	}
+
+	if len(sd.MediaDescriptions) == 0 {
+		return "", errNoMediaDescriptions
+	}
+
+	<-done
 
 	md := sd.MediaDescriptions[0]
 
