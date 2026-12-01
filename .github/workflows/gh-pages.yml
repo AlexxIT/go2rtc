@@ -1,3 +1,4 @@
+
 # Simple workflow for deploying static content to GitHub Pages
 name: Deploy static content to Pages
 
@@ -33,6 +34,24 @@ jobs:
         run: npm run docs:build
       - name: Copy docs into website
         run: rsync -a --exclude '.vitepress/' --exclude 'README.md' website/ website/.vitepress/dist/
+      - name: Build API reference
+        run: |
+          node --input-type=module <<'EOF'
+          import {readFile, writeFile} from 'node:fs/promises';
+          import {getJsAsset, renderApiReference} from '@scalar/server-side-rendering';
+
+          const dir = 'website/.vitepress/dist/api';
+          const content = await readFile(`${dir}/openapi.yaml`, 'utf8');
+
+          const html = await renderApiReference({
+              pageTitle: 'API | go2rtc',
+              config: {content},
+              cdn: './scalar.js',
+          });
+
+          await writeFile(`${dir}/index.html`, html);
+          await writeFile(`${dir}/scalar.js`, getJsAsset());
+          EOF
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

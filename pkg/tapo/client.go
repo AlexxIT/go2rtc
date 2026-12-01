@@ -17,16 +17,21 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 // Deprecated: should be rewritten to core.Connection
 type Client struct {
 	core.Listener
+
+	Backchannel bool
+	Media       string
 
 	url *url.URL
 
@@ -37,7 +42,7 @@ type Client struct {
 	conn1 net.Conn
 	conn2 net.Conn
 
-	decrypt func(b []byte) []byte
+	decrypt func(b []byte) ([]byte, error)
 
 	session1 string
 	session2 string
@@ -45,7 +50,12 @@ type Client struct {
 
 	recv int
 	send int
+
+	stateMu sync.Mutex
+	started bool
 }
+
+const maxPartSize = 32 << 20 // 32 MiB
 
 // block ciphers using cipher block chaining.
 type cbcMode interface {
@@ -70,7 +80,7 @@ func Dial(rawURL string) (*Client, error) {
 		u.Host += ":8800"
 	}
 
-	c := &Client{url: u}
+	c := &Client{url: u, Backchannel: true}
 	if c.conn1, err = c.newConn(); err != nil {
 		return nil, err
 	}
@@ -157,7 +167,11 @@ func (c *Client) newDectypter(res *http.Response, brand, username, password stri
 
 	cbc := cipher.NewCBCDecrypter(block, iv[:]).(cbcMode)
 
-	c.decrypt = func(b []byte) []byte {
+	c.decrypt = func(b []byte) ([]byte, error) {
+		if len(b) == 0 || len(b)%aes.BlockSize != 0 {
+			return nil, errors.New("tapo: invalid encryption")
+		}
+
 		// restore IV
 		cbc.SetIV(iv[:])
 
@@ -167,13 +181,26 @@ func (c *Client) newDectypter(res *http.Response, brand, username, password stri
 		// unpad
 		n := len(b)
 		padSize := int(b[n-1])
-		return b[:n-padSize]
+		if padSize == 0 || padSize > aes.BlockSize || padSize > n {
+			return nil, errors.New("tapo: invalid encryption")
+		}
+
+		return b[:n-padSize], nil
 	}
 }
 
 func (c *Client) SetupStream() (err error) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+
 	if c.session1 != "" {
 		return
+	}
+
+	// started for the backchannel only: Handle already reads conn1 and
+	// would take the reply, so Request would wait forever
+	if c.started {
+		return errors.New("tapo: can't setup stream after start")
 	}
 
 	// audio: default, disable, enable
@@ -198,26 +225,26 @@ func (c *Client) Handle() error {
 			continue
 		}
 
-		cl := p.Header.Get("Content-Length")
-		size, err := strconv.Atoi(cl)
+		size, err := xnet.ContentLength(p.Header, maxPartSize)
 		if err != nil {
 			return err
 		}
-
-		c.recv += size
+		if size <= 0 {
+			return errors.New("empty part")
+		}
 
 		body := make([]byte, size)
 
-		b := body
-		for {
-			if n, err2 := p.Read(b); err2 == nil {
-				b = b[n:]
-			} else {
-				break
-			}
+		if _, err = io.ReadFull(p, body); err != nil {
+			return err
 		}
 
-		body = c.decrypt(body)
+		c.recv += int(size)
+
+		body, err = c.decrypt(body)
+		if err != nil {
+			return err
+		}
 		bytesRd := bytes.NewReader(body)
 
 		for {

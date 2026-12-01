@@ -94,13 +94,19 @@ func execHandle(rawURL string) (prod core.Producer, err error) {
 
 	if s := query.Get("killsignal"); s != "" {
 		sig := syscall.Signal(core.Atoi(s))
+		// Use the shell package to preserve group signaling on Linux.
+		cmd.SetKillSignal(sig)
+		// Wrap the configured callback for logging without replacing its
+		// platform-specific cancellation behavior.
+		cancel := cmd.Cancel
 		cmd.Cancel = func() error {
 			log.Debug().Msgf("[exec] kill with signal=%d", sig)
-			return cmd.Process.Signal(sig)
+			return cancel()
 		}
 	}
 
 	if s := query.Get("killtimeout"); s != "" {
+		// Override both os/exec cleanup timing and the Linux group grace period.
 		cmd.WaitDelay = time.Duration(core.Atoi(s)) * time.Second
 	}
 
@@ -116,7 +122,7 @@ func execHandle(rawURL string) (prod core.Producer, err error) {
 	}
 
 	if path == "" {
-		prod, err = handlePipe(rawURL, cmd)
+		prod, err = handlePipe(rawURL, cmd, timeout)
 	} else {
 		prod, err = handleRTSP(rawURL, cmd, path, timeout)
 	}
@@ -128,7 +134,7 @@ func execHandle(rawURL string) (prod core.Producer, err error) {
 	return
 }
 
-func handlePipe(source string, cmd *shell.Command) (core.Producer, error) {
+func handlePipe(source string, cmd *shell.Command, timeout time.Duration) (core.Producer, error) {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -152,7 +158,21 @@ func handlePipe(source string, cmd *shell.Command) (core.Producer, error) {
 		return nil, err
 	}
 
+	// close stdout on timeout to unblock magic.Open
+	done := make(chan struct{})
+	timer := time.AfterFunc(timeout, func() {
+		_ = stdout.Close()
+		close(done)
+	})
+
 	prod, err := magic.Open(rd)
+
+	if !timer.Stop() {
+		<-done // Wait for the timeout callback to finish closing stdout.
+		log.Error().Str("source", source).Msg("[exec] timeout")
+		return nil, errors.New("exec: timeout")
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("exec/pipe: %w\n%s", err, cmd.Stderr)
 	}
