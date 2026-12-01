@@ -1,8 +1,10 @@
 package mjpeg
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +20,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/ascii"
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/hap"
 	"github.com/AlexxIT/go2rtc/pkg/magic"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
@@ -38,7 +41,11 @@ func Init() {
 
 var log zerolog.Logger
 
-const keyframeTimeout = 15 * time.Second
+const (
+	keyframeTimeout       = 15 * time.Second
+	homeKitSnapshotWidth  = 1920
+	homeKitSnapshotHeight = 1080
+)
 
 // noinspection DuplicatedCode
 func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
@@ -80,20 +87,32 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	ctx := r.Context()
+	if timeout := core.ParseDuration(query.Get("timeout"), keyframeTimeout); timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	if snapshotRequestEnded(w, r.Context(), ctx) {
+		return
+	}
+	if !hasImageTransform(query) {
+		b = nativeHomeKitImage(ctx, stream.Sources())
+		if snapshotRequestEnded(w, r.Context(), ctx) {
+			return
+		}
+		if b != nil {
+			writeJPEGResponse(w, b)
+			return
+		}
+	}
+
 	cons := magic.NewKeyframe()
 	cons.WithRequest(r)
 
 	if err := stream.AddConsumer(cons); err != nil {
 		log.Error().Err(err).Caller().Send()
 		return
-	}
-
-	ctx := r.Context() // handle when the client drops the connection
-
-	if timeout := core.ParseDuration(query.Get("timeout"), keyframeTimeout); timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
 	}
 
 	go func() {
@@ -124,6 +143,46 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJPEGResponse(w, b)
+}
+
+func snapshotRequestEnded(w http.ResponseWriter, requestContext, snapshotContext context.Context) bool {
+	if snapshotContext.Err() == nil {
+		return false
+	}
+	if requestContext.Err() == nil {
+		http.Error(w, "snapshot timed out", http.StatusGatewayTimeout)
+	}
+	return true
+}
+
+func hasImageTransform(query url.Values) bool {
+	for _, key := range []string{"width", "w", "height", "h", "rotate", "hardware", "hw"} {
+		if query.Get(key) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func nativeHomeKitImage(ctx context.Context, sources []string) []byte {
+	if len(sources) != 1 || !strings.HasPrefix(sources[0], "homekit://") || strings.Contains(sources[0], "#") {
+		return nil
+	}
+	client, err := hap.DialContext(ctx, sources[0])
+	if err != nil {
+		return nil
+	}
+	defer client.Close()
+	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stop()
+	image, err := client.GetImage(homeKitSnapshotWidth, homeKitSnapshotHeight)
+	if err != nil {
+		return nil
+	}
+	if _, err = jpeg.DecodeConfig(bytes.NewReader(image)); err != nil {
+		return nil
+	}
+	return mjpeg.FixJPEG(image)
 }
 
 var cache map[string]cacheEntry
