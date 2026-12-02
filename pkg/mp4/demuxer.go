@@ -91,16 +91,23 @@ func (d *Demuxer) Demux(data2 []byte) (trackID uint32, packets []*core.Packet) {
 	}
 
 	timeScale := d.timeScales[trackID]
-	if timeScale == 0 {
+	if timeScale == 0 || trun == nil || data == nil {
 		return 0, nil
 	}
 
 	n := len(trun.SamplesDuration)
+	if len(trun.SamplesSize) != n {
+		return 0, nil
+	}
 	packets = make([]*core.Packet, n)
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		duration := trun.SamplesDuration[i]
 		size := trun.SamplesSize[i]
+
+		if size > uint32(len(data)) {
+			return 0, nil
+		}
 
 		// can be SPS, PPS and IFrame in one packet
 		timestamp := uint32(float32(ts) * timeScale)
