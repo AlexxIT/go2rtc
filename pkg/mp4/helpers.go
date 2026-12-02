@@ -38,6 +38,7 @@ func ParseQuery(query map[string][]string) []*core.Media {
 			&core.Codec{Name: core.CodecPCMU},
 			&core.Codec{Name: core.CodecPCM},
 			&core.Codec{Name: core.CodecPCML},
+			&core.Codec{Name: core.CodecG722},
 		)
 
 		if v[0] == "flac" {
@@ -76,6 +77,7 @@ func ParseCodecs(codecs string, parseAudio bool) (medias []*core.Media) {
 				&core.Codec{Name: core.CodecPCMU},
 				&core.Codec{Name: core.CodecPCM},
 				&core.Codec{Name: core.CodecPCML},
+				&core.Codec{Name: core.CodecG722},
 			)
 		case MimeOpus:
 			codec := &core.Codec{Name: core.CodecOpus}

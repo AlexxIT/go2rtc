@@ -136,6 +136,11 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 				handler.Handler = aac.RTPDepay(handler.Handler)
 			}
 		case core.CodecOpus, core.CodecMP3: // no changes
+		case core.CodecG722:
+			codec.Name = core.CodecFLAC
+			codec.ClockRate = 16000
+			codec.Channels = 1
+			handler.Handler = pcm.G722ToFLAC(handler.Handler)
 		case core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
 			codec.Name = core.CodecFLAC
 			if codec.Channels == 2 {
