@@ -24,17 +24,14 @@ type Encoder struct {
 func (e *Encoder) Reset() { *e = Encoder{} }
 
 // Encode writes one byte per two PCM samples and returns the number of bytes
-// written. It panics before changing state if src has an odd length or dst
-// is too short. Empty input does not change state. No allocation is needed.
+// written. It returns zero without changing state if src has an odd length
+// or dst is too short. Empty input does not change state. No allocation is needed.
 func (e *Encoder) Encode(dst []byte, src []int16) int {
 	n := len(src) / 2
 	if n == 0 || len(src)%2 != 0 || len(dst) < n {
 		return 0
 	}
 	dst = dst[:n]
-	if n == 0 {
-		return 0
-	}
 	s := &e.state
 	s.init()
 	for i := range dst {

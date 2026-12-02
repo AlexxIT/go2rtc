@@ -89,7 +89,7 @@ func TestG722TranscodeTimestamps(t *testing.T) {
 		h(&rtp.Packet{Payload: []byte{0, 0, 0, 0}})
 	}
 	if !slices.Equal(got, []uint32{1, 2}) {
-		t.Fatalf("odd chunks timestamps: %v", got)
+		t.Fatalf("chunked PCM timestamps: %v", got)
 	}
 }
 

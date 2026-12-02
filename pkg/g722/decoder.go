@@ -22,13 +22,10 @@ type Decoder struct {
 func (d *Decoder) Reset() { *d = Decoder{} }
 
 // Decode writes two PCM samples per input byte and returns the number of
-// samples written. It panics before changing state if dst is too short.
+// samples written. It returns zero without changing state if dst is too short.
 // Empty input does not change state. No allocation is needed.
 func (d *Decoder) Decode(dst []int16, src []byte) int {
 	if len(src) == 0 || len(src) > len(dst)/2 {
-		return 0
-	}
-	if len(src) == 0 {
 		return 0
 	}
 	s := &d.state
