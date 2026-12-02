@@ -80,10 +80,18 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 	var sampleNumber uint64
 
 	return func(packet *rtp.Packet) {
-		samples := uint16(len(packet.Payload))
+		samples := len(packet.Payload)
 
 		if codecName == core.CodecPCM || codecName == core.CodecPCML {
+			if samples%2 != 0 {
+				return // Incomplete PCM sample.
+			}
 			samples /= 2
+		}
+
+		// TODO: Add support for samples > 32768
+		if samples == 0 || samples > 32768 {
+			return // Outside the block size advertised by FLACHeader.
 		}
 
 		// https://xiph.org/flac/format.html#frame_header
@@ -99,7 +107,7 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		sampleNumber += uint64(samples)
 
 		// this is wrong but very simple frame block size value
-		binary.BigEndian.PutUint16(buf[n:], samples-1)
+		binary.BigEndian.PutUint16(buf[n:], uint16(samples-1))
 		n += 2
 
 		buf[n] = crc8.Checksum(buf[:n], table8)
