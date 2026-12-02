@@ -1,47 +1,47 @@
-# syntax=docker/dockerfile:labs
+# syntax=docker/dockerfile:1
 
 # 0. Prepare images
-ARG PYTHON_VERSION="3.13-slim-bookworm"
-ARG GO_VERSION="1.27-bookworm"
+ARG PYTHON_VERSION="3.14-slim-bookworm"
+ARG GO_VERSION="1.27"
 
 
 # 1. Build go2rtc binary
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS build
-ARG TARGETPLATFORM
-ARG TARGETOS
-ARG TARGETARCH
-
-ENV GOOS=${TARGETOS}
-ENV GOARCH=${TARGETARCH}
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 
 WORKDIR /build
 
-# Cache dependencies
+RUN apk add --no-cache git
+
+# Keep downloaded modules in a layer shared by all target architectures.
 COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/root/.cache/go-build go mod download
+RUN go mod download
 
 COPY . .
-RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath
+
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+    CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath -o /go2rtc
 
 
 # 2. Final image
-FROM python:${PYTHON_VERSION}
+FROM python:${PYTHON_VERSION} AS runtime
 
-# Prepare apt for buildkit cache
-RUN rm -f /etc/apt/apt.conf.d/docker-clean \
-  && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' >/etc/apt/apt.conf.d/keep-cache
-
-# Install ffmpeg, tini (for signal handling),
-# and other common tools for the echo source.
+# Install tini (for signal handling) and common tools for the echo source.
 # libasound2-plugins for ALSA support
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get -y update && apt-get -y install tini \
-        curl jq \
-        libasound2-plugins && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        tini curl jq ca-certificates tzdata libasound2-plugins && \
+    rm -rf /var/lib/apt/lists/*
 
-COPY --from=build /build/go2rtc /usr/local/bin/
-ADD --chmod=755 https://github.com/MarcA711/Rockchip-FFmpeg-Builds/releases/download/6.1-8-no_extra_dump/ffmpeg /usr/local/bin
+ADD --chmod=755 \
+    --checksum=sha256:6485402228ae8cf80d7993d9cfa007873222728d0a1359720e0f694a62e75ab2 \
+    https://github.com/MarcA711/Rockchip-FFmpeg-Builds/releases/download/7.1-1/ffmpeg \
+    /usr/local/bin/ffmpeg
+COPY --from=build /go2rtc /usr/local/bin/
 
 EXPOSE 1984 8554 8555 8555/udp
 ENTRYPOINT ["/usr/bin/tini", "--"]

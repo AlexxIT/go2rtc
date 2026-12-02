@@ -1,6 +1,8 @@
 package webrtc
 
 import (
+	"fmt"
+
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/webrtc/v4"
 )
@@ -21,10 +23,15 @@ func (c *Conn) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, e
 
 	switch c.Mode {
 	case core.ModePassiveConsumer: // backchannel from browser
+		mimeType := MimeType(codec)
+		if mimeType == "" {
+			return nil, fmt.Errorf("webrtc: unsupported codec %s", codec.Name)
+		}
+
 		// set codec for consumer recv track so remote peer should send media with this codec
 		params := []webrtc.RTPCodecParameters{{
 			RTPCodecCapability: webrtc.RTPCodecCapability{
-				MimeType:  MimeType(codec),
+				MimeType:  mimeType,
 				ClockRate: codec.ClockRate,
 				Channels:  uint16(codec.Channels),
 			},
@@ -37,9 +44,14 @@ func (c *Conn) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, e
 			if sender.Media.ID != media.ID || sender.Codec.Match(codec) {
 				continue
 			}
+
+			if mimeType = MimeType(sender.Codec); mimeType == "" {
+				continue
+			}
+
 			params = append(params, webrtc.RTPCodecParameters{
 				RTPCodecCapability: webrtc.RTPCodecCapability{
-					MimeType:  MimeType(sender.Codec),
+					MimeType:  mimeType,
 					ClockRate: sender.Codec.ClockRate,
 					Channels:  uint16(sender.Codec.Channels),
 				},
@@ -48,6 +60,9 @@ func (c *Conn) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, e
 		}
 
 		tr := c.getTranseiver(media.ID)
+		if tr == nil {
+			return nil, fmt.Errorf("webrtc: no transceiver for MID %s", media.ID)
+		}
 
 		_ = tr.SetCodecPreferences(params)
 

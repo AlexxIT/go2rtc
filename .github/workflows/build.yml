@@ -1,140 +1,148 @@
 name: Build and Push
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - 'master'
     tags:
       - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  GO_VERSION: '1.27'
 
 jobs:
   build-binaries:
     name: Build binaries
     runs-on: ubuntu-latest
-    env: { CGO_ENABLED: 0 }
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@v7
-        with: { go-version: '1.27' }
+        with:
+          go-version: ${{ env.GO_VERSION }}
 
-      - name: Build go2rtc_win64
-        env: { GOOS: windows, GOARCH: amd64 }
-        run: go build -ldflags "-s -w" -trimpath
-      - name: Upload go2rtc_win64
+      - name: Build binaries
+        run: make build_all
+
+      - name: Upload go2rtc_windows_amd64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_win64, path: go2rtc.exe }
+        with: { name: go2rtc_windows_amd64, path: go2rtc_windows_amd64.exe, if-no-files-found: error }
 
-      - name: Build go2rtc_win32
-        env: { GOOS: windows, GOARCH: 386 }
-        run: go build -ldflags "-s -w" -trimpath
-      - name: Upload go2rtc_win32
+      - name: Upload go2rtc_windows_386
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_win32, path: go2rtc.exe }
+        with: { name: go2rtc_windows_386, path: go2rtc_windows_386.exe, if-no-files-found: error }
 
-      - name: Build go2rtc_win_arm64
-        env: { GOOS: windows, GOARCH: arm64 }
-        run: go build -ldflags "-s -w" -trimpath
-      - name: Upload go2rtc_win_arm64
+      - name: Upload go2rtc_windows_arm64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_win_arm64, path: go2rtc.exe }
+        with: { name: go2rtc_windows_arm64, path: go2rtc_windows_arm64.exe, if-no-files-found: error }
 
-      - name: Build go2rtc_linux_amd64
-        env: { GOOS: linux, GOARCH: amd64 }
-        run: go build -ldflags "-s -w" -trimpath
       - name: Upload go2rtc_linux_amd64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_linux_amd64, path: go2rtc }
+        with: { name: go2rtc_linux_amd64, path: go2rtc_linux_amd64, if-no-files-found: error }
 
-      - name: Build go2rtc_linux_i386
-        env: { GOOS: linux, GOARCH: 386 }
-        run: go build -ldflags "-s -w" -trimpath
-      - name: Upload go2rtc_linux_i386
+      - name: Upload go2rtc_linux_386
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_linux_i386, path: go2rtc }
+        with: { name: go2rtc_linux_386, path: go2rtc_linux_386, if-no-files-found: error }
 
-      - name: Build go2rtc_linux_arm64
-        env: { GOOS: linux, GOARCH: arm64 }
-        run: go build -ldflags "-s -w" -trimpath
       - name: Upload go2rtc_linux_arm64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_linux_arm64, path: go2rtc }
+        with: { name: go2rtc_linux_arm64, path: go2rtc_linux_arm64, if-no-files-found: error }
 
-      - name: Build go2rtc_linux_arm
-        env: { GOOS: linux, GOARCH: arm, GOARM: 7 }
-        run: go build -ldflags "-s -w" -trimpath
       - name: Upload go2rtc_linux_arm
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_linux_arm, path: go2rtc }
+        with: { name: go2rtc_linux_arm, path: go2rtc_linux_arm, if-no-files-found: error }
 
-      - name: Build go2rtc_linux_armv6
-        env: { GOOS: linux, GOARCH: arm, GOARM: 6 }
-        run: go build -ldflags "-s -w" -trimpath
       - name: Upload go2rtc_linux_armv6
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_linux_armv6, path: go2rtc }
+        with: { name: go2rtc_linux_armv6, path: go2rtc_linux_armv6, if-no-files-found: error }
 
-      - name: Build go2rtc_linux_mipsel
-        env: { GOOS: linux, GOARCH: mipsle }
-        run: go build -ldflags "-s -w" -trimpath
-      - name: Upload go2rtc_linux_mipsel
+      - name: Upload go2rtc_linux_mipsle
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_linux_mipsel, path: go2rtc }
+        with: { name: go2rtc_linux_mipsle, path: go2rtc_linux_mipsle, if-no-files-found: error }
 
-      - name: Build go2rtc_linux_riscv64
-        env: { GOOS: linux, GOARCH: riscv64 }
-        run: go build -ldflags "-s -w" -trimpath
       - name: Upload go2rtc_linux_riscv64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_linux_riscv64, path: go2rtc }
+        with: { name: go2rtc_linux_riscv64, path: go2rtc_linux_riscv64, if-no-files-found: error }
 
-      - name: Build go2rtc_mac_amd64
-        env: { GOOS: darwin, GOARCH: amd64 }
-        run: go build -ldflags "-s -w" -trimpath
-      - name: Upload go2rtc_mac_amd64
+      - name: Upload go2rtc_darwin_amd64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_mac_amd64, path: go2rtc }
+        with: { name: go2rtc_darwin_amd64, path: go2rtc_darwin_amd64, if-no-files-found: error }
 
-      - name: Build go2rtc_mac_arm64
-        env: { GOOS: darwin, GOARCH: arm64 }
-        run: go build -ldflags "-s -w" -trimpath
-      - name: Upload go2rtc_mac_arm64
+      - name: Upload go2rtc_darwin_arm64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_mac_arm64, path: go2rtc }
+        with: { name: go2rtc_darwin_arm64, path: go2rtc_darwin_arm64, if-no-files-found: error }
 
-      - name: Build go2rtc_freebsd_amd64
-        env: { GOOS: freebsd, GOARCH: amd64 }
-        run: go build -ldflags "-s -w" -trimpath
       - name: Upload go2rtc_freebsd_amd64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_freebsd_amd64, path: go2rtc }
+        with: { name: go2rtc_freebsd_amd64, path: go2rtc_freebsd_amd64, if-no-files-found: error }
 
-      - name: Build go2rtc_freebsd_arm64
-        env: { GOOS: freebsd, GOARCH: arm64 }
-        run: go build -ldflags "-s -w" -trimpath
       - name: Upload go2rtc_freebsd_arm64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_freebsd_arm64, path: go2rtc }
+        with: { name: go2rtc_freebsd_arm64, path: go2rtc_freebsd_arm64, if-no-files-found: error }
 
-      - name: Build go2rtc_freebsd_riscv64
-        env: { GOOS: freebsd, GOARCH: riscv64 }
-        run: go build -ldflags "-s -w" -trimpath
       - name: Upload go2rtc_freebsd_riscv64
         uses: actions/upload-artifact@v7
-        with: { name: go2rtc_freebsd_riscv64, path: go2rtc }
+        with: { name: go2rtc_freebsd_riscv64, path: go2rtc_freebsd_riscv64, if-no-files-found: error }
 
-  docker-master:
-    name: Build docker master
+  docker:
+    name: Build docker ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: master
+            file: docker/Dockerfile
+            suffix: ''
+            platforms: linux/amd64,linux/386,linux/arm/v6,linux/arm/v7,linux/arm64,linux/riscv64
+            runner: ubuntu-latest
+            native: linux/amd64
+
+          - name: slim
+            file: docker/slim.Dockerfile
+            suffix: -slim
+            platforms: linux/amd64,linux/386,linux/arm/v6,linux/arm/v7,linux/arm64,linux/riscv64
+            runner: ubuntu-latest
+            native: linux/amd64
+
+          - name: hardware
+            file: docker/hardware.Dockerfile
+            suffix: -hardware
+            platforms: linux/amd64
+            runner: ubuntu-latest
+            native: linux/amd64
+
+          - name: rockchip
+            file: docker/rockchip.Dockerfile
+            suffix: -rockchip
+            platforms: linux/arm64
+            runner: ubuntu-24.04-arm
+            native: linux/arm64
+
     permissions:
       contents: read
       packages: write
-    runs-on: ubuntu-latest
+
+    runs-on: ${{ matrix.runner }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Docker meta
         id: meta
@@ -143,16 +151,77 @@ jobs:
           images: |
             name=${{ github.repository }},enable=${{ github.event.repository.fork == false }}
             ghcr.io/${{ github.repository }}
+          flavor: |
+            suffix=${{ matrix.suffix }},onlatest=true
+            latest=auto
           tags: |
             type=ref,event=branch
-            type=semver,pattern={{version}},enable=false
-            type=match,pattern=v(.*),group=1
+            type=semver,pattern={{version}}
 
       - name: Set up QEMU
+        if: matrix.name == 'master' || matrix.name == 'slim'
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+
+      - name: Check Dockerfile
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: ${{ matrix.platforms }}
+          build-args: GO_VERSION=${{ env.GO_VERSION }}
+          call: check
+
+      # Test a native image before building the multi-platform image.
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: ${{ matrix.native }}
+          build-args: GO_VERSION=${{ env.GO_VERSION }}
+          pull: true
+          load: true
+          tags: go2rtc:ci
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: |
+            type=gha,scope=master
+            type=gha,scope=slim
+            type=gha,scope=hardware
+            type=gha,scope=rockchip
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          revision=$(git rev-parse HEAD)
+          revision=${revision:0:7}
+          docker run --rm go2rtc:ci go2rtc -version | grep -F "($revision)"
+
+          container=$(docker run -d -p 127.0.0.1::1984 go2rtc:ci)
+          trap 'docker logs "$container" || true; docker rm -fv "$container" >/dev/null || true' EXIT
+          address=$(docker port "$container" 1984/tcp)
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 \
+            "http://$address/api" | jq -e --arg revision "$revision" '.revision == $revision and (.version | type == "string")'
+
+      - name: Test FFmpeg and Python
+        if: matrix.name != 'slim'
+        run: |
+          docker run --rm go2rtc:ci ffmpeg -version
+          docker run --rm go2rtc:ci python3 --version
+
+      - name: Test slim packages and cache
+        if: matrix.name == 'slim'
+        shell: bash
+        run: |
+          docker run --rm go2rtc:ci sh -ec '! command -v ffmpeg && ! command -v python3'
+          volume=$(docker volume create)
+          trap 'docker volume rm "$volume" >/dev/null || true' EXIT
+          docker run --rm -v "$volume:/config" -e APK_PACKAGES=jq go2rtc:ci jq --version
+          docker run --rm -v "$volume:/config" go2rtc:ci sh -ec \
+            'test -n "$(find /config/.apk-cache -name "*.apk" -print -quit)"'
+          docker run --rm -v "$volume:/config" -e APK_PACKAGES=jq go2rtc:ci jq --version
 
       - name: Login to DockerHub
         if: github.event_name == 'push' && github.event.repository.fork == false
@@ -173,132 +242,16 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: docker/Dockerfile
-          platforms: |
-            linux/amd64
-            linux/386
-            linux/arm/v6
-            linux/arm/v7
-            linux/arm64
-            linux/riscv64
-          push: ${{ github.event_name != 'pull_request' }}
+          file: ${{ matrix.file }}
+          platforms: ${{ matrix.platforms }}
+          build-args: GO_VERSION=${{ env.GO_VERSION }}
+          pull: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  docker-hardware:
-    name: Build docker hardware
-    permissions:
-      contents: read
-      packages: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Docker meta
-        id: meta-hw
-        uses: docker/metadata-action@v6
-        with:
-          images: |
-            name=${{ github.repository }},enable=${{ github.event.repository.fork == false }}
-            ghcr.io/${{ github.repository }}
-          flavor: |
-            suffix=-hardware,onlatest=true
-            latest=auto
-          tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}},enable=false
-            type=match,pattern=v(.*),group=1
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to DockerHub
-        if: github.event_name == 'push' && github.event.repository.fork == false
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Login to GitHub Container Registry
-        if: github.event_name == 'push'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/hardware.Dockerfile
-          platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta-hw.outputs.tags }}
-          labels: ${{ steps.meta-hw.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  docker-rockchip:
-    name: Build docker rockchip
-    permissions:
-      contents: read
-      packages: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Docker meta
-        id: meta-rk
-        uses: docker/metadata-action@v6
-        with:
-          images: |
-            name=${{ github.repository }},enable=${{ github.event.repository.fork == false }}
-            ghcr.io/${{ github.repository }}
-          flavor: |
-            suffix=-rockchip,onlatest=true
-            latest=auto
-          tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}},enable=false
-            type=match,pattern=v(.*),group=1
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to DockerHub
-        if: github.event_name == 'push' && github.event.repository.fork == false
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Login to GitHub Container Registry
-        if: github.event_name == 'push'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/rockchip.Dockerfile
-          platforms: linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta-rk.outputs.tags }}
-          labels: ${{ steps.meta-rk.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=master
+            type=gha,scope=slim
+            type=gha,scope=hardware
+            type=gha,scope=rockchip
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
