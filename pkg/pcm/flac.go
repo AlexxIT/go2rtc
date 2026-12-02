@@ -6,6 +6,7 @@ package pcm
 
 import (
 	"encoding/binary"
+	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
@@ -46,6 +47,7 @@ func FLACHeader(magic bool, sampleRate uint32) []byte {
 
 var table8 *crc8.Table
 var table16 *crc16.Table
+var once sync.Once
 
 func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.HandlerFunc {
 	var sr byte
@@ -70,12 +72,10 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		return nil
 	}
 
-	if table8 == nil {
+	once.Do(func() {
 		table8 = crc8.MakeTable(crc8.CRC8)
-	}
-	if table16 == nil {
 		table16 = crc16.MakeTable(crc16.CRC16_BUYPASS)
-	}
+	})
 
 	var sampleNumber uint64
 
