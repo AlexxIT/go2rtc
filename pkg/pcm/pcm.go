@@ -31,7 +31,7 @@ func Downsample(k float32) func([]int16) []int16 {
 				sampleN -= k
 			}
 		}
-		return
+		return dst[:i]
 	}
 }
 
@@ -50,13 +50,13 @@ func Upsample(k float32) func([]int16) []int16 {
 				sampleN -= 1
 			}
 		}
-		return
+		return dst[:i]
 	}
 }
 
 func FlipEndian(src []byte) (dst []byte) {
 	var i, j int
-	n := len(src)
+	n := len(src) &^ 1 // Ignore incomplete PCM sample.
 	dst = make([]byte, n)
 	for i < n {
 		x := src[i]
@@ -79,7 +79,7 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 	case core.CodecPCML:
 		reader = func(src []byte) (dst []int16) {
 			var i, j int
-			n := len(src)
+			n := len(src) &^ 1 // Ignore incomplete PCM sample.
 			dst = make([]int16, n/2)
 			for i < n {
 				lo := src[i]
@@ -94,7 +94,7 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 	case core.CodecPCM:
 		reader = func(src []byte) (dst []int16) {
 			var i, j int
-			n := len(src)
+			n := len(src) &^ 1 // Ignore incomplete PCM sample.
 			dst = make([]int16, n/2)
 			for i < n {
 				hi := src[i]
@@ -132,10 +132,12 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 		filters = append(filters, Downsample(float32(src.Channels)))
 	}
 
-	if src.ClockRate > dst.ClockRate {
-		filters = append(filters, Downsample(float32(src.ClockRate)/float32(dst.ClockRate)))
-	} else if src.ClockRate < dst.ClockRate {
-		filters = append(filters, Upsample(float32(dst.ClockRate)/float32(src.ClockRate)))
+	if src.ClockRate == 0 || dst.ClockRate == 0 {
+		return nil
+	}
+
+	if src.ClockRate != dst.ClockRate {
+		filters = append(filters, resample(src.ClockRate, dst.ClockRate))
 	}
 
 	if dst.Channels > 1 {
@@ -187,6 +189,10 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 			}
 			return
 		}
+	}
+
+	if reader == nil || writer == nil {
+		return nil
 	}
 
 	return func(b []byte) []byte {

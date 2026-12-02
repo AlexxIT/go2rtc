@@ -25,7 +25,7 @@ func PCMtoPCMU(pcm int16) byte {
 	var ulaw byte
 
 	if pcm < 0 {
-		pcm = -pcm
+		pcm = -max(pcm, -32767)
 		ulaw = 0x80
 	}
 
