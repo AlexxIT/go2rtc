@@ -1,7 +1,6 @@
 name: Build and Push
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - 'master'
@@ -126,8 +125,28 @@ jobs:
         uses: actions/upload-artifact@v7
         with: { name: go2rtc_freebsd_riscv64, path: go2rtc }
 
-  docker-master:
-    name: Build docker master
+  docker:
+    name: Build docker ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: master
+            file: docker/Dockerfile
+            suffix: ''
+            platforms: linux/amd64,linux/386,linux/arm/v6,linux/arm/v7,linux/arm64,linux/riscv64
+          - name: slim
+            file: docker/slim.Dockerfile
+            suffix: -slim
+            platforms: linux/amd64,linux/386,linux/arm/v6,linux/arm/v7,linux/arm64,linux/riscv64
+          - name: hardware
+            file: docker/hardware.Dockerfile
+            suffix: -hardware
+            platforms: linux/amd64
+          - name: rockchip
+            file: docker/rockchip.Dockerfile
+            suffix: -rockchip
+            platforms: linux/arm64
     permissions:
       contents: read
       packages: write
@@ -143,6 +162,9 @@ jobs:
           images: |
             name=${{ github.repository }},enable=${{ github.event.repository.fork == false }}
             ghcr.io/${{ github.repository }}
+          flavor: |
+            suffix=${{ matrix.suffix }},onlatest=true
+            latest=auto
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}},enable=false
@@ -173,132 +195,10 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: docker/Dockerfile
-          platforms: |
-            linux/amd64
-            linux/386
-            linux/arm/v6
-            linux/arm/v7
-            linux/arm64
-            linux/riscv64
-          push: ${{ github.event_name != 'pull_request' }}
+          file: ${{ matrix.file }}
+          platforms: ${{ matrix.platforms }}
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  docker-hardware:
-    name: Build docker hardware
-    permissions:
-      contents: read
-      packages: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Docker meta
-        id: meta-hw
-        uses: docker/metadata-action@v6
-        with:
-          images: |
-            name=${{ github.repository }},enable=${{ github.event.repository.fork == false }}
-            ghcr.io/${{ github.repository }}
-          flavor: |
-            suffix=-hardware,onlatest=true
-            latest=auto
-          tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}},enable=false
-            type=match,pattern=v(.*),group=1
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to DockerHub
-        if: github.event_name == 'push' && github.event.repository.fork == false
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Login to GitHub Container Registry
-        if: github.event_name == 'push'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/hardware.Dockerfile
-          platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta-hw.outputs.tags }}
-          labels: ${{ steps.meta-hw.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  docker-rockchip:
-    name: Build docker rockchip
-    permissions:
-      contents: read
-      packages: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Docker meta
-        id: meta-rk
-        uses: docker/metadata-action@v6
-        with:
-          images: |
-            name=${{ github.repository }},enable=${{ github.event.repository.fork == false }}
-            ghcr.io/${{ github.repository }}
-          flavor: |
-            suffix=-rockchip,onlatest=true
-            latest=auto
-          tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}},enable=false
-            type=match,pattern=v(.*),group=1
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to DockerHub
-        if: github.event_name == 'push' && github.event.repository.fork == false
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Login to GitHub Container Registry
-        if: github.event_name == 'push'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/rockchip.Dockerfile
-          platforms: linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta-rk.outputs.tags }}
-          labels: ${{ steps.meta-rk.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
