@@ -31,7 +31,7 @@ func Downsample(k float32) func([]int16) []int16 {
 				sampleN -= k
 			}
 		}
-		return
+		return dst[:i]
 	}
 }
 
@@ -50,7 +50,7 @@ func Upsample(k float32) func([]int16) []int16 {
 				sampleN -= 1
 			}
 		}
-		return
+		return dst[:i]
 	}
 }
 
@@ -132,10 +132,12 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 		filters = append(filters, Downsample(float32(src.Channels)))
 	}
 
-	if src.ClockRate > dst.ClockRate {
-		filters = append(filters, Downsample(float32(src.ClockRate)/float32(dst.ClockRate)))
-	} else if src.ClockRate < dst.ClockRate {
-		filters = append(filters, Upsample(float32(dst.ClockRate)/float32(src.ClockRate)))
+	if src.ClockRate == 0 || dst.ClockRate == 0 {
+		return nil
+	}
+
+	if src.ClockRate != dst.ClockRate {
+		filters = append(filters, resample(src.ClockRate, dst.ClockRate))
 	}
 
 	if dst.Channels > 1 {
