@@ -61,14 +61,24 @@ func LittleToBig(handler core.HandlerFunc) core.HandlerFunc {
 
 func TranscodeHandler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 	var ts uint32
-	k := float32(BytesPerFrame(dst)) / float32(BytesPerFrame(src))
+	frameSize := BytesPerFrame(dst)
 	f := Transcode(dst, src)
 
+	if frameSize == 0 || f == nil {
+		return nil
+	}
+
 	return func(packet *rtp.Packet) {
-		ts += uint32(k * float32(len(packet.Payload)))
+		payload := f(packet.Payload)
+		if len(payload) == 0 {
+			return
+		}
+
+		// Advance by the actual number of output audio frames.
+		ts += uint32(len(payload) / frameSize)
 
 		clone := *packet
-		clone.Payload = f(packet.Payload)
+		clone.Payload = payload
 		clone.Timestamp = ts
 		handler(&clone)
 	}

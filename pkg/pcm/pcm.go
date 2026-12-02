@@ -191,6 +191,10 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 		}
 	}
 
+	if reader == nil || writer == nil {
+		return nil
+	}
+
 	return func(b []byte) []byte {
 		samples := reader(b)
 		for _, filter := range filters {

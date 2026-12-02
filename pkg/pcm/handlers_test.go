@@ -4,6 +4,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
 )
 
@@ -48,6 +49,36 @@ func TestRepackG711Concurrent(t *testing.T) {
 	for i, v := range seq {
 		if v != uint16(i) {
 			t.Fatalf("packet %d: sequence %d", i, v)
+		}
+	}
+}
+
+func TestTranscodeTimestamps(t *testing.T) {
+	for _, tc := range []struct {
+		src, dst      core.Codec
+		input, output int
+		ticks         uint32
+	}{
+		{core.Codec{Name: core.CodecPCM, ClockRate: 16000}, core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, 640, 160, 160},
+		{core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, core.Codec{Name: core.CodecPCML, ClockRate: 16000}, 160, 640, 320},
+		{core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 2}, core.Codec{Name: core.CodecPCM, ClockRate: 8000}, 640, 320, 160},
+		{core.Codec{Name: core.CodecPCM, ClockRate: 8000}, core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 2}, 320, 640, 160},
+	} {
+		var ts uint32
+		var count int
+		h := TranscodeHandler(&tc.dst, &tc.src, func(p *rtp.Packet) {
+			count++
+			ts += tc.ticks
+			if p.Timestamp != ts || len(p.Payload) != tc.output {
+				t.Fatalf("%v to %v: ts=%d bytes=%d", tc.src, tc.dst, p.Timestamp, len(p.Payload))
+			}
+		})
+		h(&rtp.Packet{})
+		for i := 0; i < 3; i++ {
+			h(&rtp.Packet{Payload: make([]byte, tc.input)})
+		}
+		if count != 3 {
+			t.Fatalf("packets: %d", count)
 		}
 	}
 }
