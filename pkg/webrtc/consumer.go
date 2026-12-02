@@ -17,6 +17,15 @@ func (c *Conn) GetMedias() []*core.Media {
 func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
 	core.Assert(media.Direction == core.DirectionSendonly)
 
+	if media.Kind == core.KindAudio && codec.ClockRate == 0 {
+		// Resolve a source alias to the real negotiated codec. Keep the
+		// negotiated codec in Sender for SDP and subsequent renegotiation.
+		codec = targetCodec(media, codec)
+		if codec == nil {
+			return errors.New("webrtc: unsupported audio transcoding")
+		}
+	}
+
 	for _, sender := range c.Senders {
 		if sender.Codec == codec {
 			sender.Bind(track)
@@ -63,17 +72,17 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 			sender.Handler = h265.RepairAVCC(track.Codec, sender.Handler)
 		}
 
-	case core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
-		// Fix audio quality https://github.com/AlexxIT/WebRTC/issues/500
-		// should be before ResampleToG711, because it will be called last
-		sender.Handler = pcm.RepackG711(false, sender.Handler)
+	case core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML, core.CodecG722:
+		if codec.Name == core.CodecPCMA || codec.Name == core.CodecPCMU {
+			// Fix audio quality https://github.com/AlexxIT/WebRTC/issues/500
+			sender.Handler = pcm.RepackG711(false, sender.Handler)
+		}
 
-		if codec.ClockRate == 0 {
-			if codec.Name == core.CodecPCM || codec.Name == core.CodecPCML {
-				codec.Name = core.CodecPCMA
-			}
-			codec.ClockRate = 8000
+		if !track.Codec.Match(codec) {
 			sender.Handler = pcm.TranscodeHandler(codec, track.Codec, sender.Handler)
+			if sender.Handler == nil {
+				return errors.New("webrtc: unsupported audio transcoding")
+			}
 		}
 	}
 
@@ -88,5 +97,16 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 	localTrack.setSender(sender)
 
 	c.Senders = append(c.Senders, sender)
+	return nil
+}
+
+// targetCodec resolves a matching alias to the first real codec with the same
+// payload type. Aliases are always appended after the negotiated codecs.
+func targetCodec(media *core.Media, alias *core.Codec) *core.Codec {
+	for _, codec := range media.Codecs {
+		if codec.PayloadType == alias.PayloadType && codec.ClockRate != 0 {
+			return codec
+		}
+	}
 	return nil
 }

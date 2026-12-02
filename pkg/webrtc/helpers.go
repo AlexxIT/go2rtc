@@ -73,30 +73,27 @@ func SkipNonMediaCodecs(input []*core.Codec) (output []*core.Codec) {
 	return
 }
 
-// WithResampling - will add for consumer: PCMA/0, PCMU/0, PCM/0, PCML/0
-// so it can add resampling for PCMA/PCMU and repack for PCM/PCML
+// WithResampling adds audio codec aliases for a WebRTC consumer.
+// The original SDP medias are never modified.
 func WithResampling(medias []*core.Media) []*core.Media {
-	for _, media := range medias {
+	medias = append([]*core.Media(nil), medias...)
+
+	for i, media := range medias {
 		if media.Kind != core.KindAudio || media.Direction != core.DirectionSendonly {
 			continue
 		}
 
-		var pcma, pcmu, pcm, pcml *core.Codec
+		// TODO: rewrite this garbage
+		var pcma, pcmu, g722, pcm, pcml *core.Codec
 
 		for _, codec := range media.Codecs {
 			switch codec.Name {
 			case core.CodecPCMA:
-				if codec.ClockRate != 0 {
-					pcma = codec
-				} else {
-					pcma = nil
-				}
+				pcma = codec
 			case core.CodecPCMU:
-				if codec.ClockRate != 0 {
-					pcmu = codec
-				} else {
-					pcmu = nil
-				}
+				pcmu = codec
+			case core.CodecG722:
+				g722 = codec
 			case core.CodecPCM:
 				pcm = codec
 			case core.CodecPCML:
@@ -104,26 +101,51 @@ func WithResampling(medias []*core.Media) []*core.Media {
 			}
 		}
 
-		if pcma != nil {
-			pcma = pcma.Clone()
-			pcma.ClockRate = 0 // reset clock rate so will match any
-			media.Codecs = append(media.Codecs, pcma)
+		// Keep the original negotiated codecs unchanged.
+		clone := *media
+		clone.Codecs = append([]*core.Codec(nil), media.Codecs...)
+
+		add := func(name string, target *core.Codec) {
+			if target != nil {
+				codec := target.Clone()
+				codec.Name = name
+				codec.ClockRate = 0
+				clone.Codecs = append(clone.Codecs, codec)
+			}
 		}
-		if pcmu != nil {
-			pcmu = pcmu.Clone()
-			pcmu.ClockRate = 0
-			media.Codecs = append(media.Codecs, pcmu)
+
+		// G.711 resampling.
+		add(core.CodecPCMA, pcma)
+		add(core.CodecPCMU, pcmu)
+
+		// G.722 <-> G.711 transcoding.
+		if g722 != nil {
+			if pcma == nil {
+				add(core.CodecPCMA, g722)
+			}
+			if pcmu == nil {
+				add(core.CodecPCMU, g722)
+			}
+		} else if pcma != nil {
+			add(core.CodecG722, pcma)
+		} else {
+			add(core.CodecG722, pcmu)
 		}
-		if pcma != nil && pcm == nil {
-			pcm = pcma.Clone()
-			pcm.Name = core.CodecPCM
-			media.Codecs = append(media.Codecs, pcm)
+
+		// Prefer wideband audio for linear PCM.
+		target := g722
+		if target == nil {
+			target = pcma
 		}
-		if pcma != nil && pcml == nil {
-			pcml = pcma.Clone()
-			pcml.Name = core.CodecPCML
-			media.Codecs = append(media.Codecs, pcml)
+
+		if pcm == nil {
+			add(core.CodecPCM, target)
 		}
+		if pcml == nil {
+			add(core.CodecPCML, target)
+		}
+
+		medias[i] = &clone
 	}
 
 	return medias

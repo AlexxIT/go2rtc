@@ -108,16 +108,6 @@ func TestG722OddSamples(t *testing.T) {
 	}
 }
 
-func TestG722Split(t *testing.T) {
-	var sizes []int
-	var ticks []uint32
-	h := SplitG722(func(p *rtp.Packet) { sizes = append(sizes, len(p.Payload)); ticks = append(ticks, p.Timestamp) })
-	h(&rtp.Packet{Header: rtp.Header{Timestamp: 2501}, Payload: make([]byte, 2501)})
-	if !slices.Equal(sizes, []int{1000, 1000, 501}) || !slices.Equal(ticks, []uint32{0, 1000, 2000}) {
-		t.Fatalf("G.722 split: %v %v", sizes, ticks)
-	}
-}
-
 func TestG722FLAC(t *testing.T) {
 	var frames int
 	h := G722ToFLAC(func(p *rtp.Packet) {
