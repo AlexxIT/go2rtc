@@ -24,38 +24,29 @@ func RepackG711(zeroTS bool, handler core.HandlerFunc) core.HandlerFunc {
 
 	return func(packet *rtp.Packet) {
 		mu.Lock()
+		defer mu.Unlock()
 
 		buf = append(buf, packet.Payload...)
-		if len(buf) < PacketSize {
-			mu.Unlock()
-			return
+		for len(buf) >= PacketSize {
+			pkt := &rtp.Packet{
+				Header: rtp.Header{
+					Version:        2,
+					Marker:         true,
+					PayloadType:    packet.PayloadType,
+					SequenceNumber: seq,
+					SSRC:           packet.SSRC,
+				},
+				Payload: buf[:PacketSize:PacketSize],
+			}
+			seq++
+			if !zeroTS {
+				pkt.Timestamp = ts
+				ts += PacketSize
+			}
+			buf = buf[PacketSize:]
+			// Keep output packets ordered across concurrent calls.
+			handler(pkt)
 		}
-
-		pkt := &rtp.Packet{
-			Header: rtp.Header{
-				Version:        2,
-				Marker:         true,               // should be true
-				PayloadType:    packet.PayloadType, // will be owerwriten
-				SequenceNumber: seq,
-				SSRC:           packet.SSRC,
-			},
-			Payload: buf[:PacketSize],
-		}
-
-		seq++
-
-		// don't know if zero TS important for Reolink Doorbell
-		// don't have this strange devices for tests
-		if !zeroTS {
-			pkt.Timestamp = ts
-			ts += PacketSize
-		}
-
-		buf = buf[PacketSize:]
-
-		mu.Unlock()
-
-		handler(pkt)
 	}
 }
 
