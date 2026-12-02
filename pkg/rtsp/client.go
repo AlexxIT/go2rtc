@@ -115,8 +115,18 @@ func (c *Conn) Do(req *tcp.Request) (*tcp.Response, error) {
 		}
 
 		if u.User == nil {
-			u.User = c.auth.UserInfo() // restore auth if we don't have it in the new URL
+			origin, err := url.Parse(c.uri)
+			if err != nil {
+				return nil, err
+			}
+
+			// Restore credentials only for the same origin.
+			if u.Host == origin.Host && strings.HasPrefix(u.Scheme, origin.Scheme) {
+				u.User = c.auth.UserInfo()
+			}
 		}
+
+		req.Header.Del("Authorization")
 
 		c.uri = u.String() // so auth will be saved on reconnect
 
