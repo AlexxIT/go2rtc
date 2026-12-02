@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/g722"
 )
 
 func ceil(x float32) int {
@@ -71,11 +72,22 @@ func FlipEndian(src []byte) (dst []byte) {
 }
 
 func Transcode(dst, src *core.Codec) func([]byte) []byte {
+	if src.Name == core.CodecG722 && dst.Name == core.CodecG722 {
+		return func(b []byte) []byte { return b }
+	}
+
 	var reader func([]byte) []int16
 	var writer func([]int16) []byte
 	var filters []func([]int16) []int16
 
 	switch src.Name {
+	case core.CodecG722:
+		var decoder g722.Decoder
+		reader = func(src []byte) (dst []int16) {
+			dst = make([]int16, len(src)*2)
+			decoder.Decode(dst, src)
+			return
+		}
 	case core.CodecPCML:
 		reader = func(src []byte) (dst []int16) {
 			var i, j int
@@ -132,12 +144,13 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 		filters = append(filters, Downsample(float32(src.Channels)))
 	}
 
-	if src.ClockRate == 0 || dst.ClockRate == 0 {
+	srcRate, dstRate := src.SampleRate(), dst.SampleRate()
+	if srcRate == 0 || dstRate == 0 {
 		return nil
 	}
 
-	if src.ClockRate != dst.ClockRate {
-		filters = append(filters, resample(src.ClockRate, dst.ClockRate))
+	if srcRate != dstRate {
+		filters = append(filters, resample(srcRate, dstRate))
 	}
 
 	if dst.Channels > 1 {
@@ -145,6 +158,16 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 	}
 
 	switch dst.Name {
+	case core.CodecG722:
+		var encoder g722.Encoder
+		writer = func(src []int16) (dst []byte) {
+			// Important, we might lose one sample here!
+			// This is done to simplify implementation.
+			n := len(src) / 2
+			dst = make([]byte, n)
+			encoder.Encode(dst, src[:n*2])
+			return
+		}
 	case core.CodecPCML:
 		writer = func(src []int16) (dst []byte) {
 			var i int
