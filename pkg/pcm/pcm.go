@@ -56,7 +56,7 @@ func Upsample(k float32) func([]int16) []int16 {
 
 func FlipEndian(src []byte) (dst []byte) {
 	var i, j int
-	n := len(src)
+	n := len(src) &^ 1 // Ignore incomplete PCM sample.
 	dst = make([]byte, n)
 	for i < n {
 		x := src[i]
@@ -79,7 +79,7 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 	case core.CodecPCML:
 		reader = func(src []byte) (dst []int16) {
 			var i, j int
-			n := len(src)
+			n := len(src) &^ 1 // Ignore incomplete PCM sample.
 			dst = make([]int16, n/2)
 			for i < n {
 				lo := src[i]
@@ -94,7 +94,7 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 	case core.CodecPCM:
 		reader = func(src []byte) (dst []int16) {
 			var i, j int
-			n := len(src)
+			n := len(src) &^ 1 // Ignore incomplete PCM sample.
 			dst = make([]int16, n/2)
 			for i < n {
 				hi := src[i]
