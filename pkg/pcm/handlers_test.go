@@ -68,14 +68,14 @@ func TestTranscodeTimestamps(t *testing.T) {
 		var count int
 		h := TranscodeHandler(&tc.dst, &tc.src, func(p *rtp.Packet) {
 			count++
-			ts += tc.ticks
-			if p.Timestamp != ts || len(p.Payload) != tc.output {
+			if p.Timestamp != ts || len(p.Payload) != tc.output*count {
 				t.Fatalf("%v to %v: ts=%d bytes=%d", tc.src, tc.dst, p.Timestamp, len(p.Payload))
 			}
+			ts += tc.ticks * uint32(count)
 		})
 		h(&rtp.Packet{})
-		for i := 0; i < 3; i++ {
-			h(&rtp.Packet{Payload: make([]byte, tc.input)})
+		for i := 1; i <= 3; i++ {
+			h(&rtp.Packet{Payload: make([]byte, tc.input*i)})
 		}
 		if count != 3 {
 			t.Fatalf("packets: %d", count)

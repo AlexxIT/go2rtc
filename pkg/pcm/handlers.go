@@ -74,12 +74,13 @@ func TranscodeHandler(dst, src *core.Codec, handler core.HandlerFunc) core.Handl
 			return
 		}
 
-		// Advance by the actual number of output audio frames.
-		ts += uint32(len(payload) / frameSize)
-
 		clone := *packet
 		clone.Payload = payload
 		clone.Timestamp = ts
+
+		// Advance by the actual number of output audio frames.
+		ts += uint32(len(payload) / frameSize)
+
 		handler(&clone)
 	}
 }
