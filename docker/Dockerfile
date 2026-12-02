@@ -1,35 +1,34 @@
-# syntax=docker/dockerfile:labs
+# syntax=docker/dockerfile:1
 
 # 0. Prepare images
-ARG PYTHON_VERSION="3.13"
+ARG PYTHON_VERSION="3.14"
 ARG GO_VERSION="1.27"
 
 
 # 1. Build go2rtc binary
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
-ARG TARGETPLATFORM
+
+WORKDIR /build
+
+RUN apk add --no-cache git
+
+# Keep downloaded modules in a layer shared by all target architectures.
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
 
-ENV GOOS=${TARGETOS}
-ENV GOARCH=${TARGETARCH}
-
-WORKDIR /build
-
-RUN apk add git
-
-# Cache dependencies
-COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/root/.cache/go-build go mod download
-
-COPY . .
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    GOARM="${TARGETVARIANT#v}" CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath
+    GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+    CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath -o /go2rtc
 
 
 # 2. Final image
-FROM python:${PYTHON_VERSION}-alpine AS base
+FROM python:${PYTHON_VERSION}-alpine AS runtime
 
 # Install ffmpeg, tini (for signal handling),
 # and other common tools for the echo source.
@@ -47,7 +46,7 @@ RUN if [ "${TARGETARCH}" = "amd64" ]; then apk add --no-cache libva-intel-driver
 # Hardware: AMD and NVidia VDPAU (not sure about this)
 # RUN libva-vdpau-driver mesa-vdpau-gallium (+150MB total)
 
-COPY --from=build /build/go2rtc /usr/local/bin/
+COPY --from=build /go2rtc /usr/local/bin/
 
 EXPOSE 1984 8554 8555 8555/udp
 ENTRYPOINT ["/sbin/tini", "--"]
