@@ -6,7 +6,6 @@ package pcm
 
 import (
 	"encoding/binary"
-	"unicode/utf8"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
@@ -78,7 +77,7 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		table16 = crc16.MakeTable(crc16.CRC16_BUYPASS)
 	}
 
-	var sampleNumber int32
+	var sampleNumber uint64
 
 	return func(packet *rtp.Packet) {
 		samples := uint16(len(packet.Payload))
@@ -96,8 +95,8 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		buf[2] = 0x70 | sr // blockSizeType=7 (4 bit), sampleRate=4 - 8000 (4 bit)
 		buf[3] = 0x08      // channels=1-1 (4 bit), sampleSize=4 - 16 (3 bit), reserved=0 (1 bit)
 
-		n := 4 + utf8.EncodeRune(buf[4:], sampleNumber) // 4 bytes max
-		sampleNumber += int32(samples)
+		n := 4 + writeFLACNumber(buf[4:], sampleNumber)
+		sampleNumber += uint64(samples)
 
 		// this is wrong but very simple frame block size value
 		binary.BigEndian.PutUint16(buf[n:], samples-1)
@@ -148,4 +147,24 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 
 		handler(&clone)
 	}
+}
+
+// writeFLACNumber encodes a sample number using the FLAC extended UTF-8
+// integer representation (RFC 9639). No Unicode validity restrictions apply.
+func writeFLACNumber(dst []byte, v uint64) int {
+	v &= (1 << 36) - 1
+	if v < 1<<7 {
+		dst[0] = byte(v)
+		return 1
+	}
+	n := 2
+	for n < 7 && v >= 1<<uint(5*n+1) {
+		n++
+	}
+	for i := n - 1; i > 0; i-- {
+		dst[i] = 0x80 | byte(v&0x3f)
+		v >>= 6
+	}
+	dst[0] = byte(0xff<<uint(8-n)) | byte(v)
+	return n
 }
