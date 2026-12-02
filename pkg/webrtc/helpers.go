@@ -29,6 +29,10 @@ func UnmarshalMedias(descriptions []*sdp.MediaDescription) (medias []*core.Media
 			}
 
 			media := core.UnmarshalMedia(md)
+
+			// Filter both directions before cloning a sendrecv media.
+			media.Codecs = SkipNonMediaCodecs(media.Codecs)
+
 			switch media.Direction {
 			case core.DirectionSendRecv:
 				media.Direction = core.DirectionRecvonly
@@ -46,9 +50,6 @@ func UnmarshalMedias(descriptions []*sdp.MediaDescription) (medias []*core.Media
 			case "":
 				continue
 			}
-
-			// skip non-media codecs to avoid confusing users in info and logs
-			media.Codecs = SkipNonMediaCodecs(media.Codecs)
 
 			medias = append(medias, media)
 		}
@@ -271,7 +272,7 @@ func MimeType(codec *core.Codec) string {
 	case core.CodecG722:
 		return webrtc.MimeTypeG722
 	}
-	panic("not implemented")
+	return ""
 }
 
 func CandidateICE(network, host, port string, priority uint32) string {
