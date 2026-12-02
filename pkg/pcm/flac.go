@@ -168,3 +168,27 @@ func writeFLACNumber(dst []byte, v uint64) int {
 	dst[0] = byte(0xff<<uint(8-n)) | byte(v)
 	return n
 }
+
+// FLACFrameSamples reads the explicit block size in the variable-blocksize
+// frames produced by FLACEncoder. It returns zero for other frame headers.
+func FLACFrameSamples(b []byte) uint32 {
+	if len(b) < 7 || b[0] != 0xFF || b[1] != 0xF9 || b[2]>>4 != 7 {
+		return 0
+	}
+	first := b[4]
+	n := 1
+	if first&0x80 != 0 {
+		n = 0
+		for mask := byte(0x80); first&mask != 0 && n < 8; mask >>= 1 {
+			n++
+		}
+		if n < 2 || n > 7 {
+			return 0
+		}
+	}
+	i := 4 + n
+	if i+2 > len(b) {
+		return 0
+	}
+	return uint32(binary.BigEndian.Uint16(b[i:])) + 1
+}

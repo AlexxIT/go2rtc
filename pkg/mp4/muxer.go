@@ -7,6 +7,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
 	"github.com/AlexxIT/go2rtc/pkg/iso"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 )
 
@@ -145,6 +146,11 @@ func (m *Muxer) GetPayload(trackID byte, packet *rtp.Packet) []byte {
 	case core.CodecAAC:
 		duration = 1024         // important for Apple Finder and QuickTime
 		flags = iso.SampleAudio // not important?
+	case core.CodecFLAC:
+		if samples := pcm.FLACFrameSamples(packet.Payload); samples != 0 {
+			duration = samples
+		}
+		flags = iso.SampleAudio
 	default:
 		flags = iso.SampleAudio // important for FLAC on Android Telegram
 	}
