@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/pion/sdp/v3"
@@ -67,14 +68,6 @@ func TestUnmarshalCodec(t *testing.T) {
 			want: Codec{Name: CodecG722, ClockRate: 8000, PayloadType: 9, FmtpLine: "test=1"},
 		},
 		{
-			name: "ignore other payload type", payloadType: "9",
-			attrs: []sdp.Attribute{
-				{Key: "rtpmap", Value: "96 H264/90000"},
-				{Key: "fmtp", Value: "96 packetization-mode=1"},
-			},
-			want: Codec{Name: "9", PayloadType: 9},
-		},
-		{
 			name: "valid mapping after malformed mapping", payloadType: "96",
 			attrs: []sdp.Attribute{
 				{Key: "rtpmap", Value: "96 H265/invalid"},
@@ -121,5 +114,32 @@ func TestUnmarshalCodecMalformedRtpmap(t *testing.T) {
 				t.Fatalf("UnmarshalCodec() = %#v, want %#v", *got, want)
 			}
 		})
+	}
+}
+
+func TestG722Codec(t *testing.T) {
+	for _, md := range []*sdp.MediaDescription{
+		{},
+		{Attributes: []sdp.Attribute{{Key: "rtpmap", Value: "9 G722/8000"}}},
+	} {
+		c := UnmarshalCodec(md, "9")
+		if c.Name != CodecG722 || c.ClockRate != 8000 || c.SampleRate() != 16000 || c.PayloadType != 9 || c.Kind() != KindAudio {
+			t.Fatalf("wrong codec: %v", c)
+		}
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var info struct {
+			CodecName  string `json:"codec_name"`
+			SampleRate uint32 `json:"sample_rate"`
+		}
+		if err = json.Unmarshal(b, &info); err != nil || info.CodecName != "g722" || info.SampleRate != 16000 {
+			t.Fatalf("wrong codec metadata: %s (%v)", b, err)
+		}
+	}
+	c := ParseCodecString("g722")
+	if c == nil || c.ClockRate != 8000 {
+		t.Fatalf("wrong parsed codec: %v", c)
 	}
 }
