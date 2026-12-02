@@ -72,6 +72,9 @@ func RTPPay(handler core.HandlerFunc) core.HandlerFunc {
 			handler(packet)
 			return
 		}
+		if len(packet.Payload) > 0x1FFF {
+			return
+		}
 
 		// support ONLY one unit in payload
 		auSize := uint16(len(packet.Payload))
@@ -99,11 +102,18 @@ func RTPPay(handler core.HandlerFunc) core.HandlerFunc {
 
 func ADTStoRTP(src []byte) (dst []byte) {
 	dst = make([]byte, 2) // header bytes
-	for i, n := 0, len(src)-ADTSHeaderSize; i < n; {
-		auSize := ReadADTSSize(src[i:])
-		dst = append(dst, byte(auSize>>5), byte(auSize<<3)) // size in bits
-		i += int(auSize)
+
+	for b := src; len(b) > 0; {
+		size := adtsFrameSize(b)
+		// Check if the next 16-bit AU header fits in AU-headers-length.
+		if size == 0 || len(dst)*8 > 0xFFFF {
+			return nil
+		}
+
+		dst = append(dst, byte(size>>5), byte(size<<3))
+		b = b[size:]
 	}
+
 	hdrSize := uint16(len(dst) - 2)
 	binary.BigEndian.PutUint16(dst, hdrSize<<3) // size in bits
 	return append(dst, src...)
