@@ -98,6 +98,9 @@ func (d *Demuxer) readPacketHeader() (pid uint16, start bool, err error) {
 		d.skip(adSize)
 	}
 
+	if payload == 0 {
+		d.pos = PacketSize
+	}
 	return pid, pusi != 0 && payload != 0, nil
 }
 
@@ -248,6 +251,10 @@ func (d *Demuxer) readPES(pid uint16, start bool) *rtp.Packet {
 			return pes.GetPacket() // finish previous packet
 		}
 
+		if d.left() < 9 {
+			return nil
+		}
+
 		// https://en.wikipedia.org/wiki/Packetized_elementary_stream
 		// Packet start code prefix
 		if d.readByte() != 0 || d.readByte() != 0 || d.readByte() != 1 {
@@ -274,9 +281,18 @@ func (d *Demuxer) readPES(pid uint16, start bool) *rtp.Packet {
 		_ = d.readBit()     // extension flag
 
 		headerSize := d.readByte() // PES header length
+		// Validate header bounds (PTS and DTS require 5 bytes each).
+		if headerSize > d.left() || headerSize < 5*(ptsi+dtsi) {
+			return nil
+		}
 
 		if packetSize != 0 {
-			packetSize -= uint16(3 + headerSize)
+			// Subtract flags, header length byte and optional header fields.
+			overhead := 3 + uint16(headerSize)
+			if packetSize < overhead {
+				return nil
+			}
+			packetSize -= overhead
 		}
 
 		if ptsi != 0 {
@@ -440,6 +456,11 @@ func (p *PES) GetPacket() (pkt *rtp.Packet) {
 		}
 
 	case StreamTypeAAC:
+		payload := aac.ADTStoRTP(p.Payload)
+		if payload == nil {
+			p.Payload = nil
+			return nil
+		}
 		p.Sequence++
 
 		pkt = &rtp.Packet{
@@ -451,7 +472,7 @@ func (p *PES) GetPacket() (pkt *rtp.Packet) {
 				Timestamp:      p.PTS,
 				//Timestamp:      p.Timestamp,
 			},
-			Payload: aac.ADTStoRTP(p.Payload),
+			Payload: payload,
 		}
 
 		//p.Timestamp += aac.RTPTimeSize(pkt.Payload) // update next timestamp!
