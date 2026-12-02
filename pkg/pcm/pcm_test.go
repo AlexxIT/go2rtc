@@ -77,3 +77,11 @@ func TestTranscode(t *testing.T) {
 		})
 	}
 }
+
+func TestG711MinPCM(t *testing.T) {
+	for _, encode := range []func(int16) byte{PCMtoPCMA, PCMtoPCMU} {
+		if got, want := encode(-32768), encode(-32767); got != want {
+			t.Fatalf("minimum PCM: got %02x, want %02x", got, want)
+		}
+	}
+}
