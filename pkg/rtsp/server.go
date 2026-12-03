@@ -90,6 +90,12 @@ func (c *Conn) Accept() error {
 				return err
 			}
 
+			for _, media := range c.Medias {
+				if len(media.Codecs) == 0 {
+					return errors.New("SDP media has no codecs")
+				}
+			}
+
 			// TODO: fix someday...
 			for i, media := range c.Medias {
 				track := core.NewReceiver(media, media.Codecs[0])
@@ -166,8 +172,11 @@ func (c *Conn) Accept() error {
 			// Test if client requests TCP transport, otherwise return 461 Transport not supported
 			// This allows smart clients who initially requested UDP to fall back on TCP transport
 			if tr := req.Header.Get("Transport"); strings.HasPrefix(tr, "RTP/AVP/TCP") {
-				c.session = core.RandString(8, 10)
-				c.state = StateSetup
+				if c.session == "" {
+					c.session = core.RandString(8, 10)
+				}
+
+				c.state.Store(StateSetup)
 
 				if c.mode == core.ModePassiveConsumer {
 					if i := reqTrackID(req); i >= 0 && i < len(c.Senders)+len(c.Receivers) {
@@ -204,13 +213,13 @@ func (c *Conn) Accept() error {
 
 			res := &tcp.Response{Request: req}
 			err = c.WriteResponse(res)
-			c.playOK = true
+			c.playOK.Store(true)
 			return err
 
 		case MethodTeardown:
 			res := &tcp.Response{Request: req}
 			_ = c.WriteResponse(res)
-			c.state = StateNone
+			c.state.Store(StateNone)
 			return c.conn.Close()
 
 		default:

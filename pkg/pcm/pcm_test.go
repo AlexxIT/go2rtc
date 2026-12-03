@@ -1,6 +1,7 @@
 package pcm
 
 import (
+	"bytes"
 	"encoding/hex"
 	"fmt"
 	"testing"
@@ -75,5 +76,26 @@ func TestTranscode(t *testing.T) {
 			s := fmt.Sprintf("%X", b)
 			require.Equal(t, test.expect, s)
 		})
+	}
+}
+
+func TestG711MinPCM(t *testing.T) {
+	for _, encode := range []func(int16) byte{PCMtoPCMA, PCMtoPCMU} {
+		if got, want := encode(-32768), encode(-32767); got != want {
+			t.Fatalf("minimum PCM: got %02x, want %02x", got, want)
+		}
+	}
+}
+
+func TestIncompletePCM(t *testing.T) {
+	src := []byte{1, 2, 3}
+	if got := FlipEndian(src); !bytes.Equal(got, []byte{2, 1}) {
+		t.Fatalf("endian: %x", got)
+	}
+	for _, name := range []string{core.CodecPCM, core.CodecPCML} {
+		codec := &core.Codec{Name: name, ClockRate: 8000}
+		if got := Transcode(codec, codec)(src); !bytes.Equal(got, src[:2]) {
+			t.Fatalf("%s: %x", name, got)
+		}
 	}
 }

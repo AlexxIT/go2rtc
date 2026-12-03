@@ -6,7 +6,7 @@ package pcm
 
 import (
 	"encoding/binary"
-	"unicode/utf8"
+	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
@@ -47,6 +47,7 @@ func FLACHeader(magic bool, sampleRate uint32) []byte {
 
 var table8 *crc8.Table
 var table16 *crc16.Table
+var once sync.Once
 
 func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.HandlerFunc {
 	var sr byte
@@ -71,20 +72,26 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		return nil
 	}
 
-	if table8 == nil {
+	once.Do(func() {
 		table8 = crc8.MakeTable(crc8.CRC8)
-	}
-	if table16 == nil {
 		table16 = crc16.MakeTable(crc16.CRC16_BUYPASS)
-	}
+	})
 
-	var sampleNumber int32
+	var sampleNumber uint64
 
 	return func(packet *rtp.Packet) {
-		samples := uint16(len(packet.Payload))
+		samples := len(packet.Payload)
 
 		if codecName == core.CodecPCM || codecName == core.CodecPCML {
+			if samples%2 != 0 {
+				return // Incomplete PCM sample.
+			}
 			samples /= 2
+		}
+
+		// TODO: Add support for samples > 32768
+		if samples == 0 || samples > 32768 {
+			return // Outside the block size advertised by FLACHeader.
 		}
 
 		// https://xiph.org/flac/format.html#frame_header
@@ -96,11 +103,11 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		buf[2] = 0x70 | sr // blockSizeType=7 (4 bit), sampleRate=4 - 8000 (4 bit)
 		buf[3] = 0x08      // channels=1-1 (4 bit), sampleSize=4 - 16 (3 bit), reserved=0 (1 bit)
 
-		n := 4 + utf8.EncodeRune(buf[4:], sampleNumber) // 4 bytes max
-		sampleNumber += int32(samples)
+		n := 4 + writeFLACNumber(buf[4:], sampleNumber)
+		sampleNumber += uint64(samples)
 
 		// this is wrong but very simple frame block size value
-		binary.BigEndian.PutUint16(buf[n:], samples-1)
+		binary.BigEndian.PutUint16(buf[n:], uint16(samples-1))
 		n += 2
 
 		buf[n] = crc8.Checksum(buf[:n], table8)
@@ -148,4 +155,48 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 
 		handler(&clone)
 	}
+}
+
+// writeFLACNumber encodes a sample number using the FLAC extended UTF-8
+// integer representation (RFC 9639). No Unicode validity restrictions apply.
+func writeFLACNumber(dst []byte, v uint64) int {
+	v &= (1 << 36) - 1
+	if v < 1<<7 {
+		dst[0] = byte(v)
+		return 1
+	}
+	n := 2
+	for n < 7 && v >= 1<<uint(5*n+1) {
+		n++
+	}
+	for i := n - 1; i > 0; i-- {
+		dst[i] = 0x80 | byte(v&0x3f)
+		v >>= 6
+	}
+	dst[0] = byte(0xff<<uint(8-n)) | byte(v)
+	return n
+}
+
+// FLACFrameSamples reads the explicit block size in the variable-blocksize
+// frames produced by FLACEncoder. It returns zero for other frame headers.
+func FLACFrameSamples(b []byte) uint32 {
+	if len(b) < 7 || b[0] != 0xFF || b[1] != 0xF9 || b[2]>>4 != 7 {
+		return 0
+	}
+	first := b[4]
+	n := 1
+	if first&0x80 != 0 {
+		n = 0
+		for mask := byte(0x80); first&mask != 0 && n < 8; mask >>= 1 {
+			n++
+		}
+		if n < 2 || n > 7 {
+			return 0
+		}
+	}
+	i := 4 + n
+	if i+2 > len(b) {
+		return 0
+	}
+	return uint32(binary.BigEndian.Uint16(b[i:])) + 1
 }

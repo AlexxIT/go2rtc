@@ -1,7 +1,8 @@
 package rtsp
 
 import (
-	"time"
+	"errors"
+	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -25,7 +26,13 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		c.stateMu.Lock()
 		defer c.stateMu.Unlock()
 
-		if c.state == StatePlay {
+		if c.state.Load() == StatePlay {
+			// try a separate session first, so the running session is not interrupted
+			if err = c.addBackchannel(media, codec, track); err == nil {
+				return
+			}
+			c.Fire("RTSP backchannel session failed: " + err.Error())
+
 			if err = c.Reconnect(); err != nil {
 				return
 			}
@@ -35,7 +42,7 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 			return
 		}
 
-		c.state = StateSetup
+		c.state.Store(StateSetup)
 
 	case core.ModePassiveConsumer:
 		channel = byte(len(c.Senders)) * 2
@@ -66,11 +73,12 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 }
 
 const (
-	startVideoBuf = 32 * 1024   // 32KB
-	startAudioBuf = 2 * 1024    // 2KB
-	maxBuf        = 1024 * 1024 // 1MB
-	rtpHdr        = 12          // basic RTP header size
-	intHdr        = 4           // interleaved header size
+	startVideoBuf      = 32 * 1024   // 32KB
+	startAudioBuf      = 2 * 1024    // 2KB
+	maxBuf             = 1024 * 1024 // 1MB
+	rtpHdr             = 12          // basic RTP header size
+	intHdr             = 4           // interleaved header size
+	maxInterleavedSize = 0xFFFF
 )
 
 func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.HandlerFunc {
@@ -86,14 +94,14 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 
 	flushBuf := func() {
 		//log.Printf("[rtsp] channel:%2d write_size:%6d buffer_size:%6d", channel, n, len(buf))
-		if err := c.writeInterleavedData(buf[:n]); err != nil {
+		if err := c.writeInterleavedData(buf[:n]); err == nil {
 			c.Send += n
 		}
 		n = 0
 	}
 
 	handlerFunc := func(packet *rtp.Packet) {
-		if c.state == StateNone {
+		if c.state.Load() == StateNone {
 			return
 		}
 
@@ -113,13 +121,19 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 			packet.Marker = true // better to have marker on all audio packets
 		}
 
+		if len(packet.Payload) > maxInterleavedSize-rtpHdr {
+			return
+		}
+
 		size := rtpHdr + len(packet.Payload)
 
-		if l := len(buf); n+intHdr+size > l {
-			if l < maxBuf {
-				buf = append(buf, make([]byte, l)...) // double buffer size
-			} else {
+		if need := n + intHdr + size; need > len(buf) {
+			if need > maxBuf {
 				flushBuf()
+				need = intHdr + size
+			}
+			if l := len(buf); need > l {
+				buf = append(buf, make([]byte, max(l*2, need)-l)...)
 			}
 		}
 
@@ -138,7 +152,7 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 
 		n += 4 + size
 
-		if !packet.Marker || !c.playOK {
+		if !packet.Marker || !c.playOK.Load() {
 			// collect continious video packets to buffer
 			// or wait OK for PLAY command for backchannel
 			//log.Printf("[rtsp] collecting buffer ok=%t", c.playOK)
@@ -177,21 +191,29 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 
 func (c *Conn) writeInterleavedData(data []byte) error {
 	if c.Transport != "udp" {
-		_ = c.conn.SetWriteDeadline(time.Now().Add(Timeout))
-		_, err := c.conn.Write(data)
-		return err
+		return c.write(data)
 	}
 
-	for len(data) >= 4 && data[0] == '$' {
+	for len(data) > 0 {
+		if len(data) < intHdr {
+			return io.ErrUnexpectedEOF
+		}
+		if data[0] != '$' {
+			return errors.New("invalid RTSP interleaved header")
+		}
+
 		channel := data[1]
-		size := uint16(data[2])<<8 | uint16(data[3])
-		rtpData := data[4 : 4+size]
+		size := int(data[2])<<8 | int(data[3])
+		if intHdr+size > len(data) {
+			return io.ErrUnexpectedEOF
+		}
+		rtpData := data[intHdr : intHdr+size]
 
 		if _, err := c.WriteToUDP(rtpData, channel); err != nil {
 			return err
 		}
 
-		data = data[4+size:]
+		data = data[intHdr+size:]
 	}
 
 	return nil

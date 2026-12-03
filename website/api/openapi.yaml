@@ -35,17 +35,9 @@ tags:
 
 components:
   parameters:
-    stream_src_path:
-      name: src
-      in: path
-      description: Source stream name
-      required: true
-      schema: { type: string }
-      example: camera1
-
-    stream_dst_path:
+    stream_dst_query:
       name: dst
-      in: path
+      in: query
       description: Destination stream name
       required: true
       schema: { type: string }
@@ -59,9 +51,9 @@ components:
       schema: { type: string }
       example: camera1
 
-    hls_session_id_path:
+    hls_session_id_query:
       name: id
-      in: path
+      in: query
       description: HLS session ID (passed as query param `id`)
       required: true
       schema: { type: string }
@@ -103,9 +95,15 @@ components:
           example: { streams: [ { "name": "Camera 1","url": "..." } ] }
 
     webtorrent:
-      description: ""
+      description: Created share credentials.
       content:
         application/json:
+          schema:
+            type: object
+            required: [ share, pwd ]
+            properties:
+              share: { type: string, example: AKDypPy4zz }
+              pwd: { type: string, example: H0Km1HLTTP }
           example: { share: AKDypPy4zz, pwd: H0Km1HLTTP }
 
 paths:
@@ -210,22 +208,55 @@ paths:
 
   /api/streams:
     get:
-      summary: Get all streams info
-      tags: [ Streams list ]
+      summary: Get streams info
+      description: Returns all streams when `src` is omitted, or the selected stream when `src` is provided. Optional media query parameters request a probe consumer.
+      tags: [ Streams list, Consume stream ]
+      parameters:
+        - name: src
+          in: query
+          description: Optional stream name
+          required: false
+          schema: { type: string }
+          example: camera1
+        - name: video
+          in: query
+          description: Video codecs to probe
+          required: false
+          schema: { type: string }
+          example: all,h264,h265
+        - name: audio
+          in: query
+          description: Audio codecs to probe
+          required: false
+          schema: { type: string }
+          example: all,aac,opus
+        - name: microphone
+          in: query
+          description: Microphone codecs to probe
+          required: false
+          schema: { type: string }
+          example: all,aac,opus
       responses:
         "200":
-          description: ""
+          description: All streams, or the selected stream and its active producers and consumers.
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties:
-                  type: object
-                  properties:
-                    producers:
-                      type: array
-                    consumers:
-                      type: array
+                oneOf:
+                  - type: object
+                    description: Map of stream names to stream information when `src` is omitted.
+                    additionalProperties:
+                      type: object
+                      properties:
+                        producers: { type: array, items: { type: object } }
+                        consumers: { type: array, items: { type: object } }
+                  - type: object
+                    description: Stream information when `src` is provided.
+                    properties:
+                      producers: { type: array, items: { type: object } }
+                      consumers: { type: array, items: { type: object } }
+        "404":
+          description: Stream not found
     put:
       summary: Create new stream
       tags: [ Streams list ]
@@ -395,65 +426,81 @@ paths:
               example: [ rtsp, rtmp, webrtc, ffmpeg, hass ]
 
 
-  /api/streams?src={src}:
-    get:
-      summary: Get stream info in JSON format
-      tags: [ Consume stream ]
+  /api/webrtc:
+    post:
+      summary: Exchange a WebRTC offer and answer (WHEP or WHIP)
+      description: |
+        [Module: WebRTC](https://github.com/AlexxIT/go2rtc#module-webrtc)
+        [Incoming: WebRTC/WHIP](https://github.com/AlexxIT/go2rtc#incoming-webrtcwhip)
+
+        Provide exactly one query parameter: `src` to consume a stream using WHEP, or `dst` to publish a stream using WHIP.
+        With `src`, JSON SDP, WHEP SDP, and raw SDP are supported. With `dst`, send a WHIP SDP offer.
+      tags: [ Consume stream, Produce stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - name: src
+          in: query
+          description: Existing stream name to consume (WHEP). Provide this or `dst`.
+          required: false
+          schema: { type: string }
+          example: camera1
+        - name: dst
+          in: query
+          description: Existing stream name to publish to (WHIP). Provide this or `src`.
+          required: false
+          schema: { type: string }
+          example: camera1
+      requestBody:
+        description: |
+          SDP offer body. For WHEP, supports JSON (`application/json`), form encoded (`application/x-www-form-urlencoded`), WHEP SDP (`application/sdp`), or raw SDP. For WHIP (`dst`), send raw SDP, usually as `application/sdp`.
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ type, sdp ]
+              properties:
+                type: { type: string, enum: [ offer ] }
+                sdp: { type: string, example: "v=0..." }
+            example: { type: offer, sdp: "v=0..." }
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [ data ]
+              properties:
+                data: { type: string, description: Base64-encoded SDP offer }
+            example: { data: BASE64_SDP }
+          "application/sdp": { schema: { type: string }, example: "v=0..." }
+          "*/*": { schema: { type: string }, example: "v=0..." }
       responses:
         "200":
-          description: ""
+          description: WHEP answer for JSON or raw SDP requests.
           content:
             application/json:
               schema:
                 type: object
-                additionalProperties:
-                  type: object
-                  properties:
-                    producers:
-                      type: array
-                      items: { type: object }
-                    consumers:
-                      type: array
-                      items: { type: object }
-
-  /api/webrtc?src={src}:
-    post:
-      summary: Get stream in WebRTC format (WHEP)
-      description: "[Module: WebRTC](https://github.com/AlexxIT/go2rtc#module-webrtc)"
-      tags: [ Consume stream ]
-      parameters:
-        - $ref: "#/components/parameters/stream_src_path"
-      requestBody:
-        description: |
-          Support:
-          - JSON format (`Content-Type: application/json`)
-          - WHEP standard (`Content-Type: application/sdp`)
-          - raw SDP (`Content-Type: anything`)
-        required: true
-        content:
-          application/json: { example: { type: offer, sdp: "v=0..." } }
-          "application/sdp": { example: "v=0..." }
-          "*/*": { example: "v=0..." }
-      responses:
-        "200":
-          description: "Response on JSON or raw SDP"
-          content:
-            application/json: { example: { type: answer, sdp: "v=0..." } }
-            application/sdp: { example: "v=0..." }
+                required: [ type, sdp ]
+                properties:
+                  type: { type: string, enum: [ answer ] }
+                  sdp: { type: string, example: "v=0..." }
+              example: { type: answer, sdp: "v=0..." }
+            application/x-www-form-urlencoded: { schema: { type: string }, example: "BASE64_SDP" }
+            application/sdp: { schema: { type: string }, example: "v=0..." }
+            "*/*": { schema: { type: string }, example: "v=0..." }
         "201":
-          description: "Response on `Content-Type: application/sdp`"
+          description: SDP answer; returned for WHEP SDP and WHIP requests.
+          headers:
+            Location:
+              description: WHIP session resource URL
+              schema: { type: string }
           content:
-            application/sdp: { example: "v=0..." }
-
-  /api/stream.mp4?src={src}:
+            application/sdp: { schema: { type: string }, example: "v=0..." }
+  /api/stream.mp4:
     get:
       summary: Get stream in MP4 format (HTTP progressive)
       description: "[Module: MP4](https://github.com/AlexxIT/go2rtc#module-mp4)"
       tags: [ Consume stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
         - name: duration
           in: query
           description: Limit the length of the stream in seconds
@@ -484,13 +531,13 @@ paths:
           description: ""
           content: { video/mp4: { example: "" } }
 
-  /api/stream.m3u8?src={src}:
+  /api/stream.m3u8:
     get:
       summary: Get stream in HLS format
       description: "[Module: HLS](https://github.com/AlexxIT/go2rtc#module-hls)"
       tags: [ Consume stream, HLS ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
         - $ref: "#/components/parameters/mp4_filter"
         - $ref: "#/components/parameters/video_filter"
         - $ref: "#/components/parameters/audio_filter"
@@ -499,12 +546,12 @@ paths:
           description: ""
           content: { application/vnd.apple.mpegurl: { example: "" } }
 
-  /api/hls/playlist.m3u8?id={id}:
+  /api/hls/playlist.m3u8:
     get:
       summary: Get HLS media playlist for an active session
       tags: [ HLS ]
       parameters:
-        - $ref: "#/components/parameters/hls_session_id_path"
+        - $ref: "#/components/parameters/hls_session_id_query"
       responses:
         "200":
           description: OK
@@ -513,12 +560,12 @@ paths:
         "404":
           description: Session not found
 
-  /api/hls/segment.ts?id={id}:
+  /api/hls/segment.ts:
     get:
       summary: Get HLS MPEG-TS segment for an active session
       tags: [ HLS ]
       parameters:
-        - $ref: "#/components/parameters/hls_session_id_path"
+        - $ref: "#/components/parameters/hls_session_id_query"
       responses:
         "200":
           description: OK
@@ -527,12 +574,12 @@ paths:
         "404":
           description: Segment or session not found
 
-  /api/hls/init.mp4?id={id}:
+  /api/hls/init.mp4:
     get:
       summary: Get HLS fMP4 init segment for an active session
       tags: [ HLS ]
       parameters:
-        - $ref: "#/components/parameters/hls_session_id_path"
+        - $ref: "#/components/parameters/hls_session_id_query"
       responses:
         "200":
           description: OK
@@ -541,12 +588,12 @@ paths:
         "404":
           description: Segment or session not found
 
-  /api/hls/segment.m4s?id={id}:
+  /api/hls/segment.m4s:
     get:
       summary: Get HLS fMP4 media segment for an active session
       tags: [ HLS ]
       parameters:
-        - $ref: "#/components/parameters/hls_session_id_path"
+        - $ref: "#/components/parameters/hls_session_id_query"
       responses:
         "200":
           description: OK
@@ -555,25 +602,34 @@ paths:
         "404":
           description: Segment or session not found
 
-  /api/stream.mjpeg?src={src}:
+  /api/stream.mjpeg:
     get:
       summary: Get stream in MJPEG format
       description: "[Module: MJPEG](https://github.com/AlexxIT/go2rtc#module-mjpeg)"
       tags: [ Consume stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
       responses:
         200:
           description: ""
           content: { multipart/x-mixed-replace: { example: "" } }
+    post:
+      summary: Post stream in MJPEG format
+      description: "[Incoming sources](https://github.com/AlexxIT/go2rtc#incoming-sources)"
+      tags: [ Produce stream ]
+      parameters:
+        - $ref: "#/components/parameters/stream_dst_query"
+      responses:
+        default:
+          description: ""
 
-  /api/stream.ascii?src={src}:
+  /api/stream.ascii:
     get:
       summary: Get stream in ASCII-art format (ANSI escape codes)
       description: "[Module: MJPEG](https://github.com/AlexxIT/go2rtc#module-mjpeg)"
       tags: [ Consume stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
         - name: color
           in: query
           description: Foreground mode (`8`, `256`, `rgb` or ANSI SGR code)
@@ -597,12 +653,12 @@ paths:
         "404":
           description: Stream not found
 
-  /api/stream.y4m?src={src}:
+  /api/stream.y4m:
     get:
       summary: Get stream in YUV4MPEG2 format (y4m)
       tags: [ Consume stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
       responses:
         "200":
           description: OK
@@ -611,12 +667,12 @@ paths:
         "404":
           description: Stream not found
 
-  /api/stream.ts?src={src}:
+  /api/stream.ts:
     get:
       summary: Get stream in MPEG-TS format
       tags: [ Consume stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
       responses:
         "200":
           description: OK
@@ -624,13 +680,22 @@ paths:
             video/mp2t: { example: "" }
         "404":
           description: Stream not found
+    post:
+      summary: Post stream in MPEG-TS format
+      description: "[Incoming sources](https://github.com/AlexxIT/go2rtc#incoming-sources)"
+      tags: [ Produce stream ]
+      parameters:
+        - $ref: "#/components/parameters/stream_dst_query"
+      responses:
+        default:
+          description: ""
 
-  /api/stream.aac?src={src}:
+  /api/stream.aac:
     get:
       summary: Get stream audio in AAC (ADTS) format
       tags: [ Consume stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
       responses:
         "200":
           description: OK
@@ -639,12 +704,12 @@ paths:
         "404":
           description: Stream not found
 
-  /api/stream.flv?src={src}:
+  /api/stream.flv:
     get:
       summary: Get stream in FLV format
       tags: [ Consume stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
       responses:
         "200":
           description: OK
@@ -652,14 +717,23 @@ paths:
             video/x-flv: { example: "" }
         "404":
           description: Stream not found
+    post:
+      summary: Post stream in FLV format
+      description: "[Incoming sources](https://github.com/AlexxIT/go2rtc#incoming-sources)"
+      tags: [ Produce stream ]
+      parameters:
+        - $ref: "#/components/parameters/stream_dst_query"
+      responses:
+        default:
+          description: ""
 
-  /api/frame.jpeg?src={src}:
+  /api/frame.jpeg:
     get:
       summary: Get snapshot in JPEG format
       description: "[Module: MJPEG](https://github.com/AlexxIT/go2rtc#module-mjpeg)"
       tags: [ Snapshot ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
         - name: name
           in: query
           description: Optional stream name to create/update if `src` is a URL
@@ -691,13 +765,13 @@ paths:
           content:
             image/jpeg: { example: "" }
 
-  /api/frame.mp4?src={src}:
+  /api/frame.mp4:
     get:
       summary: Get snapshot in MP4 format
       description: "[Module: MP4](https://github.com/AlexxIT/go2rtc#module-mp4)"
       tags: [ Snapshot ]
       parameters:
-        - $ref: "#/components/parameters/stream_src_path"
+        - $ref: "#/components/parameters/stream_src_query"
         - name: filename
           in: query
           description: Download as a file with this name
@@ -712,70 +786,17 @@ paths:
 
 
 
-  /api/webrtc?dst={dst}:
-    post:
-      summary: Post stream in WebRTC format (WHIP)
-      description: "[Incoming: WebRTC/WHIP](https://github.com/AlexxIT/go2rtc#incoming-webrtcwhip)"
-      tags: [ Produce stream ]
-      parameters:
-        - $ref: "#/components/parameters/stream_dst_path"
-      responses:
-        "201":
-          description: Created
-          headers:
-            Location:
-              description: Resource URL for session
-              schema: { type: string }
-          content:
-            application/sdp: { example: "v=0..." }
-        "404":
-          description: Stream not found
-
-  /api/stream?dst={dst}:
+  /api/stream:
     post:
       summary: Post stream in auto-detected format
       description: |
         Incoming source with automatic format detection. Use for pushing a stream into an existing `dst` stream.
       tags: [ Produce stream ]
       parameters:
-        - $ref: "#/components/parameters/stream_dst_path"
+        - $ref: "#/components/parameters/stream_dst_query"
       responses:
         default:
           description: ""
-
-  /api/stream.flv?dst={dst}:
-    post:
-      summary: Post stream in FLV format
-      description: "[Incoming sources](https://github.com/AlexxIT/go2rtc#incoming-sources)"
-      tags: [ Produce stream ]
-      parameters:
-        - $ref: "#/components/parameters/stream_dst_path"
-      responses:
-        default:
-          description: ""
-
-  /api/stream.ts?dst={dst}:
-    post:
-      summary: Post stream in MPEG-TS format
-      description: "[Incoming sources](https://github.com/AlexxIT/go2rtc#incoming-sources)"
-      tags: [ Produce stream ]
-      parameters:
-        - $ref: "#/components/parameters/stream_dst_path"
-      responses:
-        default:
-          description: ""
-
-  /api/stream.mjpeg?dst={dst}:
-    post:
-      summary: Post stream in MJPEG format
-      description: "[Incoming sources](https://github.com/AlexxIT/go2rtc#incoming-sources)"
-      tags: [ Produce stream ]
-      parameters:
-        - $ref: "#/components/parameters/stream_dst_path"
-      responses:
-        default:
-          description: ""
-
 
   /api/ffmpeg:
     post:
@@ -1155,37 +1176,64 @@ paths:
 
 
 
-  /api/webtorrent?src={src}:
-    get:
-      summary: Get WebTorrent share info
-      tags: [ WebTorrent ]
-      parameters:
-        - $ref: "#/components/parameters/stream_src_path"
-      responses:
-        200: { $ref: "#/components/responses/webtorrent" }
-    post:
-      summary: Add WebTorrent share
-      tags: [ WebTorrent ]
-      parameters:
-        - $ref: "#/components/parameters/stream_src_path"
-      responses:
-        200: { $ref: "#/components/responses/webtorrent" }
-    delete:
-      summary: Delete WebTorrent share
-      tags: [ WebTorrent ]
-      parameters:
-        - $ref: "#/components/parameters/stream_src_path"
-      responses:
-        default: { description: "" }
-
   /api/webtorrent:
     get:
-      summary: Get all WebTorrent shares info
+      summary: Get WebTorrent shares
+      description: Returns all shares when `src` is omitted, or the share credentials for the selected stream when `src` is provided.
       tags: [ WebTorrent ]
+      parameters:
+        - name: src
+          in: query
+          description: Optional stream name
+          required: false
+          schema: { type: string }
+          example: camera1
       responses:
-        200: { $ref: "#/components/responses/discovery" }
-
-
+        "200":
+          description: Share credentials for one stream, or the sources list for all shares.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [ share, pwd ]
+                    properties:
+                      share: { type: string, example: AKDypPy4zz }
+                      pwd: { type: string, example: H0Km1HLTTP }
+                  - type: object
+                    required: [ sources ]
+                    properties:
+                      sources:
+                        type: array
+                        items:
+                          type: object
+                          required: [ id, url ]
+                          properties:
+                            id: { type: string, example: camera1 }
+                            url: { type: string, example: "webtorrent:?share=AKDypPy4zz&pwd=H0Km1HLTTP" }
+        "404":
+          description: Share or shares not found
+    post:
+      summary: Add WebTorrent share
+      description: Creates a WebTorrent share for an existing stream and returns its share ID and password.
+      tags: [ WebTorrent ]
+      parameters:
+        - $ref: "#/components/parameters/stream_src_query"
+      responses:
+        "201": { $ref: "#/components/responses/webtorrent" }
+        "400":
+          description: A share for this stream already exists
+        "404":
+          description: Stream not found
+    delete:
+      summary: Delete WebTorrent share
+      description: Removes the share for the selected stream.
+      tags: [ WebTorrent ]
+      parameters:
+        - $ref: "#/components/parameters/stream_src_query"
+      responses:
+        "200": { description: Share deleted }
+        "404": { description: Share not found }
 
   /api/stack:
     get:

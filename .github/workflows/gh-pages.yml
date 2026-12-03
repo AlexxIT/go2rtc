@@ -2,16 +2,13 @@
 name: Deploy static content to Pages
 
 on:
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
   pages: write
   id-token: write
 
-# Allow one concurrent deployment
 concurrency:
   group: "pages"
   cancel-in-progress: true
@@ -21,26 +18,50 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
+
       - name: Install dependencies
         run: npm install --no-package-lock
+
       - name: Build docs
         run: npm run docs:build
+
       - name: Copy docs into website
         run: rsync -a --exclude '.vitepress/' --exclude 'README.md' website/ website/.vitepress/dist/
+
+      - name: Build API reference
+        run: |
+          node --input-type=module <<'EOF'
+          import {readFile, writeFile} from 'node:fs/promises';
+          import {getJsAsset, renderApiReference} from '@scalar/server-side-rendering';
+
+          const dir = 'website/.vitepress/dist/api';
+          const content = await readFile(`${dir}/openapi.yaml`, 'utf8');
+
+          const html = await renderApiReference({
+              pageTitle: 'API | go2rtc',
+              config: {content},
+              cdn: './scalar.js',
+          });
+
+          await writeFile(`${dir}/index.html`, html);
+          await writeFile(`${dir}/scalar.js`, getJsAsset());
+          EOF
+
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
+
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: website/.vitepress/dist
 
-  # Single deploy job since we're just deploying
   deploy:
     environment:
       name: github-pages
@@ -50,4 +71,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

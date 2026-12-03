@@ -90,23 +90,48 @@ Ultimate camera streaming application with support for dozens formats and protoc
 
 Download binary for your OS from [latest release](https://github.com/AlexxIT/go2rtc/releases/):
 
-| name                                                                                                            | description                                                                                                                               |
-|-----------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
-| [go2rtc_win64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win64.zip)                 | Windows 10+ 64-bit                                                                                                                        |
-| [go2rtc_win32.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win32.zip)                 | Windows 10+ 32-bit                                                                                                                        |
-| [go2rtc_win_arm64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win_arm64.zip)         | Windows ARM 64-bit                                                                                                                        |
-| [go2rtc_linux_amd64](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_amd64)             | Linux 64-bit                                                                                                                              |
-| [go2rtc_linux_i386](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_i386)               | Linux 32-bit                                                                                                                              |
-| [go2rtc_linux_arm64](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm64)             | Linux ARM 64-bit (ex. Raspberry 64-bit OS)                                                                                                |
-| [go2rtc_linux_arm](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm)                 | Linux ARM 32-bit (ex. Raspberry 32-bit OS)                                                                                                |
-| [go2rtc_linux_armv6](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_armv6)             | Linux ARMv6 (for old Raspberry 1 and Zero)                                                                                                |
-| [go2rtc_linux_mipsel](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_mipsel)           | Linux MIPS (ex. [Xiaomi Gateway 3](https://github.com/AlexxIT/XiaomiGateway3), [Wyze cameras](https://github.com/gtxaspec/wz_mini_hacks)) |
-| [go2rtc_mac_amd64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_mac_amd64.zip)         | macOS 11+ Intel 64-bit                                                                                                                    |
-| [go2rtc_mac_arm64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_mac_arm64.zip)         | macOS ARM 64-bit                                                                                                                          |
-| [go2rtc_freebsd_amd64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_amd64.zip) | FreeBSD 64-bit                                                                                                                            |
-| [go2rtc_freebsd_arm64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_arm64.zip) | FreeBSD ARM 64-bit                                                                                                                        |
+| name                                                                                | description                                   |
+|-------------------------------------------------------------------------------------|-----------------------------------------------|
+| [go2rtc_win64.zip][win64-zip]                                                       | Windows 10+ 64-bit                            |
+| [go2rtc_win32.zip][win32-zip]                                                       | Windows 10+ 32-bit                            |
+| [go2rtc_win_arm64.zip][win-arm64-zip]                                               | Windows ARM 64-bit                            |
+| [go2rtc_linux_amd64.tar.gz][linux-amd64-tar], [go2rtc_linux_amd64][linux-amd64]     | Linux 64-bit                                  |
+| [go2rtc_linux_386.tar.gz][linux-386-tar], [go2rtc_linux_i386][linux-i386]           | Linux 32-bit                                  |
+| [go2rtc_linux_arm64.tar.gz][linux-arm64-tar], [go2rtc_linux_arm64][linux-arm64]     | Linux ARM 64-bit (ex. Raspberry 64-bit OS)    |
+| [go2rtc_linux_arm.tar.gz][linux-arm-tar], [go2rtc_linux_arm][linux-arm]             | Linux ARM 32-bit (ex. Raspberry 32-bit OS)    |
+| [go2rtc_linux_armv6.tar.gz][linux-armv6-tar], [go2rtc_linux_armv6][linux-armv6]     | Linux ARMv6 (for old Raspberry 1 and Zero)    |
+| [go2rtc_linux_mipsle.tar.gz][linux-mipsle-tar], [go2rtc_linux_mipsel][linux-mipsel] | Linux MIPS (ex. [Wyze cameras][wyze-cameras]) |
+| [go2rtc_linux_riscv64.tar.gz][linux-riscv64-tar]                                    | Linux RISC-V 64-bit                           |
+| [go2rtc_darwin_amd64.tar.gz][darwin-amd64-tar]                                      | macOS 12+ Intel 64-bit                        |
+| [go2rtc_darwin_arm64.tar.gz][darwin-arm64-tar]                                      | macOS ARM 64-bit                              |
+| [go2rtc_freebsd_amd64.tar.gz][freebsd-amd64-tar]                                    | FreeBSD 64-bit                                |
+| [go2rtc_freebsd_arm64.tar.gz][freebsd-arm64-tar]                                    | FreeBSD ARM 64-bit                            |
+| [go2rtc_freebsd_riscv64.tar.gz][freebsd-riscv64-tar]                                | FreeBSD RISC-V 64-bit                         |
 
-Don't forget to fix the rights `chmod +x go2rtc_xxx_xxx` on Linux and Mac.
+[win64-zip]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win64.zip
+[win32-zip]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win32.zip
+[win-arm64-zip]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win_arm64.zip
+[linux-amd64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_amd64.tar.gz
+[linux-amd64]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_amd64
+[linux-386-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_386.tar.gz
+[linux-i386]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_i386
+[linux-arm64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm64.tar.gz
+[linux-arm64]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm64
+[linux-arm-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm.tar.gz
+[linux-arm]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm
+[linux-armv6-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_armv6.tar.gz
+[linux-armv6]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_armv6
+[linux-mipsle-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_mipsle.tar.gz
+[linux-mipsel]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_mipsel
+[linux-riscv64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_riscv64.tar.gz
+[darwin-amd64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_darwin_amd64.tar.gz
+[darwin-arm64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_darwin_arm64.tar.gz
+[freebsd-amd64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_amd64.tar.gz
+[freebsd-arm64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_arm64.tar.gz
+[freebsd-riscv64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_riscv64.tar.gz
+[wyze-cameras]: https://github.com/gtxaspec/wz_mini_hacks
+
+Linux binaries without an archive are compressed with [UPX](https://upx.github.io/). The `.tar.gz` versions preserve executable permissions when extracted.
 
 PS. The application is compiled with the latest versions of the Go language for maximum speed and security. Therefore, the [minimum OS versions](https://go.dev/wiki/MinimumRequirements) depend on the Go language.
 
@@ -496,6 +521,7 @@ PS. Additionally, WebRTC will try to use the 8555 UDP port to transmit encrypted
 
 - [Home Assistant](https://www.home-assistant.io/) [2024.11+](https://www.home-assistant.io/integrations/go2rtc/) - top open-source smart home project
 - [Frigate](https://frigate.video/) [0.12+](https://docs.frigate.video/guides/configuring_go2rtc/) - open-source NVR built around real-time AI object detection
+- [camera.ui](https://www.cameraui.com/) - The modern, local-first platform for professional video surveillance.
 - [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) - custom card for Home Assistant
 - [OpenIPC](https://github.com/OpenIPC/firmware/tree/master/general/package/go2rtc) - alternative IP camera firmware from an open community
 - [wz_mini_hacks](https://github.com/gtxaspec/wz_mini_hacks) - custom firmware for Wyze cameras

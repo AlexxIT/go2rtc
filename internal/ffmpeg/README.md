@@ -2,6 +2,8 @@
 
 You can get any stream, file or device via FFmpeg and push it to go2rtc. The app will automatically start FFmpeg with the proper arguments when someone starts watching the stream.
 
+Only FFmpeg version 5.0 and newer is supported.
+
 - FFmpeg preinstalled for **Docker** and **Home Assistant add-on** users
 - **Home Assistant add-on** users can target files from [/media](https://www.home-assistant.io/more-info/local-media/setup-media/) folder
 
