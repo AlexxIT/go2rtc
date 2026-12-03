@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/pion/rtp"
@@ -54,23 +55,35 @@ func (n *Node) RemoveChild(child *Node) {
 	n.mu.Lock()
 	for i, ch := range n.childs {
 		if ch == child {
-			n.childs = append(n.childs[:i], n.childs[i+1:]...)
+			// Preserve the slice used by concurrent readers.
+			n.childs = slices.Delete(slices.Clone(n.childs), i, i+1)
 			break
 		}
 	}
 	n.mu.Unlock()
 }
 
+// children returns a snapshot. Existing elements must not be modified.
+func (n *Node) children() []*Node {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.childs
+}
+
 func (n *Node) Close() {
-	if parent := n.parent; parent != nil {
+	n.mu.Lock()
+	parent, childs := n.parent, n.childs
+	n.mu.Unlock()
+
+	if parent != nil {
 		parent.RemoveChild(n)
 
-		if len(parent.childs) == 0 {
+		if len(parent.children()) == 0 {
 			parent.Close()
 		}
 	} else {
-		for _, childs := range n.childs {
-			childs.Close()
+		for _, child := range childs {
+			child.Close()
 		}
 	}
 }
