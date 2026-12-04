@@ -412,9 +412,6 @@ func (c *Conn) Close() error {
 	if c.mode == core.ModeActiveProducer {
 		_ = c.Teardown()
 	}
-	if c.OnClose != nil {
-		_ = c.OnClose()
-	}
 	for _, conn := range c.udpConn {
 		_ = conn.Close()
 	}

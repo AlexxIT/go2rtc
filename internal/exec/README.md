@@ -16,15 +16,19 @@ The source can be used with:
 
 ## Configuration
 
-Pipe commands support parameters (format: `exec:{command}#{param1}#{param2}`):
+Exec commands support parameters (format: `exec:{command}#{param1}#{param2}`):
 
 - `killsignal` - signal which will be sent to stop the process (numeric form)
 - `killtimeout` - time in seconds for forced termination with sigkill
 - `backchannel` - enable backchannel for two-way audio
-- `starttimeout` - startup timeout (default 30 seconds for pipe sources)
-- `timeout` - timeout for each blocking stdout read after probing (default 5 seconds, pipe sources only)
+- `starttimeout` - startup timeout (default 30 seconds for pipe and RTSP sources)
+- `timeout` - streaming read timeout (default 5 seconds for pipe and RTSP sources)
 
-For pipe sources, `starttimeout`, `timeout` and `killtimeout` accept seconds or Go duration strings (e.g. `500ms`, `5s`). Missing, invalid or zero values select the defaults; negative values disable the corresponding timeout. The streaming timeout does not include time spent processing buffered data. RTSP and backchannel still use the legacy process manager.
+For pipe and RTSP sources, `starttimeout`, `timeout` and `killtimeout` accept seconds or Go duration strings (e.g. `500ms`, `5s`). Missing, invalid or zero values select the defaults; negative values disable the corresponding timeout. Backchannel still uses the legacy process manager.
+
+For pipe sources, `starttimeout` covers format probing and `timeout` applies to each read from stdout, excluding reads served by the buffer. For RTSP sources, `starttimeout` covers waiting for the publisher to complete its handshake, and `timeout` applies to reading RTSP messages and interleaved media after the handshake. The RTSP handshake itself retains its own request/response deadlines.
+
+The process is stopped and reaped before reconnecting. Disabling forced termination with a negative `killtimeout` can leave a process running if it ignores the selected signal. RTSP sources use a separate local URL for each launch; stdout is not used.
 
 ```yaml
 streams:

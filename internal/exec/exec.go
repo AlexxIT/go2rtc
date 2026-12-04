@@ -1,16 +1,14 @@
 package exec
 
 import (
-	"crypto/md5"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -20,7 +18,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
-	pkg "github.com/AlexxIT/go2rtc/pkg/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/shell"
 	"github.com/rs/zerolog"
 )
@@ -36,23 +33,8 @@ func Init() {
 
 	allowPaths = cfg.Mod.AllowPaths
 
-	rtsp.HandleFunc(func(conn *pkg.Conn) bool {
-		waitersMu.Lock()
-		waiter := waiters[conn.URL.Path]
-		waitersMu.Unlock()
-
-		if waiter == nil {
-			return false
-		}
-
-		// unblocking write to channel
-		select {
-		case waiter <- conn:
-			return true
-		default:
-			return false
-		}
-	})
+	// Claim RTSP publishers launched by exec after their handshake completes.
+	rtsp.HandleFunc(offerRTSP)
 
 	streams.HandleFunc("exec", execHandle)
 	streams.MarkInsecure("exec")
@@ -62,21 +44,23 @@ func Init() {
 
 var allowPaths []string
 
-func execHandle(rawURL string) (prod core.Producer, err error) {
+func execHandle(rawURL string) (core.Producer, error) {
 	rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
 	query := streams.ParseQuery(rawQuery)
 
+	// Preserve a stable source URL for diagnostics, without the per-launch path.
+	source := rawURL
+
 	var path string
 
-	// RTSP flow should have `{output}` inside URL
-	// pipe flow may have `#{params}` inside URL
+	// The output placeholder selects RTSP; otherwise media travels over pipes.
 	if i := strings.Index(rawURL, "{output}"); i > 0 {
 		if rtsp.Port == "" {
 			return nil, errors.New("exec: rtsp module disabled")
 		}
 
-		sum := md5.Sum([]byte(rawURL))
-		path = "/" + hex.EncodeToString(sum[:])
+		// Each launch needs its own path, including retries of the same command.
+		path = "/" + core.RandString(32, 16)
 		rawURL = rawURL[:i] + "rtsp://127.0.0.1:" + rtsp.Port + path + rawURL[i+8:]
 	}
 
@@ -88,11 +72,15 @@ func execHandle(rawURL string) (prod core.Producer, err error) {
 		return nil, errors.New("exec: bin not in allow_paths: " + args[0])
 	}
 
-	if path == "" && query.Get("backchannel") != "1" {
-		return handlePipe(rawURL, args, query)
+	// Both producer transports use the new process manager.
+	if query.Get("backchannel") != "1" {
+		if path != "" {
+			return handleRTSP(source, args, path, query)
+		}
+		return handlePipe(source, args, query)
 	}
 
-	// RTSP and backchannel still use the legacy process manager.
+	// Backchannel still uses the legacy process manager.
 	cmd := shell.NewCommand(rawURL[5:])
 	cmd.Stderr = &logWriter{
 		buf:   make([]byte, 512),
@@ -117,24 +105,7 @@ func execHandle(rawURL string) (prod core.Producer, err error) {
 		cmd.WaitDelay = time.Duration(core.Atoi(s)) * time.Second
 	}
 
-	if query.Get("backchannel") == "1" {
-		return pcm.NewBackchannel(cmd, query.Get("audio"))
-	}
-
-	var timeout time.Duration
-	if s := query.Get("starttimeout"); s != "" {
-		timeout = time.Duration(core.Atoi(s)) * time.Second
-	} else {
-		timeout = 30 * time.Second
-	}
-
-	prod, err = handleRTSP(rawURL, cmd, path, timeout)
-
-	if err != nil {
-		_ = cmd.Close()
-	}
-
-	return
+	return pcm.NewBackchannel(cmd, query.Get("audio"))
 }
 
 // processOptions enables termination for go2rtc sources. Unlike pkg/exec,
@@ -156,60 +127,61 @@ func processOptions(query url.Values) exec.Options {
 	return opt
 }
 
-func handleRTSP(source string, cmd *shell.Command, path string, timeout time.Duration) (core.Producer, error) {
-	if log.Trace().Enabled() {
-		cmd.Stdout = os.Stdout
+// startTimeout bounds format probing or the wait for an RTSP connection.
+// Missing, zero or invalid values select the default; negative disables it.
+func startTimeout(query url.Values) time.Duration {
+	timeout, _ := ParseDuration(query.Get("starttimeout"))
+	if timeout == 0 {
+		timeout = 30 * time.Second
 	}
-
-	waiter := make(chan *pkg.Conn, 1)
-
-	waitersMu.Lock()
-	waiters[path] = waiter
-	waitersMu.Unlock()
-
-	defer func() {
-		waitersMu.Lock()
-		delete(waiters, path)
-		waitersMu.Unlock()
-	}()
-
-	log.Debug().Strs("args", cmd.Args).Msg("[exec] run rtsp")
-
-	ts := time.Now()
-
-	if err := cmd.Start(); err != nil {
-		log.Error().Err(err).Str("source", source).Msg("[exec]")
-		return nil, err
-	}
-
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		// haven't received data from app in timeout
-		log.Error().Str("source", source).Msg("[exec] timeout")
-		return nil, errors.New("exec: timeout")
-	case <-cmd.Done():
-		// app fail before we receive any data
-		return nil, fmt.Errorf("exec/rtsp\n%s", cmd.Stderr)
-	case prod := <-waiter:
-		// app started successfully
-		log.Debug().Stringer("launch", time.Since(ts)).Msg("[exec] run rtsp")
-		setRemoteInfo(prod, source, cmd.Args)
-		prod.OnClose = cmd.Close
-		return prod, nil
-	}
+	return timeout
 }
 
-// internal
+// ioTimeout controls streaming reads after startup, with the same value
+// semantics as startTimeout. It does not change RTSP handshake deadlines.
+func ioTimeout(query url.Values) time.Duration {
+	timeout, _ := ParseDuration(query.Get("timeout"))
+	if timeout == 0 {
+		timeout = core.ConnDeadline
+	}
+	return timeout
+}
 
-var (
-	log       zerolog.Logger
-	waiters   = make(map[string]chan *pkg.Conn)
-	waitersMu sync.Mutex
-)
+// finishProcess stops and reaps the process before returning to streams. EOF
+// alone does not mean the child has exited; it may have only closed its output.
+func finishProcess(process *exec.Process, err error, transport string) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		// Give a normally exiting child a short chance to publish its exit
+		// status and final stderr before requesting termination.
+		select {
+		case <-process.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 
+	// Close requests termination; Wait joins the process and drains stderr.
+	// An explicitly disabled escalation timeout may allow Wait to block.
+	_ = process.Close()
+	waitErr := process.Wait()
+
+	if waitErr != nil && !errors.Is(err, waitErr) {
+		err = errors.Join(err, waitErr)
+	}
+	if err == nil {
+		return nil
+	}
+
+	// Include the final diagnostics without losing errors.Is/As support.
+	if stderr := strings.TrimSpace(process.Stderr()); stderr != "" {
+		return fmt.Errorf("exec/%s: %w\n%s", transport, err, stderr)
+	}
+	return fmt.Errorf("exec/%s: %w", transport, err)
+}
+
+var log zerolog.Logger
+
+// logWriter forwards stderr at debug level and optionally retains a prefix
+// for the legacy backchannel. pkg/exec keeps its own stderr tail.
 type logWriter struct {
 	buf   []byte
 	debug bool
@@ -267,6 +239,8 @@ func setRemoteInfo(info core.Info, source string, args []string) {
 	}
 }
 
+// ParseDuration accepts legacy integer seconds and Go duration strings.
+// Callers decide the default and the meaning of negative values.
 func ParseDuration(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, errors.New("invalid duration")
