@@ -18,7 +18,7 @@ func handlePipe(source string, args []string, query url.Values) (core.Producer, 
 	opt.Stdout = true
 
 	if log.Debug().Enabled() {
-		opt.Stderr = &logWriter{debug: true}
+		opt.Stderr = &logWriter{}
 	}
 
 	log.Debug().Strs("args", args).Msg("[exec] run pipe")

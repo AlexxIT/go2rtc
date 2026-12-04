@@ -8,6 +8,10 @@ import (
 )
 
 func Header(codec *core.Codec) []byte {
+	if codec.ClockRate == 0 {
+		return nil
+	}
+
 	var fmt, size, extra byte
 
 	switch codec.Name {

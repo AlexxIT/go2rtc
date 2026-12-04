@@ -17,7 +17,6 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/AlexxIT/go2rtc/pkg/shell"
 	"github.com/rs/zerolog"
 )
@@ -72,40 +71,13 @@ func execHandle(rawURL string) (core.Producer, error) {
 		return nil, errors.New("exec: bin not in allow_paths: " + args[0])
 	}
 
-	// Both producer transports use the new process manager.
-	if query.Get("backchannel") != "1" {
-		if path != "" {
-			return handleRTSP(source, args, path, query)
-		}
-		return handlePipe(source, args, query)
+	if query.Get("backchannel") == "1" {
+		return handleBackchannel(source, args, query)
 	}
-
-	// Backchannel still uses the legacy process manager.
-	cmd := shell.NewCommand(rawURL[5:])
-	cmd.Stderr = &logWriter{
-		buf:   make([]byte, 512),
-		debug: log.Debug().Enabled(),
+	if path != "" {
+		return handleRTSP(source, args, path, query)
 	}
-
-	if s := query.Get("killsignal"); s != "" {
-		sig := syscall.Signal(core.Atoi(s))
-		// Use the shell package to preserve group signaling on Linux.
-		cmd.SetKillSignal(sig)
-		// Wrap the configured callback for logging without replacing its
-		// platform-specific cancellation behavior.
-		cancel := cmd.Cancel
-		cmd.Cancel = func() error {
-			log.Debug().Msgf("[exec] kill with signal=%d", sig)
-			return cancel()
-		}
-	}
-
-	if s := query.Get("killtimeout"); s != "" {
-		// Override both os/exec cleanup timing and the Linux group grace period.
-		cmd.WaitDelay = time.Duration(core.Atoi(s)) * time.Second
-	}
-
-	return pcm.NewBackchannel(cmd, query.Get("audio"))
+	return handlePipe(source, args, query)
 }
 
 // processOptions enables termination for go2rtc sources. Unlike pkg/exec,
@@ -137,7 +109,7 @@ func startTimeout(query url.Values) time.Duration {
 	return timeout
 }
 
-// ioTimeout controls streaming reads after startup, with the same value
+// ioTimeout controls streaming reads and writes, with the same value
 // semantics as startTimeout. It does not change RTSP handshake deadlines.
 func ioTimeout(query url.Values) time.Duration {
 	timeout, _ := ParseDuration(query.Get("timeout"))
@@ -180,32 +152,14 @@ func finishProcess(process *exec.Process, err error, transport string) error {
 
 var log zerolog.Logger
 
-// logWriter forwards stderr at debug level and optionally retains a prefix
-// for the legacy backchannel. pkg/exec keeps its own stderr tail.
-type logWriter struct {
-	buf   []byte
-	debug bool
-	n     int
-}
+// logWriter forwards stderr at debug level. pkg/exec keeps its own stderr tail.
+type logWriter struct{}
 
-func (l *logWriter) String() string {
-	if l.n == len(l.buf) {
-		return string(l.buf) + "..."
+func (l *logWriter) Write(p []byte) (int, error) {
+	if b := trimSpace(p); b != nil {
+		log.Debug().Msgf("[exec] %s", b)
 	}
-	return string(l.buf[:l.n])
-}
-
-func (l *logWriter) Write(p []byte) (n int, err error) {
-	if l.n < cap(l.buf) {
-		l.n += copy(l.buf[l.n:], p)
-	}
-	n = len(p)
-	if l.debug {
-		if p = trimSpace(p); p != nil {
-			log.Debug().Msgf("[exec] %s", p)
-		}
-	}
-	return
+	return len(p), nil
 }
 
 func trimSpace(b []byte) []byte {

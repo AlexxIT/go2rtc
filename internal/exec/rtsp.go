@@ -64,7 +64,7 @@ func removeWaiter(path string, waiter chan *rtsp.Conn) {
 func handleRTSP(source string, args []string, path string, query url.Values) (core.Producer, error) {
 	opt := processOptions(query)
 	if log.Debug().Enabled() {
-		opt.Stderr = &logWriter{debug: true}
+		opt.Stderr = &logWriter{}
 	}
 
 	// Register before starting the process: it may connect immediately.
