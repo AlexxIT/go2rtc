@@ -36,8 +36,9 @@ func handlePipe(source string, args []string, query url.Values) (core.Producer, 
 	prod, err := openPipe(process, query)
 	if err != nil {
 		err = finishPipe(process, err)
+		log.Error().Err(err).Str("source", source).Send()
+
 		if errors.Is(err, os.ErrDeadlineExceeded) {
-			log.Error().Err(err).Str("source", source).Msg("[exec] timeout")
 			return nil, errors.New("exec: timeout")
 		}
 		return nil, err
