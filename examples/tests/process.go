@@ -176,6 +176,9 @@ type streamInfo struct {
 	Consumers []json.RawMessage `json:"consumers"`
 }
 
+// All HTTP test traffic must go directly to the local test server.
+var localHTTPClient = &http.Client{Transport: &http.Transport{}}
+
 func request(method, address string, timeout time.Duration) (int, http.Header, []byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -183,7 +186,7 @@ func request(method, address string, timeout time.Duration) (int, http.Header, [
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := localHTTPClient.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -216,7 +219,18 @@ func (s *server) httpInput(endpoint, name string, pairs ...string) []string {
 	return []string{"-i", s.api(endpoint, append([]string{"src", name}, pairs...)...)}
 }
 
+type serverOptions struct {
+	configure    func(*server, map[string]any)
+	ready        func(*server) bool
+	args         []string
+	beforeConfig []string
+}
+
 func newServer(t *scenario, root, binary string) *server {
+	return newConfiguredServer(t, root, binary, serverOptions{})
+}
+
+func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *server {
 	dir := filepath.Join(root, t.name)
 	must(t, os.Mkdir(dir, 0755))
 	must(t, os.Link(filepath.Join(root, "fixture.mp4"), filepath.Join(dir, "fixture.mp4")))
@@ -234,10 +248,13 @@ func newServer(t *scenario, root, binary string) *server {
 		"bad_rtsp": "exec:ffmpeg -hide_banner -loglevel error -i missing-ci-input.mp4 -f rtsp {output}#starttimeout=10", "fallback": []string{bad, "exec:" + loop + " -c copy -f mpegts -"},
 	}
 	config := map[string]any{"app": map[string]any{"modules": []string{"api", "ws", "http", "rtsp", "rtmp", "exec", "ffmpeg", "mjpeg", "mp4", "hls", "mpegts"}}, "api": map[string]string{"listen": addr[0]}, "rtsp": map[string]string{"listen": addr[1]}, "rtmp": map[string]string{"listen": addr[2]}, "log": map[string]string{"level": "debug", "ffmpeg": "error"}, "ffmpeg": map[string]string{"file": "-stream_loop -1 -re -i {input}", "finite": "-t 4"}, "streams": streams}
+	if opt.configure != nil {
+		opt.configure(s, config)
+	}
 	b, err := json.MarshalIndent(config, "", "  ")
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(dir, "go2rtc.json"), b, 0600))
-	s.proc = start(t, dir, "go2rtc", binary, 4*time.Minute, "-c", "go2rtc.json")
+	s.proc = start(t, dir, "go2rtc", binary, 4*time.Minute, append(append(append([]string{}, opt.beforeConfig...), "-c", "go2rtc.json"), opt.args...)...)
 	// Registered after process cleanup: runs first, while server is still alive.
 	t.cleanup(func() {
 		defer func() {
@@ -266,15 +283,18 @@ func newServer(t *scenario, root, binary string) *server {
 	})
 	eventually(t, waitTimeout, "go2rtc listeners and streams", func() bool {
 		s.proc.alive(t)
+		if opt.ready != nil {
+			return opt.ready(s)
+		}
 		status, _, body, err := request("GET", s.api("streams"), time.Second)
 		if err != nil || status != 200 {
 			return false
 		}
 		var names map[string]json.RawMessage
-		if json.Unmarshal(body, &names) != nil || len(names) != len(streams) {
+		if json.Unmarshal(body, &names) != nil || len(names) != len(config["streams"].(map[string]any)) {
 			return false
 		}
-		for name := range streams {
+		for name := range config["streams"].(map[string]any) {
 			if _, ok := names[name]; !ok {
 				return false
 			}
@@ -304,7 +324,10 @@ func (s *server) children(t *scenario) []string {
 	return strings.FieldsFunc(strings.TrimSpace(string(b)), func(r rune) bool { return r == '\n' })
 }
 func (s *server) workPIDs() []int {
-	entries, _ := os.ReadDir("/proc")
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		panic(fmt.Errorf("read /proc: %w", err))
+	}
 	var pids []int
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())

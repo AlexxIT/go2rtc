@@ -67,3 +67,13 @@ Each run retains the configuration, go2rtc and FFmpeg logs, samples and FFprobe
 JSON in its own artifact directory. GitHub Actions uploads these even on failure.
 The current suite is Linux-only; browser-based WebRTC, ONVIF, camera/vendor
 protocols, hardware acceleration and other platforms are outside its scope.
+
+Additional scenarios cover simultaneous clients (six RTSP/MP4 clients sharing
+one source), independent video/audio sources and self-referencing FFmpeg
+transcoding, RTSP track filters and default query, multiple FFmpeg audio
+outputs, rotation, preload and config precedence. API checks cover Basic auth
+on loopback and non-loopback interfaces, the documented loopback exemption,
+restricted API paths, custom base path/static directory/CORS, disabled
+listeners/modules, and rejection of insecure dynamic sources. The remote-auth
+scenario needs a non-loopback IPv4 interface; it uses only the local machine.
+The RTSP metadata tests inspect all tracks, not just the first mapped tracks.
