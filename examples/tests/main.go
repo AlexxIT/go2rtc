@@ -11,7 +11,20 @@ import (
 	"time"
 )
 
-func main() { os.Exit(mainCode()) }
+func main() {
+	if len(os.Args) >= 4 && os.Args[1] == "-helper" {
+		if err := runFixture(os.Args[2], os.Args[3], os.Args[4:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(mainCode())
+}
+
+func helperArgs(mode, dir string, args ...string) []string {
+	return append([]string{os.Args[0], "-helper", mode, dir}, args...)
+}
 
 func envDefault(name, fallback string) string {
 	if v := os.Getenv(name); v != "" {

@@ -77,3 +77,12 @@ restricted API paths, custom base path/static directory/CORS, disabled
 listeners/modules, and rejection of insecure dynamic sources. The remote-auth
 scenario needs a non-loopback IPv4 interface; it uses only the local machine.
 The RTSP metadata tests inspect all tracks, not just the first mapped tracks.
+
+The exec lifecycle suite requires the refactored `pkg/exec` implementation.
+The runner also acts as a deterministic subprocess via its private `-helper`
+mode. `fixture.go` supplies the child modes and a small independent RTSP client;
+only Go's standard library is used. PID markers include process start time.
+The tests cover real reconnect on the same RTSP session, RTSP publisher
+reconnect with unique URLs, disabled read timeout, WAV/raw PCM stdin (exact
+bytes), a real FFmpeg WAV consumer, write timeout, closed stdin, process-group
+TERM/escalation, fragmented/invalid headers, startup diagnostics and MJPEG.

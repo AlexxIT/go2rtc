@@ -93,7 +93,7 @@ func scenarios(root, binary string) []testCase {
 		s.validate(t, "short", av)
 		s.validate(t, "long", av)
 	})
-	return append(cases, additionalScenarios(root, binary)...)
+	return append(append(cases, additionalScenarios(root, binary)...), execScenarios(root, binary)...)
 }
 
 func (s *server) publish(t *scenario, name string, out []string, spec mediaSpec) {

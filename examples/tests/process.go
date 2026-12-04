@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -242,7 +243,7 @@ func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *s
 		"base": "ffmpeg:fixture.mp4#video=copy#audio=copy", "rtsp_relay": s.rtsp + "/base#backchannel=0", "http_relay": s.api("stream.ts", "src", "base"),
 		"exec_ts": "exec:" + loop + " -c copy -f mpegts -", "exec_rtsp": "exec:" + loop + " -c copy -rtsp_transport tcp -f rtsp {output}#starttimeout=10#killsignal=15#killtimeout=2",
 		"resized": "ffmpeg:base#video=h264#width=80#height=60#audio=copy", "mjpeg": "ffmpeg:fixture.mp4#video=mjpeg#width=80#height=60", "raw": "ffmpeg:fixture.mp4#video=raw/yuv420p#width=80#height=60", "aac": "ffmpeg:fixture.mp4#audio=aac/16000", "pcma": "ffmpeg:fixture.mp4#audio=pcma",
-		"speaker":   "exec:ffmpeg -hide_banner -nostdin -loglevel error -y -f alaw -ar 8000 -ac 1 -i - -t 2 -c:a pcm_s16le backchannel.wav#backchannel=1#audio=alaw/8000",
+		"speaker":   "exec:ffmpeg -hide_banner -nostdin -loglevel error -y -f alaw -ar 8000 -ac 1 -i - -t 2 -c:a pcm_s16le backchannel.wav#backchannel=1#format=pcm#audio=alaw/8000",
 		"rtsp_push": nil, "rtmp_push": nil, "http_push": nil, "bad_exec": bad,
 		"slow_exec": "exec:sleep 60#starttimeout=1", "slow_rtsp": `exec:sh -c "sleep 60" {output}#starttimeout=1`,
 		"bad_rtsp": "exec:ffmpeg -hide_banner -loglevel error -i missing-ci-input.mp4 -f rtsp {output}#starttimeout=10", "fallback": []string{bad, "exec:" + loop + " -c copy -f mpegts -"},
@@ -255,15 +256,36 @@ func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *s
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(dir, "go2rtc.json"), b, 0600))
 	s.proc = start(t, dir, "go2rtc", binary, 4*time.Minute, append(append(append([]string{}, opt.beforeConfig...), "-c", "go2rtc.json"), opt.args...)...)
+	t.cleanup(func() {
+		// Check after shutdown even if the scenario itself failed. Go2rtc can
+		// be killed deliberately, so its exit status alone is not sufficient.
+		s.proc.stop()
+		require(t, !s.proc.running(), "go2rtc failed to exit: %s", s.proc.log)
+		b, err := os.ReadFile(s.proc.log)
+		must(t, err)
+		require(t, !bytes.Contains(b, []byte("WARNING: DATA RACE")), "race detector report in %s", s.proc.log)
+		if !s.proc.running() {
+			if e, ok := s.proc.err.(*exec.ExitError); ok {
+				require(t, e.ExitCode() != 66, "race detector exit status 66: %s", s.proc.log)
+			}
+		}
+	})
 	// Registered after process cleanup: runs first, while server is still alive.
 	t.cleanup(func() {
 		defer func() {
 			s.proc.stop()
 			for _, pid := range s.workPIDs() {
-				if p, err := os.FindProcess(pid); err == nil {
-					_ = p.Kill()
+				id, _, err := readPID(pid)
+				if err == nil && pidState(id) != "gone" && pidState(id) != "unknown" {
+					cwd, e := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+					if e == nil && cwd == s.dir {
+						if p, e := os.FindProcess(pid); e == nil {
+							_ = p.Kill()
+						}
+					}
 				}
 			}
+			eventually(t, 5*time.Second, "failure cleanup to remove remaining processes", func() bool { return len(s.workPIDs()) == 0 })
 		}()
 		if t.failed {
 			return
