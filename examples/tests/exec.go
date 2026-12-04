@@ -14,10 +14,19 @@ import (
 func execScenarios(root, binary string) []testCase {
 	return []testCase{
 		{"ExecPipeReconnect", func(t *scenario) { execPipeReconnect(t, root, binary) }},
+		{"ExecPipeReadDeadlineRefresh", func(t *scenario) { execPipeReadDeadlineRefresh(t, root, binary) }},
+		{"ExecPipeTimeoutDisabled", func(t *scenario) { execPipeTimeoutDisabled(t, root, binary) }},
 		{"ExecRTSPReconnect", func(t *scenario) { execRTSPReconnect(t, root, binary, false) }},
 		{"ExecRTSPTimeoutDisabled", func(t *scenario) { execRTSPReconnect(t, root, binary, true) }},
-		{"ExecBackchannelWAV", func(t *scenario) { execBackchannelBytes(t, root, binary, true) }},
-		{"ExecBackchannelPCM", func(t *scenario) { execBackchannelBytes(t, root, binary, false) }},
+		{"ExecBackchannelWAV", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 1, 16000, "") }},
+		{"ExecBackchannelPCM", func(t *scenario) { execBackchannelBytes(t, root, binary, false, 1, 16000, "") }},
+		{"ExecBackchannelWAVPCMA", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 6, 8000, "") }},
+		{"ExecBackchannelWAVPCMU", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 7, 8000, "") }},
+		{"ExecBackchannelWAV22050", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 1, 22050, "s16le/22050") }},
+		{"ExecBackchannelPCMPCMA", func(t *scenario) { execBackchannelBytes(t, root, binary, false, 6, 8000, "alaw/8000") }},
+		{"ExecBackchannelPCMPCMU", func(t *scenario) { execBackchannelBytes(t, root, binary, false, 7, 8000, "mulaw/8000") }},
+		{"ExecBackchannelStop", func(t *scenario) { execBackchannelStop(t, root, binary) }},
+		{"ExecSourceValidation", func(t *scenario) { execSourceValidation(t, root, binary) }},
 		{"ExecBackchannelFFmpegWAV", func(t *scenario) { execBackchannelFFmpegWAV(t, root, binary) }},
 		{"ExecProcessGroup", func(t *scenario) { execProcessGroup(t, root, binary) }},
 		{"ExecBackchannelWriteTimeout", func(t *scenario) { execBackchannelFailure(t, root, binary, false) }},
@@ -131,7 +140,10 @@ func execRTSPReconnect(t *scenario, root, binary string, disabled bool) {
 	assertReaped(t, folder)
 }
 func waveSource(t *scenario, payload []byte, delay time.Duration) *httptest.Server {
-	data := append(fixtureHeader(uint32(len(payload))), payload...)
+	return waveSourceFormat(t, payload, delay, 1, 16000)
+}
+func waveSourceFormat(t *scenario, payload []byte, delay time.Duration, tag uint16, rate uint32) *httptest.Server {
+	data := append(fixtureAudioHeader(uint32(len(payload)), tag, rate), payload...)
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "audio/wav")
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
@@ -159,16 +171,23 @@ func play(t *scenario, s *server, dst, src string) {
 	must(t, e)
 	require(t, status == 200, "play HTTP %d: %s", status, b)
 }
-func execBackchannelBytes(t *scenario, root, binary string, wav bool) {
+func execBackchannelBytes(t *scenario, root, binary string, wav bool, tag uint16, rate uint32, audio string) {
 	payload := bytes.Repeat(fixtureBlock(), 64)
 	want := payload
-	query := "backchannel=1#format=pcm#audio=s16le/16000/1#timeout=2"
+	query := "backchannel=1#timeout=2"
 	if wav {
-		want = append(fixtureHeader(0xffffffff), payload...)
-		query = "backchannel=1#timeout=2"
+		want = append(fixtureAudioHeader(0xffffffff, tag, rate), payload...)
+	} else {
+		query += "#format=pcm"
+		if audio == "" {
+			audio = "s16le/16000/1"
+		}
+	}
+	if audio != "" {
+		query += "#audio=" + audio
 	}
 	s, folder := execServer(t, root, binary, "sink", query, strconv.Itoa(len(want)))
-	h := waveSource(t, payload, 10*time.Millisecond)
+	h := waveSourceFormat(t, payload, 10*time.Millisecond, tag, rate)
 	play(t, s, "test", h.URL+"/tone.wav")
 	path := filepath.Join(folder, "received.bin")
 	eventually(t, 8*time.Second, "sink output", func() bool { _, e := os.Stat(path); return e == nil })
@@ -193,11 +212,11 @@ func execBackchannelFFmpegWAV(t *scenario, root, binary string) {
 	require(t, bytes.Equal(b, payload[:6400]), "decoded PCM differs")
 }
 func execBackchannelFailure(t *scenario, root, binary string, broken bool) {
-	mode := "sink-stall"
+	mode, timeout := "sink-stall", "300ms"
 	if broken {
-		mode = "sink-close"
+		mode, timeout = "sink-close", "-1"
 	}
-	s, folder := execServer(t, root, binary, mode, "backchannel=1#format=pcm#timeout=300ms")
+	s, folder := execServer(t, root, binary, mode, "backchannel=1#format=pcm#timeout="+timeout)
 	h := waveSource(t, bytes.Repeat(fixtureBlock(), 32768), 5*time.Millisecond)
 	play(t, s, "test", h.URL+"/long.wav")
 	eventually(t, 5*time.Second, "sink started", func() bool { _, e := os.Stat(filepath.Join(folder, "ready")); return e == nil })
@@ -241,6 +260,9 @@ func execProbe(t *scenario, root, binary, mode, query, want string) {
 	if mode == "slow-probe" {
 		require(t, time.Since(ts) >= 500*time.Millisecond && time.Since(ts) < 5*time.Second, "startup deadline: %s", time.Since(ts))
 	}
+	if mode == "early-exit" {
+		require(t, !strings.Contains(string(b), strings.Repeat("X", 4096)), "stderr tail was not bounded")
+	}
 	assertReaped(t, folder)
 }
 func execMJPEG(t *scenario, root, binary string) {
@@ -248,4 +270,79 @@ func execMJPEG(t *scenario, root, binary string) {
 		streamsConfig(c)["base"] = "exec:ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc2=size=160x120:rate=10 -an -c:v mjpeg -threads 1 -f mjpeg -#starttimeout=8#timeout=2"
 	}})
 	s.snapshot(t)
+}
+
+// A streaming timeout bounds each blocking read, not the lifetime of a stream.
+func execPipeReadDeadlineRefresh(t *scenario, root, binary string) {
+	s, folder := execServer(t, root, binary, "paced", "starttimeout=3#timeout=1s")
+	c := rtspPlay(t, s.rtsp+"/test?audio=all", "L16/16000")
+	want := fixtureBlock()
+	for i := 0; i < len(want); i += 2 {
+		want[i], want[i+1] = want[i+1], want[i]
+	}
+	started := time.Now()
+	for i := 0; i < 25; i++ {
+		b, e := c.ReadRTP(3 * time.Second)
+		must(t, e)
+		require(t, bytes.Equal(b, want), "packet %d: unexpected payload", i)
+	}
+	require(t, time.Since(started) > time.Second, "test did not span a full timeout interval")
+	require(t, len(launches(t, folder)) == 1, "paced stream restarted")
+	c.Conn.Close()
+	assertReaped(t, folder)
+}
+
+func execPipeTimeoutDisabled(t *scenario, root, binary string) {
+	s, folder := execServer(t, root, binary, "pipe-stall", "starttimeout=3#timeout=-1")
+	c := rtspPlay(t, s.rtsp+"/test?audio=all", "L16/16000")
+	// Exceed the default five-second streaming timeout, not just starttimeout.
+	time.Sleep(6 * time.Second)
+	p := launches(t, folder)
+	require(t, len(p) == 1 && fixtureRunning(p[0]), "disabled pipe timeout stopped process")
+	c.Conn.Close()
+	assertReaped(t, folder)
+}
+
+func execBackchannelStop(t *scenario, root, binary string) {
+	s, folder := execServer(t, root, binary, "sink-stall", "backchannel=1#format=pcm#timeout=-1#starttimeout=1ms")
+	h := waveSource(t, bytes.Repeat(fixtureBlock(), 32768), 5*time.Millisecond)
+	play(t, s, "test", h.URL+"/long.wav")
+	eventually(t, 5*time.Second, "sink started", func() bool { _, e := os.Stat(filepath.Join(folder, "ready")); return e == nil })
+	// The producer is still supplying audio, but the sink never reads stdin.
+	// A disabled write timeout must not terminate it automatically.
+	time.Sleep(6 * time.Second)
+	p := launches(t, folder)
+	require(t, len(p) == 1 && fixtureRunning(p[0]), "disabled write timeout stopped process")
+	play(t, s, "test", "")
+	assertReaped(t, folder)
+}
+
+func execSourceValidation(t *scenario, root, binary string) {
+	tests := []struct{ name, query, want string }{
+		{"bad_format", "format=bad", "unsupported backchannel format"},
+		{"bad_wav_codec", "format=wav#audio=opus/48000", "unsupported audio format"},
+		{"missing_wav_rate", "format=wav#audio=s16le", "unsupported audio format"},
+		{"bad_pcm_codec", "format=pcm#audio=bad", "unsupported audio format"},
+	}
+	s := newConfiguredServer(t, root, binary, serverOptions{configure: func(s *server, c map[string]any) {
+		streamsConfig(c)["empty_exec"] = "exec:"
+		for _, tc := range tests {
+			streamsConfig(c)[tc.name] = helperSource(t, "sink", filepath.Join(s.dir, tc.name), "backchannel=1#"+tc.query, "320")
+		}
+	}})
+	status, _, b, e := request("GET", s.api("streams", "src", "empty_exec", "audio", "all"), 5*time.Second)
+	must(t, e)
+	require(t, status == 500 && strings.Contains(string(b), "empty command"), "empty exec: %d %s", status, b)
+	for _, tc := range tests {
+		status, _, b, e = request("GET", s.api("streams", "src", tc.name, "audio", "all"), 5*time.Second)
+		must(t, e)
+		require(t, status == 500 && strings.Contains(string(b), tc.want), "%s: %d %s", tc.name, status, b)
+		_, e = os.Stat(filepath.Join(s.dir, tc.name))
+		require(t, os.IsNotExist(e), "invalid source launched a process: %s", tc.name)
+	}
+}
+
+func fixtureRunning(p fixturePID) bool {
+	state := pidState(p)
+	return state != "gone" && state != "Z" && state != "unknown"
 }

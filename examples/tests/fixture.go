@@ -101,23 +101,32 @@ func fixtureBlock() []byte {
 
 // fixtureHeader is an independent little-endian PCM WAV writer used as an oracle.
 func fixtureHeader(length uint32) []byte {
-	b := make([]byte, 44)
+	return fixtureAudioHeader(length, 1, 16000)
+}
+
+// Generate mono PCM, A-law or mu-law WAV without using go2rtc code.
+func fixtureAudioHeader(length uint32, tag uint16, rate uint32) []byte {
+	fmtSize, bits := 16, uint16(16)
+	if tag != 1 {
+		fmtSize, bits = 18, 8
+	}
+	b := make([]byte, 28+fmtSize)
 	copy(b, "RIFF")
 	n := length
 	if n != 0xffffffff {
-		n += 36
+		n += uint32(len(b) - 8)
 	}
 	binary.LittleEndian.PutUint32(b[4:], n)
 	copy(b[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(b[16:], 16)
-	binary.LittleEndian.PutUint16(b[20:], 1)
+	binary.LittleEndian.PutUint32(b[16:], uint32(fmtSize))
+	binary.LittleEndian.PutUint16(b[20:], tag)
 	binary.LittleEndian.PutUint16(b[22:], 1)
-	binary.LittleEndian.PutUint32(b[24:], 16000)
-	binary.LittleEndian.PutUint32(b[28:], 32000)
-	binary.LittleEndian.PutUint16(b[32:], 2)
-	binary.LittleEndian.PutUint16(b[34:], 16)
-	copy(b[36:], "data")
-	binary.LittleEndian.PutUint32(b[40:], length)
+	binary.LittleEndian.PutUint32(b[24:], rate)
+	binary.LittleEndian.PutUint32(b[28:], rate*uint32(bits/8))
+	binary.LittleEndian.PutUint16(b[32:], bits/8)
+	binary.LittleEndian.PutUint16(b[34:], bits)
+	copy(b[20+fmtSize:], "data")
+	binary.LittleEndian.PutUint32(b[24+fmtSize:], length)
 	return b
 }
 func holdFixture() {
@@ -186,6 +195,19 @@ func runFixture(mode, dir string, args []string) error {
 			time.Sleep(60 * time.Millisecond)
 		}
 		holdFixture()
+	case "paced", "pipe-stall":
+		if e = writeStdout(fixtureHeader(0xffffffff)); e != nil {
+			return e
+		}
+		for {
+			if e = writeStdout(fixtureBlock()); e != nil {
+				return e
+			}
+			if mode == "pipe-stall" {
+				holdFixture()
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	case "reconnect":
 		if e = writeStdout(fixtureHeader(0xffffffff)); e != nil {
 			return e
