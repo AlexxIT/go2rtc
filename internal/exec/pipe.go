@@ -1,7 +1,6 @@
 package exec
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,20 +62,15 @@ func openPipe(process *exec.Process, query url.Values) (core.Producer, error) {
 		timeout = 30 * time.Second
 	}
 
+	rd := core.NewTimeoutReaderSize(process, 0, core.BufferSize)
+
 	var deadline time.Time
 	if timeout > 0 {
 		deadline = time.Now().Add(timeout)
-		if err := process.SetReadDeadline(deadline); err != nil {
+		if err := rd.SetReadDeadline(deadline); err != nil {
 			return nil, err
 		}
 	}
-
-	// Buffer small reads before they reach the pipe. The closer remains
-	// accessible through core.ReadBuffer and the demuxer's transport.
-	rd := struct {
-		io.Reader
-		io.Closer
-	}{bufio.NewReaderSize(process, core.BufferSize), process}
 
 	prod, err := magic.Open(rd)
 
@@ -90,12 +84,22 @@ func openPipe(process *exec.Process, query url.Values) (core.Producer, error) {
 
 	// The startup deadline must not affect subsequent streaming reads.
 	if !deadline.IsZero() {
-		if err = process.SetReadDeadline(time.Time{}); err != nil {
+		if err = rd.SetReadDeadline(time.Time{}); err != nil {
 			return nil, err
 		}
 	}
 
+	rd.Timeout = ioTimeout(query)
+
 	return prod, nil
+}
+
+func ioTimeout(query url.Values) time.Duration {
+	timeout, _ := ParseDuration(query.Get("timeout"))
+	if timeout == 0 {
+		timeout = core.ConnDeadline
+	}
+	return timeout
 }
 
 // finishPipe stops and reaps the process before returning to streams. EOF

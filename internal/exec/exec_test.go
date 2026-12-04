@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/exec"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,12 +46,33 @@ func TestProcessOptions(t *testing.T) {
 	}
 }
 
+func TestIOTimeout(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"", core.ConnDeadline},
+		{"0", core.ConnDeadline},
+		{"0s", core.ConnDeadline},
+		{"invalid", core.ConnDeadline},
+		{"2", 2 * time.Second},
+		{"250ms", 250 * time.Millisecond},
+		{"-1", -time.Second},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			if got := ioTimeout(url.Values{"timeout": {test.value}}); got != test.want {
+				t.Fatalf("timeout = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestPipeProbeTimeout(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
 	source := fmt.Sprintf(
-		`exec:"%s" -test.run=^TestPipeHelperProcess$ -- sleep#starttimeout=1`,
+		`exec:"%s" -test.run=^TestPipeHelperProcess$ -- sleep#starttimeout=1#timeout=100ms`,
 		exe,
 	)
 
@@ -122,7 +144,7 @@ func TestPipeProducerStop(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
-	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- mjpeg#starttimeout=1`, exe)
+	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- mjpeg#starttimeout=1#timeout=-1`, exe)
 	prod, err := execHandle(source)
 	require.NoError(t, err)
 	p := prod.(*pipeProducer)
@@ -139,7 +161,7 @@ func TestPipeProducerStop(t *testing.T) {
 	go func() { done <- p.Start() }()
 
 	// The child is silent after its header. The startup deadline must have
-	// been cleared, so this read cannot fail until Stop is called.
+	// been cleared, and the streaming timeout is disabled.
 	select {
 	case err := <-done:
 		t.Fatalf("stream ended before Stop: %v", err)
@@ -162,6 +184,67 @@ func TestPipeProducerStop(t *testing.T) {
 	}
 }
 
+// The streaming timeout starts on the first blocking read, not during
+// probing or while the producer is waiting for its first consumer.
+func TestPipeProducerReadTimeout(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+
+	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- delayed#starttimeout=10#timeout=250ms`, exe)
+	prod, err := execHandle(source)
+	require.NoError(t, err)
+	p := prod.(*pipeProducer)
+	defer p.Stop()
+
+	time.Sleep(300 * time.Millisecond)
+	started := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- p.Start() }()
+
+	select {
+	case err = <-done:
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+		require.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
+	case <-time.After(5 * time.Second):
+		t.Fatal("read timeout did not stop the producer")
+	}
+	select {
+	case <-p.process.Done():
+	default:
+		t.Fatal("process was not reaped before Start returned")
+	}
+}
+
+// Several successful reads can span more than one timeout period. Each
+// read must get a fresh deadline instead of reusing the first one.
+func TestPipeReaderRefresh(t *testing.T) {
+	process, err := exec.Start([]string{os.Args[0], "-test.run=^TestPipeHelperProcess$", "--", "paced"}, exec.Options{
+		Stdout: true, KillSignal: os.Kill,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = process.Close()
+		_ = process.Wait()
+	}()
+
+	// Wait for the child to start before measuring read deadlines.
+	if err = process.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 1)
+	if _, err = io.ReadFull(process, b); err != nil {
+		t.Fatal(err)
+	}
+	reader := core.NewTimeoutReader(process, time.Second)
+	for i := 0; i < 5; i++ {
+		if _, err = io.ReadFull(reader, b); err != nil || b[0] != 'x' {
+			t.Fatalf("read %d: %q, %v", i, b, err)
+		}
+	}
+}
+
 // TestPipeHelperProcess acts as a cross-platform exec source.
 func TestPipeHelperProcess(t *testing.T) {
 	args := os.Args
@@ -174,7 +257,16 @@ func TestPipeHelperProcess(t *testing.T) {
 		time.Sleep(time.Minute)
 	case "garbage":
 		_, _ = os.Stdout.WriteString("garbage-not-a-stream")
-	case "eof", "mjpeg", "exit-error":
+	case "paced":
+		_, _ = os.Stdout.WriteString("x")
+		for i := 0; i < 5; i++ {
+			time.Sleep(300 * time.Millisecond)
+			_, _ = os.Stdout.WriteString("x")
+		}
+	case "eof", "mjpeg", "exit-error", "delayed":
+		if args[len(args)-1] == "delayed" {
+			time.Sleep(500 * time.Millisecond)
+		}
 		_, _ = os.Stdout.Write([]byte{0xFF, 0xD8, 0xFF, 0xDB})
 		switch args[len(args)-1] {
 		case "eof":
