@@ -1,15 +1,14 @@
 package exec
 
 import (
-	"bufio"
 	"crypto/md5"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,7 +18,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
+	"github.com/AlexxIT/go2rtc/pkg/exec"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	pkg "github.com/AlexxIT/go2rtc/pkg/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/shell"
@@ -81,15 +80,23 @@ func execHandle(rawURL string) (prod core.Producer, err error) {
 		rawURL = rawURL[:i] + "rtsp://127.0.0.1:" + rtsp.Port + path + rawURL[i+8:]
 	}
 
-	cmd := shell.NewCommand(rawURL[5:]) // remove `exec:`
+	args := shell.QuoteSplit(rawURL[5:]) // remove `exec:`
+	if len(args) == 0 || args[0] == "" {
+		return nil, errors.New("exec: empty command")
+	}
+	if allowPaths != nil && !slices.Contains(allowPaths, args[0]) {
+		return nil, errors.New("exec: bin not in allow_paths: " + args[0])
+	}
+
+	if path == "" && query.Get("backchannel") != "1" {
+		return handlePipe(rawURL, args, query)
+	}
+
+	// RTSP and backchannel still use the legacy process manager.
+	cmd := shell.NewCommand(rawURL[5:])
 	cmd.Stderr = &logWriter{
 		buf:   make([]byte, 512),
 		debug: log.Debug().Enabled(),
-	}
-
-	if allowPaths != nil && !slices.Contains(allowPaths, cmd.Args[0]) {
-		_ = cmd.Close()
-		return nil, errors.New("exec: bin not in allow_paths: " + cmd.Args[0])
 	}
 
 	if s := query.Get("killsignal"); s != "" {
@@ -121,11 +128,7 @@ func execHandle(rawURL string) (prod core.Producer, err error) {
 		timeout = 30 * time.Second
 	}
 
-	if path == "" {
-		prod, err = handlePipe(rawURL, cmd, timeout)
-	} else {
-		prod, err = handleRTSP(rawURL, cmd, path, timeout)
-	}
+	prod, err = handleRTSP(rawURL, cmd, path, timeout)
 
 	if err != nil {
 		_ = cmd.Close()
@@ -134,57 +137,23 @@ func execHandle(rawURL string) (prod core.Producer, err error) {
 	return
 }
 
-func handlePipe(source string, cmd *shell.Command, timeout time.Duration) (core.Producer, error) {
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
+// processOptions enables termination for go2rtc sources. Unlike pkg/exec,
+// an exec source must stop its process by default to allow reconnection.
+func processOptions(query url.Values) exec.Options {
+	opt := exec.Options{KillSignal: os.Kill}
+	if sig := core.Atoi(query.Get("killsignal")); sig > 0 {
+		opt.KillSignal = syscall.Signal(sig)
 	}
 
-	rd := struct {
-		io.Reader
-		io.Closer
-	}{
-		// add buffer for pipe reader to reduce syscall
-		bufio.NewReaderSize(stdout, core.BufferSize),
-		// stop cmd on close pipe call
-		cmd,
+	// Zero selects the default grace period, while a negative value
+	// disables escalation. pkg/exec itself has no implicit grace period.
+	d, _ := ParseDuration(query.Get("killtimeout"))
+	if d == 0 {
+		d = 5 * time.Second
 	}
+	opt.KillTimeout = d
 
-	log.Debug().Strs("args", cmd.Args).Msg("[exec] run pipe")
-
-	ts := time.Now()
-
-	if err = cmd.Start(); err != nil {
-		return nil, err
-	}
-
-	// close stdout on timeout to unblock magic.Open
-	done := make(chan struct{})
-	timer := time.AfterFunc(timeout, func() {
-		_ = stdout.Close()
-		close(done)
-	})
-
-	prod, err := magic.Open(rd)
-
-	if !timer.Stop() {
-		<-done // Wait for the timeout callback to finish closing stdout.
-		log.Error().Str("source", source).Msg("[exec] timeout")
-		return nil, errors.New("exec: timeout")
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("exec/pipe: %w\n%s", err, cmd.Stderr)
-	}
-
-	if info, ok := prod.(core.Info); ok {
-		info.SetProtocol("pipe")
-		setRemoteInfo(info, source, cmd.Args)
-	}
-
-	log.Debug().Stringer("launch", time.Since(ts)).Msg("[exec] run pipe")
-
-	return prod, nil
+	return opt
 }
 
 func handleRTSP(source string, cmd *shell.Command, path string, timeout time.Duration) (core.Producer, error) {
@@ -296,4 +265,14 @@ func setRemoteInfo(info core.Info, source string, args []string) {
 			info.SetURL(rawURL)
 		}
 	}
+}
+
+func ParseDuration(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, errors.New("invalid duration")
+	}
+	if i, err := strconv.Atoi(s); err == nil {
+		return time.Duration(i) * time.Second, nil
+	}
+	return time.ParseDuration(s)
 }
