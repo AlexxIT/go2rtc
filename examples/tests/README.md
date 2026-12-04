@@ -1,0 +1,69 @@
+# Integration tests
+
+Black-box tests of the compiled go2rtc executable. No go2rtc package imports,
+external cameras, cloud services, Docker images or third-party test dependencies.
+
+## Run locally (Linux)
+
+Requires the Go version from `go.mod`, FFmpeg 5+ with libx264 and
+ffprobe, and `ps` (procps). The GitHub Actions job uses Ubuntu 24.04.
+
+From the repository root:
+
+```sh
+go build -o /tmp/go2rtc .
+go build -o /tmp/go2rtc-test ./examples/tests
+/tmp/go2rtc-test -bin /tmp/go2rtc -artifacts /tmp/go2rtc-integration
+```
+
+Or run without building the test runner first:
+
+```sh
+go run ./examples/tests -bin /tmp/go2rtc
+```
+
+Select scenarios by regular expression, list them, or stop on the first failure:
+
+```sh
+/tmp/go2rtc-test -list
+/tmp/go2rtc-test -bin /tmp/go2rtc -run '^ExecBackchannel$'
+/tmp/go2rtc-test -bin /tmp/go2rtc -run 'RTSP|RTMP' -failfast
+```
+
+The runner is a regular Go executable, not a `go test` package. Normal
+`go test ./...` can compile it but does not execute integration scenarios.
+`-bin` and `-artifacts` default to `GO2RTC_BIN` (or `./go2rtc`) and
+`GO2RTC_ARTIFACTS` (or the OS temp directory), respectively.
+`-run '^MediaValidators$'` needs FFmpeg and FFprobe only, no go2rtc binary.
+The exit status is 0 for success, 1 for failed scenarios or fixture generation,
+and 2 for invalid options or missing prerequisites. GitHub Actions applies a
+12-minute step timeout in addition to the per-process deadlines.
+
+## Coverage
+
+- FFmpeg file sources, stream copy, named stream input and video transcoding.
+- RTSP server playback and publishing, native RTSP client relay.
+- RTMP server playback and publishing, native HTTP client and HTTP ingest.
+- MPEG-TS, fragmented MP4, FLV, HLS (TS and fMP4), MJPEG, Y4M, JPEG snapshots.
+- AAC and WAV stdout pipes, native PCM-to-FLAC conversion in MP4.
+- Exec stdout, RTSP `{output}`, backchannel stdin with a real FFmpeg sink.
+- Failed startup, startup timeouts (pipe and RTSP), source fallback, recovery,
+  shared producer with two consumers, and subprocess cleanup.
+
+The suite generates a moving 160x120 H.264 test pattern and a 997 Hz AAC mono
+tone. FFmpeg records samples from go2rtc without transcoding into NUT files
+(on the **client side** only). FFprobe verifies the selected codec(s), resolution,
+sample rate and channel count. FFmpeg then decodes the recorded media; tests
+check frame count, changing frames, image contrast, audio sample count, RMS and
+frequency. Snapshot and backchannel outputs are validated separately.
+
+Each test launches its own go2rtc process with an isolated configuration,
+working directory and loopback ports. All subprocesses and readiness checks
+have deadlines. After the client disconnects, tests wait for go2rtc's direct
+children (including zombies) and processes in the test working directory to
+exit. Failure cleanup also removes remaining processes from that directory.
+
+Each run retains the configuration, go2rtc and FFmpeg logs, samples and FFprobe
+JSON in its own artifact directory. GitHub Actions uploads these even on failure.
+The current suite is Linux-only; browser-based WebRTC, ONVIF, camera/vendor
+protocols, hardware acceleration and other platforms are outside its scope.
