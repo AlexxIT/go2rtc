@@ -3,15 +3,12 @@ package unifi
 import (
 	"context"
 	"crypto/tls"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,22 +20,7 @@ import (
 	"github.com/pion/rtp"
 )
 
-const (
-	// opusPayloadType matches RFC 7587 dynamic PT used by Protect / FFmpeg RTP output.
-	opusPayloadType = 97
-	opusClockRate   = 48000
-	// Opus DTX (1 byte) and WebRTC muted-track digital silence (3 bytes, e.g. f8 ff fe)
-	// are <= 3 bytes; real speech frames are larger.
-	minOpusVoiceBytes = 4
-	maxBodySize       = 1 << 20
-)
-
-type micPacket struct {
-	trackID   uint32
-	ssrc      uint32
-	timestamp uint32
-	payload   []byte
-}
+const maxBodySize = 1 << 20
 
 // Client streams microphone Opus RTP directly to a UniFi Protect camera's
 // talkback session over UDP (pure Go, no FFmpeg).
@@ -155,12 +137,15 @@ func Dial(rawURL string) (*Client, error) {
 			HasSpeaker bool `json:"hasSpeaker"`
 		} `json:"featureFlags"`
 	}
-	if err = c.request("GET", "", &camera); err != nil {
+	if err = c.cameraRequest("GET", "", &camera); err != nil {
 		cancel()
 		return nil, err
 	}
 
 	if camera.FeatureFlags.HasSpeaker {
+		// GET /cameras/{id} only exposes hasSpeaker; session codec/url come from
+		// POST /talkback-session once speech starts. Per RFC 7587, Opus over RTP
+		// always uses a 48 kHz RTP clock regardless of the camera's internal DAC rate.
 		c.Medias = []*core.Media{
 			{
 				Kind:      core.KindAudio,
@@ -216,9 +201,7 @@ func (c *Client) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver
 }
 
 func (c *Client) Start() error {
-	ssrc := rand.Uint32()
-	seq := uint16(rand.Uint32())
-	buf := make([]byte, 1500)
+	fwd := newRTPForwarder()
 
 	for {
 		var first micPacket
@@ -265,7 +248,8 @@ func (c *Client) Start() error {
 			}
 		}
 
-		err = c.forward(conn, udpAddr, first, ssrc, &seq, &buf)
+		fwd.resetSession()
+		err = c.forward(conn, udpAddr, fwd, first)
 		_ = conn.Close()
 		if err != nil {
 			c.waitRetry(ts)
@@ -277,100 +261,12 @@ func (c *Client) Start() error {
 	}
 }
 
-func (c *Client) forward(conn net.PacketConn, dst *net.UDPAddr, first micPacket, ssrc uint32, seq *uint16, buf *[]byte) error {
-	var (
-		activeTrack uint32
-		outTS       uint32
-		lastInTS    uint32
-		lastSSRC    uint32
-		lastTime    time.Time
-		hasPrev     bool
-	)
-
-	writePacket := func(pkt micPacket) (bool, error) {
-		now := time.Now()
-		marker := false
-
-		if !hasPrev {
-			activeTrack = pkt.trackID
-			outTS = pkt.timestamp
-			marker = true
-			hasPrev = true
-		} else {
-			gap := now.Sub(lastTime)
-			if pkt.trackID != activeTrack {
-				// Stick with the current speaker until silent for switchTimeout.
-				if gap < switchTimeout {
-					return false, nil
-				}
-				activeTrack = pkt.trackID
-				step := uint32(gap * opusClockRate / time.Second)
-				if step < 960 {
-					step = 960
-				}
-				outTS += step
-				marker = true
-			} else if pkt.ssrc == lastSSRC && gap < 5*time.Second {
-				delta := int32(pkt.timestamp - lastInTS)
-				if delta <= 0 {
-					// Drop duplicate or reordered packet without advancing timestamps.
-					return false, nil
-				}
-				if delta < opusClockRate*5 {
-					outTS += uint32(delta)
-					if gap > 100*time.Millisecond {
-						marker = true
-					}
-				} else {
-					step := uint32(gap * opusClockRate / time.Second)
-					if step < 960 {
-						step = 960
-					}
-					outTS += step
-					marker = true
-				}
-			} else {
-				step := uint32(gap * opusClockRate / time.Second)
-				if step < 960 {
-					step = 960
-				}
-				outTS += step
-				marker = true
-			}
-		}
-
-		lastInTS = pkt.timestamp
-		lastSSRC = pkt.ssrc
-		lastTime = now
-
-		need := 12 + len(pkt.payload)
-		if len(*buf) < need {
-			*buf = make([]byte, need)
-		}
-		b := (*buf)[:need]
-		b[0] = 0x80 // RFC 3550 V=2, P=0, X=0, CC=0 (strips WebRTC extensions)
-		b[1] = opusPayloadType
-		if marker {
-			b[1] |= 0x80
-		}
-		binary.BigEndian.PutUint16(b[2:4], *seq)
-		binary.BigEndian.PutUint32(b[4:8], outTS)
-		binary.BigEndian.PutUint32(b[8:12], ssrc)
-		copy(b[12:], pkt.payload)
-		*seq++
-
-		_ = conn.SetWriteDeadline(now.Add(core.ConnDeadline))
-		n, err := conn.WriteTo(b, dst)
-		if err != nil {
-			return false, err
-		}
-		c.sent.Add(int64(n))
-		return true, nil
-	}
-
-	if _, err := writePacket(first); err != nil {
+func (c *Client) forward(conn net.PacketConn, dst *net.UDPAddr, fwd *rtpForwarder, first micPacket) error {
+	n, err := fwd.write(conn, dst, first)
+	if err != nil {
 		return err
 	}
+	c.sent.Add(int64(n))
 
 	idle := time.NewTimer(idleTimeout)
 	defer idle.Stop()
@@ -378,11 +274,12 @@ func (c *Client) forward(conn net.PacketConn, dst *net.UDPAddr, first micPacket,
 	for {
 		select {
 		case pkt := <-c.packets:
-			sent, err := writePacket(pkt)
+			n, err := fwd.write(conn, dst, pkt)
 			if err != nil {
 				return err
 			}
-			if sent {
+			if n > 0 {
+				c.sent.Add(int64(n))
 				if !idle.Stop() {
 					select {
 					case <-idle.C:
@@ -401,7 +298,7 @@ func (c *Client) forward(conn net.PacketConn, dst *net.UDPAddr, first micPacket,
 
 func (c *Client) openSession() (string, error) {
 	var session Session
-	if err := c.request("POST", "/talkback-session", &session); err != nil {
+	if err := c.cameraRequest("POST", "/talkback-session", &session); err != nil {
 		return "", err
 	}
 	if !strings.EqualFold(session.Codec, "opus") {
@@ -439,7 +336,7 @@ func (c *Client) Stop() error {
 	return err
 }
 
-func (c *Client) request(method, path string, v any) error {
+func (c *Client) cameraRequest(method, path string, v any) error {
 	ctx, cancel := context.WithTimeout(c.ctx, timeout)
 	defer cancel()
 
@@ -473,26 +370,4 @@ func (c *Client) request(method, path string, v any) error {
 	}
 
 	return json.NewDecoder(io.LimitReader(res.Body, maxBodySize)).Decode(v)
-}
-
-// TalkbackAddr validates a Protect talkback RTP URL and returns host:port.
-func TalkbackAddr(s string) (string, error) {
-	if s == "" {
-		return "", errors.New("unifi: talkback url required")
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "rtp" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
-		return "", errors.New("unifi: unsupported talkback url")
-	}
-
-	host := u.Hostname()
-	port, err := strconv.Atoi(u.Port())
-	if err != nil || port <= 0 || port > 65535 || host == "" {
-		return "", errors.New("unifi: unsupported talkback url")
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-		return "", errors.New("unifi: unsupported talkback url")
-	}
-
-	return net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
