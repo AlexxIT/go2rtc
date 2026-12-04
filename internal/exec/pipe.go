@@ -28,6 +28,7 @@ func handlePipe(source string, args []string, query url.Values) (core.Producer, 
 
 	process, err := exec.Start(args, opt)
 	if err != nil {
+		log.Error().Err(err).Str("source", source).Send()
 		return nil, err
 	}
 
