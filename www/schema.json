@@ -182,7 +182,6 @@
               "yandex",
               "debug",
               "ngrok",
-              "pinggy",
               "srtp"
             ]
           }
@@ -464,19 +463,6 @@
           "examples": [
             "ngrok tcp 8555 --authtoken xxx",
             "ngrok start --all --config ngrok.yaml"
-          ]
-        }
-      }
-    },
-    "pinggy": {
-      "type": "object",
-      "properties": {
-        "tunnel": {
-          "description": "Expose local address via Pinggy",
-          "type": "string",
-          "examples": [
-            "http://127.0.0.1:1984",
-            "tcp://192.168.1.123:554"
           ]
         }
       }

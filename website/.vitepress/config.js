@@ -160,7 +160,6 @@ export default defineConfig({
                 items: [
                     {text: 'debug', link: '/internal/debug/'},
                     {text: 'ngrok', link: '/internal/ngrok/'},
-                    {text: 'pinggy', link: '/internal/pinggy/'},
                     {text: 'srtp', link: '/internal/srtp/'},
                 ],
                 collapsed: false,
