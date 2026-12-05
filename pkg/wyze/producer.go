@@ -20,6 +20,16 @@ type Producer struct {
 	model  string
 }
 
+// Position reads PTZ coordinates over the producer's existing camera session.
+func (p *Producer) Position() (PTZPosition, error) {
+	return p.client.Position()
+}
+
+// PTZRelative moves the camera over the producer's existing camera session.
+func (p *Producer) PTZRelative(horizontal, vertical int16, speed uint8) error {
+	return p.client.PTZRelative(horizontal, vertical, speed)
+}
+
 func NewProducer(rawURL string) (*Producer, error) {
 	client, err := Dial(rawURL)
 	if err != nil {
