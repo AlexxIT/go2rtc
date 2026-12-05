@@ -404,14 +404,14 @@
           "$ref": "#/definitions/log_level"
         },
         "exec": {
-          "description": "Value `exec: debug` will print stderr",
+          "description": "Use `debug` for command arguments and startup time, `trace` to also log stderr",
           "$ref": "#/definitions/log_level"
         },
         "expr": {
           "$ref": "#/definitions/log_level"
         },
         "ffmpeg": {
-          "description": "Will only be displayed with `exec: debug` setting",
+          "description": "FFmpeg process log level (-v) for ffmpeg: sources. Use `exec: trace` to see live stderr output",
           "default": "error",
           "$ref": "#/definitions/log_level"
         },

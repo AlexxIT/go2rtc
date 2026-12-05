@@ -17,10 +17,6 @@ func handlePipe(source string, args []string, query url.Values) (core.Producer, 
 	opt := processOptions(query)
 	opt.Stdout = true
 
-	if log.Debug().Enabled() {
-		opt.Stderr = &logWriter{}
-	}
-
 	log.Debug().Strs("args", args).Msg("[exec] run pipe")
 	started := time.Now()
 

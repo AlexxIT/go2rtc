@@ -63,9 +63,6 @@ func removeWaiter(path string, waiter chan *rtsp.Conn) {
 // The media travels over RTSP, so neither stdin nor stdout pipes are needed.
 func handleRTSP(source string, args []string, path string, query url.Values) (core.Producer, error) {
 	opt := processOptions(query)
-	if log.Debug().Enabled() {
-		opt.Stderr = &logWriter{}
-	}
 
 	// Register before starting the process: it may connect immediately.
 	waiter := make(chan *rtsp.Conn, 1)

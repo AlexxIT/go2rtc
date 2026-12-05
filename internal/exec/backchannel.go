@@ -32,9 +32,6 @@ func handleBackchannel(source string, args []string, query url.Values) (core.Pro
 
 	opt := processOptions(query)
 	opt.Stdin = true
-	if log.Debug().Enabled() {
-		opt.Stderr = &logWriter{}
-	}
 
 	log.Debug().Strs("args", args).Msg("[exec] run backchannel")
 	started := time.Now()
