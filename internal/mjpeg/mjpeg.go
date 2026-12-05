@@ -86,6 +86,7 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 
 	if err := stream.AddConsumer(cons); err != nil {
 		log.Error().Err(err).Caller().Send()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -116,6 +117,7 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 		ts := time.Now()
 		var err error
 		if b, err = ffmpeg.JPEGWithQuery(b, query); err != nil {
+			b = nil // don't cache the output of a failed transcode
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -181,6 +183,7 @@ func outputMjpeg(w http.ResponseWriter, r *http.Request) {
 
 	if err := stream.AddConsumer(cons); err != nil {
 		log.Error().Err(err).Msg("[api.mjpeg] add consumer")
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -263,6 +266,7 @@ func apiStreamY4M(w http.ResponseWriter, r *http.Request) {
 
 	if err := stream.AddConsumer(cons); err != nil {
 		log.Error().Err(err).Caller().Send()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
