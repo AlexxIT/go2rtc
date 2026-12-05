@@ -1,9 +1,12 @@
 package webrtc
 
 import (
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -115,4 +118,70 @@ func TestUnmarshalICEServers(t *testing.T) {
 	require.Len(t, servers, 2)
 	require.Equal(t, []string{"xxx"}, servers[0].URLs)
 	require.Equal(t, []string{"yyy", "zzz"}, servers[1].URLs)
+}
+
+// OnTrack can run before SetAnswer returns, so it must find c.Medias already set.
+// Fails with -race when c.Medias is set after SetRemoteDescription.
+func TestClientTrackBeforeSetAnswerReturns(t *testing.T) {
+	api, err := NewAPI()
+	require.Nil(t, err)
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	require.Nil(t, err)
+	prod := NewConn(pc)
+	prod.Mode = core.ModeActiveProducer
+	t.Cleanup(func() { _ = prod.Close() })
+
+	offer, err := prod.CreateCompleteOffer([]*core.Media{{Kind: core.KindVideo, Direction: core.DirectionRecvonly}})
+	require.Nil(t, err)
+
+	camera, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	require.Nil(t, err)
+	t.Cleanup(func() { _ = camera.Close() })
+
+	video, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "video", "camera")
+	require.Nil(t, err)
+	_, err = camera.AddTrack(video)
+	require.Nil(t, err)
+
+	require.Nil(t, camera.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}))
+	answer, err := camera.CreateAnswer(nil)
+	require.Nil(t, err)
+	gathered := webrtc.GatheringCompletePromise(camera)
+	require.Nil(t, camera.SetLocalDescription(answer))
+	<-gathered
+
+	// the camera sends independently of SetAnswer, like a real one
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		for seq := uint16(0); ; seq++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+			pkt := &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq}, Payload: []byte{0x41}}
+			_ = video.WriteRTP(pkt)
+		}
+	}()
+
+	require.Nil(t, prod.SetAnswer(camera.LocalDescription().SDP))
+
+	media := prod.GetMedias()[0]
+	codec := media.Codecs[0]
+	track, err := prod.GetTrack(media, codec)
+	require.Nil(t, err)
+
+	received := make(chan struct{})
+	var once sync.Once
+	sink := core.NewSender(media, codec)
+	sink.Handler = func(*rtp.Packet) { once.Do(func() { close(received) }) }
+	sink.WithParent(track).Start()
+	t.Cleanup(sink.Close)
+
+	select {
+	case <-received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no video from the remote track")
+	}
 }
