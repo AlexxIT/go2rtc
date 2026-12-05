@@ -430,23 +430,21 @@ Use the [WebUI player](www/README.md) to test actual playback on your device.
 
 ### Built-in transcoding
 
-There are no plans to embed complex transcoding algorithms inside go2rtc. 
-[FFmpeg source](internal/ffmpeg/README.md) does a great job with this. 
-Including [hardware acceleration](https://github.com/AlexxIT/go2rtc/wiki/Hardware-acceleration) support.
+go2rtc implements lightweight audio transcoding natively and relies on [FFmpeg](internal/ffmpeg/README.md) for more complex audio and video transcoding, including [hardware acceleration](internal/ffmpeg/hardware/README.md).
 
-But go2rtc has some simple algorithms. They are turned on automatically; you do not need to set them up additionally.
+Built-in audio conversions are applied automatically when the selected output and codec require them.
 
 **PCM for MSE/MP4/HLS**
 
-Go2rtc can pack `PCMA`, `PCMU` and `PCM` codecs into an MP4 container so that they work in all browsers and all built-in players on modern devices. Including Apple QuickTime:
+go2rtc can encode `PCMA`, `PCMU` and linear PCM audio as FLAC in an MP4 container for compatible clients:
 
 ```text
-PCMA/PCMU => PCM => FLAC => MSE/MP4/HLS
+PCMA/PCMU => PCM => FLAC => MSE / MP4 / HLS (fMP4)
 ```
 
 **Resample PCMA/PCMU for WebRTC**
 
-By default WebRTC supports only `PCMA/8000` and `PCMU/8000`. But go2rtc can automatically resample PCMA and PCMU codecs with a different sample rate. Also, go2rtc can transcode `PCM` codec to `PCMA/8000`, so WebRTC can play it:
+WebRTC uses G.711 at 8 kHz (`PCMA/8000` and `PCMU/8000`). go2rtc can automatically resample G.711 from other sample rates and transcode linear PCM to `PCMA/8000` for WebRTC playback:
 
 ```text
 PCM/xxx => PCMA/8000 => WebRTC
@@ -456,35 +454,27 @@ PCMU/xxx => PCMU/8000 => WebRTC
 
 **Important**
 
-- FLAC codec not supported in an RTSP stream. If you are using Frigate or Home Assistant for recording MP4 files with PCMA/PCMU/PCM audio, you should set up transcoding to the AAC codec.
-- PCMA and PCMU are VERY low-quality codecs. They support only 256! different sounds. Use them only when you have no other options.
+- go2rtc does not output FLAC via RTSP. For compatible MP4 recordings from RTSP in Frigate or Home Assistant, transcode PCMA/PCMU/PCM audio to AAC if needed.
+- G.711 at 8 kHz is a narrowband speech codec. Use AAC or Opus when higher audio quality is required.
 
 ### Codecs negotiation
 
-For example, you want to watch an RTSP stream from a [Dahua IPC-K42](https://www.dahuasecurity.com/fr/products/All-Products/Network-Cameras/Wireless-Series/Wi-Fi-Series/4MP/IPC-K42) camera in your Chrome browser.
+For example, you want to watch an RTSP camera with H.264 video and AAC audio in your browser via WebRTC. The video is compatible, but the browser cannot receive AAC over WebRTC.
 
-- this camera supports two-way audio standard **ONVIF Profile T**
-- this camera supports codecs **H264, H265** for sending video, and you select `H264` in camera settings
-- this camera supports codecs **AAC, PCMU, PCMA** for sending audio (from mic), and you select `AAC/16000` in camera settings
-- this camera supports codecs **AAC, PCMU, PCMA** for receiving audio (to speaker), you don't need to select them
-- your browser supports codecs **H264, VP8, VP9, AV1** for receiving video, you don't need to select them
-- your browser supports codecs **OPUS, PCMU, PCMA** for sending and receiving audio, you don't need to select them
-- you can't get the camera audio directly because its audio codecs don't match your browser's codecs
-    - so you decide to use transcoding via FFmpeg and add this setting to the config YAML file
-    - you have chosen `OPUS/48000/2` codec, because it is higher quality than the `PCMU/8000` or `PCMA/8000`
-
-Now you have a stream with two sources - **RTSP and FFmpeg**:
+Add a second source that transcodes only the audio to Opus:
 
 ```yaml
 streams:
   dahua:
     - rtsp://admin:password@192.168.1.123/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif
-    - ffmpeg:rtsp://admin:password@192.168.1.123/cam/realmonitor?channel=1&subtype=0#audio=opus
+    - ffmpeg:dahua#audio=opus
 ```
 
-**go2rtc** automatically matches codecs for your browser across all of your stream sources. This is called **multi-source two-way codec negotiation**, and it's one of the main features of this app.
+go2rtc can reuse the existing camera connection and start FFmpeg on demand. RTSP and MP4 clients can use the original H.264 and AAC tracks, while WebRTC clients can use H.264 and Opus.
 
-**PS.** You can select `PCMU` or `PCMA` codec in camera settings and not use transcoding at all. Or you can select `AAC` codec for main stream and `PCMU` codec for second stream and add both RTSP to YAML config, this also will work fine.
+For a camera with a supported backchannel, go2rtc also negotiates codecs for audio sent back to the camera. **Multi-source two-way codec negotiation** is one of the core features of go2rtc.
+
+If the camera can provide PCMA or PCMU audio directly, you may not need FFmpeg at all. You can also combine a main stream with AAC audio and a substream with PCMA or PCMU audio.
 
 ## Security
 
