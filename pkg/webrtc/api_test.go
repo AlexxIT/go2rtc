@@ -451,19 +451,12 @@ func TestICEGatheringFilters(t *testing.T) {
 
 			require.NotEmpty(t, srflx)
 
-			var found bool
-
 			for _, candidate := range srflx {
 				require.Equal(t, mappedIP, candidate.Address)
-
-				if candidate.RelatedAddress == localIP {
-					found = true
-				}
-
-				require.NotEqual(t, "0.0.0.0", candidate.RelatedAddress)
+				// Pion ICE v4.4.10 hides related addresses by default.
+				require.Equal(t, "0.0.0.0", candidate.RelatedAddress)
+				require.EqualValues(t, 9, candidate.RelatedPort)
 			}
-
-			require.True(t, found, "missing loopback srflx candidate")
 		})
 	}
 }
@@ -498,7 +491,8 @@ func TestICEGatheringLoopback(t *testing.T) {
 			if loopback {
 				require.NotEmpty(t, host)
 				require.Len(t, srflx, 1)
-				require.Equal(t, localIP, srflx[0].RelatedAddress)
+				require.Equal(t, "0.0.0.0", srflx[0].RelatedAddress)
+				require.EqualValues(t, 9, srflx[0].RelatedPort)
 			} else {
 				require.Empty(t, host)
 				require.Empty(t, srflx)

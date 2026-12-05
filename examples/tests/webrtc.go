@@ -194,7 +194,7 @@ func (c iceCandidates) ready() bool {
 	return host && srflx && relay
 }
 
-func (c iceCandidates) check(t *scenario, related string) (srflx, relay int) {
+func (c iceCandidates) check(t *scenario, hostIP string) (srflx, relay int) {
 	host := false
 	_, docker, _ := net.ParseCIDR("172.16.0.0/12")
 	for candidate := range c {
@@ -203,14 +203,16 @@ func (c iceCandidates) check(t *scenario, related string) (srflx, relay int) {
 		switch fields[7] {
 		case "host":
 			require(t, !docker.Contains(net.ParseIP(fields[4])), "Docker host candidate leaked: %s", candidate)
-			if related != "0.0.0.0" {
-				require(t, fields[4] == related, "unexpected host candidate: %s", candidate)
+			if hostIP != "" {
+				require(t, fields[4] == hostIP, "unexpected host candidate: %s", candidate)
 			}
 			host = host || fields[4] == "127.0.0.1"
 		case "srflx":
 			srflx++
 			require(t, fields[4] == testMappedIP, "unexpected STUN address: %s", candidate)
-			require(t, len(fields) >= 10 && fields[8] == "raddr" && fields[9] == related, "wrong STUN bind address: %s (want %s)", candidate, related)
+			// Pion ICE v4.4.10 hides related addresses by default.
+			require(t, len(fields) >= 12 && fields[8] == "raddr" && fields[9] == "0.0.0.0" &&
+				fields[10] == "rport" && fields[11] == "9", "unexpected related address: %s", candidate)
 		case "relay":
 			require(t, fields[4] == "127.0.0.1", "unexpected TURN relay: %s", candidate)
 			relay++
@@ -254,14 +256,14 @@ func webRTCGather(t *scenario, root, binary string, explicitIP bool) {
 	pc := webRTCPeer(t, pion.RTPTransceiverDirectionSendonly)
 	candidates := iceCandidates{}
 	candidates.add(webRTCWHIP(t, s, pc))
-	related := "0.0.0.0"
+	hostIP := ""
 	if explicitIP {
-		related = "127.0.0.1"
+		hostIP = "127.0.0.1"
 	}
 	// WHIP returns only after ICE gathering completes, so these assertions
 	// cannot miss sockets created late in the gathering process.
 	f.check(t, s, 1)
-	srflx, relay := candidates.check(t, related)
+	srflx, relay := candidates.check(t, hostIP)
 	require(t, srflx == 1 && relay == 1, "expected one srflx and one relay, got %d and %d", srflx, relay)
 }
 
@@ -366,7 +368,7 @@ func webRTCWSWithICE(t *scenario, root, binary, mode string) {
 		want = 0
 	}
 	f.check(t, s, int32(want))
-	srflx, relay := candidates.check(t, "0.0.0.0")
+	srflx, relay := candidates.check(t, "")
 	require(t, srflx == want && relay == want, "unexpected ICE fan-out: %d srflx, %d relay (want %d each)", srflx, relay, want)
 	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
 	must(t, err)

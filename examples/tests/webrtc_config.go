@@ -96,6 +96,28 @@ func webRTCConfigScenarios(root, binary string) []testCase {
 			require(t, len(p) == 2 && p["192.0.2.10"] > p["192.0.2.20"] && p["192.0.2.20"] > 0, "wrong manual candidate priorities: %s %v", network, p)
 		}
 	})
+	add("WebRTCManualCandidatePriority", func(t *scenario) {
+		listen := net.JoinHostPort("127.0.0.1", strconv.Itoa(webRTCFreePort(t)))
+		filters := map[string]any{"loopback": true, "networks": []string{"udp4", "tcp4"}, "ips": []string{"127.0.0.1"}}
+		c := webRTCConfigCandidates(t, root, binary, listen, filters, []string{"192.0.2.10:8555", "192.0.2.20:8555"})
+		priority := map[string]map[string]int{}
+		for candidate := range c {
+			f := strings.Fields(candidate)
+			require(t, len(f) >= 8 && f[7] == "host", "unexpected candidate: %s", candidate)
+			if priority[f[2]] == nil {
+				priority[f[2]] = map[string]int{}
+			}
+			v, err := strconv.Atoi(f[3])
+			must(t, err)
+			priority[f[2]][f[4]] = v
+		}
+		for _, network := range []string{"udp", "tcp"} {
+			p := priority[network]
+			require(t, len(p) == 3 && p["127.0.0.1"] > p["192.0.2.10"] &&
+				p["192.0.2.10"] > p["192.0.2.20"] && p["192.0.2.20"] > 0,
+				"wrong host candidate priorities: %s %v", network, p)
+		}
+	})
 	add("WebRTCManualSTUN", func(t *scenario) {
 		f := newICEFixture(t)
 		filters := map[string]any{"loopback": true, "networks": []string{"udp4"}, "candidates": []string{}}
