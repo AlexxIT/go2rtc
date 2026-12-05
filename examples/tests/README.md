@@ -1,7 +1,16 @@
 # Integration tests
 
 Black-box tests of the compiled go2rtc executable. No go2rtc package imports,
-external cameras, cloud services, Docker images or third-party test dependencies.
+external cameras, cloud services or Docker images. The WebRTC tests use the
+existing Pion and WebSocket dependencies; no additional Go modules are required.
+
+WebRTC scenarios (`-run WebRTC`) cover complete WHIP ICE gathering with default
+and explicit IP filters, and Home Assistant-style WebSocket offers containing
+`ice_servers`. Local STUN and authenticated TCP TURN servers verify that only
+one STUN request and one TURN connection are needed for IPv4, a relay candidate
+is actually allocated, the STUN related address respects the IP filter, and
+Docker host candidates are suppressed. The WebSocket client must receive H.264
+RTP over a host candidate pair. No public ICE servers are contacted.
 
 ## Run locally (Linux)
 

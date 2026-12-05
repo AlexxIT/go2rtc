@@ -93,6 +93,9 @@ func scenarios(root, binary string) []testCase {
 		s.validate(t, "short", av)
 		s.validate(t, "long", av)
 	})
+	add("WebRTCICEGathering", func(t *scenario) { webRTCGather(t, root, binary, false) })
+	add("WebRTCICEFilterIPs", func(t *scenario) { webRTCGather(t, root, binary, true) })
+	add("WebRTCHomeAssistantTURN", func(t *scenario) { webRTCHomeAssistant(t, root, binary) })
 	return append(append(cases, additionalScenarios(root, binary)...), execScenarios(root, binary)...)
 }
 
