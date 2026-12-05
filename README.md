@@ -479,49 +479,63 @@ If the camera can provide PCMA or PCMU audio directly, you may not need FFmpeg a
 ## Security
 
 > [!IMPORTANT]
-> If an attacker gains access to the API, you are in danger. Through the API, an attacker can use insecure sources such as echo and exec. And get full access to your server.
+> By default, go2rtc exposes its HTTP API and RTSP server without authentication. Access to the HTTP API can allow arbitrary command execution through sources such as `echo` and `exec`. Do not expose these interfaces to untrusted networks without appropriate protection.
 
-For maximum (paranoid) security, go2rtc has special settings:
+### Network access
+
+Restrict the HTTP API and RTSP server to localhost if only local applications need them:
+
+```yaml
+api:
+  listen: "127.0.0.1:1984"
+
+rtsp:
+  listen: "127.0.0.1:8554"
+
+webrtc:
+  listen: ":8555"
+```
+
+This works for local clients such as FFmpeg and a reverse proxy running in the same network namespace. For containers or remote clients, configure the appropriate network bindings and access controls instead.
+
+The Home Assistant add-on WebUI can be accessed via authenticated [Ingress](https://www.home-assistant.io/blog/2019/04/15/hassio-ingress/). Direct access to the go2rtc ports is not protected by Ingress.
+
+WebRTC media is encrypted, but access to signaling must also be protected. For direct remote WebRTC connections, you may need to forward TCP and UDP port 8555. See [WebRTC configuration](internal/webrtc/README.md#configuration-suggestions) for ICE and TURN alternatives.
+
+### Authentication
+
+Configure separate credentials for the HTTP API and RTSP server:
+
+```yaml
+api:
+  username: admin
+  password: "${GO2RTC_API_PASSWORD}"
+  local_auth: true
+
+rtsp:
+  username: admin
+  password: "${GO2RTC_RTSP_PASSWORD}"
+```
+
+Set these [environment variables](internal/app/README.md#environment-variables) to strong passwords before starting go2rtc; do not leave the placeholders unresolved. By default, both servers bypass authentication for loopback connections; `api.local_auth` disables this bypass for the HTTP API. Consider this when using a local reverse proxy. Enabling `local_auth` also requires local HTTP clients to authenticate, except for endpoints with their own authentication handling.
+
+Use HTTPS for remote HTTP API access, either through go2rtc's [TLS settings](internal/api/README.md#configuration) or a reverse proxy such as Nginx or Caddy. HTTP Basic authentication alone does not encrypt traffic. See also [RTSP configuration](internal/rtsp/README.md#configuration-1).
+
+### Restricting modules and API endpoints
+
+For an API-only deployment that needs RTSP, WebRTC and JPEG snapshots but not external commands, enable only the required modules and endpoints:
 
 ```yaml
 app:
-  # use only allowed modules
-  modules: [api, rtsp, webrtc, exec, ffmpeg, mjpeg]
+  modules: [api, rtsp, webrtc, mjpeg]
 
 api:
-  # use only allowed API paths
-  allow_paths: [/api, /api/streams, /api/webrtc, /api/frame.jpeg]
-  # enable auth for localhost (used together with username and password)
-  local_auth: true
-
-exec:
-  # use only allowed exec paths
-  allow_paths: [ffmpeg]
+  allow_paths: [/api, /api/webrtc, /api/frame.jpeg]
 ```
 
-By default, `go2rtc` starts the Web interface on port `1984` and RTSP on port `8554`, as well as uses port `8555` for WebRTC connections. The three ports are accessible from your local network. So anyone on your local network can watch video from your cameras without authorization. The same rule applies to the Home Assistant add-on.
+This example intentionally omits the WebUI's WebSocket API (`ws`) and stream management API (`/api/streams`). It is not a full WebUI configuration. Add the required modules and paths for your use case.
 
-This is not a problem if you trust your local network as much as I do. But you can change this behaviour with a `go2rtc.yaml` config:
-
-```yaml
-api:
-  listen: "127.0.0.1:1984" # localhost
-
-rtsp:
-  listen: "127.0.0.1:8554" # localhost
-
-webrtc:
-  listen: ":8555" # external TCP/UDP port
-```
-
-- local access to RTSP is not a problem for [FFmpeg](internal/ffmpeg/README.md) integration, because it runs locally on your server
-- local access to API is not a problem for the [Home Assistant add-on](#go2rtc-home-assistant-add-on), because Home Assistant runs locally on the same server, and the add-on web UI is protected with Home Assistant authorization ([Ingress feature](https://www.home-assistant.io/blog/2019/04/15/hassio-ingress/))
-- external access to WebRTC TCP port is not a problem, because it is used only for transmitting encrypted media data
-    - anyway you need to open this port to your local network and to the Internet for WebRTC to work
-
-If you need web interface protection without the Home Assistant add-on, you need to use a reverse proxy, like [Nginx](https://nginx.org/), [Caddy](https://caddyserver.com/), etc.
-
-PS. Additionally, WebRTC will try to use the 8555 UDP port to transmit encrypted media. It works without problems on the local network, and sometimes also works for external access, even if you haven't opened this port on your router ([read more](https://en.wikipedia.org/wiki/UDP_hole_punching)). But for stable external WebRTC access, you need to open the 8555 port on your router for both TCP and UDP.
+The `/api/streams` endpoint can modify and delete streams; `api.allow_paths` does not restrict HTTP methods. If external commands are required, `exec.allow_paths` can limit executable names, but it does not restrict their arguments. Neither setting is a sandbox or a replacement for authentication and network isolation.
 
 ## Projects using go2rtc
 

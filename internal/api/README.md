@@ -10,7 +10,7 @@ The contents of `www` folder are built into go2rtc when building, but you can us
 
 ## Configuration
 
-**Important!** go2rtc passes requests from localhost and Unix sockets without HTTP authorization, even if you have it configured. It is your responsibility to set up secure external access to the API. If not properly configured, an attacker can gain access to your cameras and even your server.
+**Important!** By default, go2rtc bypasses HTTP Basic authentication for localhost and Unix socket requests. Set `local_auth: true` together with `username` and `password` to require authentication for these requests (except endpoints with their own authentication handling). It is your responsibility to set up secure external access to the API. If not properly configured, an attacker can gain access to your cameras and even your server.
 
 - you can disable HTTP API with `listen: ""` and use, for example, only RTSP client/server protocol
 - you can enable HTTP API only on localhost with `listen: "127.0.0.1:1984"` setting
