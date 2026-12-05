@@ -23,6 +23,14 @@ through a real client-side TURN relay, and exercise the native WebRTC client
 through WHEP and WebSocket sources with FFmpeg recording and decoding.
 IPv6 requires the standard Linux IPv6 loopback interface.
 
+Live WebRTC scenarios exercise two-way G.711 audio and microphone activation
+via renegotiation on the same connection (one video track and shared camera
+process), actual TCP-only ICE media, automatic NACK repair after dropping one
+SRTP datagram at the receiver socket, and PLI forwarding to an RTSP source.
+Four WHEP clients connect concurrently, share one FFmpeg process, and continue
+receiving audio/video after two clients disconnect. The microphone sink checks
+exact bytes using the existing exec fixture. The tests use loopback only.
+
 ## Run locally (Linux)
 
 Requires the Go version from `go.mod`, FFmpeg 5+ with libx264 and

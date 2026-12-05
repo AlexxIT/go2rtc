@@ -100,6 +100,7 @@ func scenarios(root, binary string) []testCase {
 	add("WebRTCICEOfferEmpty", func(t *scenario) { webRTCWSWithICE(t, root, binary, "empty") })
 	cases = append(cases, webRTCConfigScenarios(root, binary)...)
 	cases = append(cases, webRTCMediaScenarios(root, binary)...)
+	cases = append(cases, webRTCLiveScenarios(root, binary)...)
 	return append(append(cases, additionalScenarios(root, binary)...), execScenarios(root, binary)...)
 }
 

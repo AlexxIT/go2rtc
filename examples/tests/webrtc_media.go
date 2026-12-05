@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,15 +99,8 @@ func webRTCWHEP(t *scenario, s *server, pc *pion.PeerConnection) {
 	must(t, os.WriteFile(filepath.Join(s.dir, "offer.sdp"), []byte(offer), 0600))
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.api("webrtc", "src", "base"), strings.NewReader(offer))
+	b, err := webRTCPostOffer(ctx, s.api("webrtc", "src", "base"), offer)
 	must(t, err)
-	req.Header.Set("Content-Type", "application/sdp")
-	res, err := localHTTPClient.Do(req)
-	must(t, err)
-	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	must(t, err)
-	require(t, res.StatusCode == http.StatusCreated, "WHEP HTTP %d: %s", res.StatusCode, b)
 	must(t, os.WriteFile(filepath.Join(s.dir, "answer.sdp"), b, 0600))
 	must(t, pc.SetRemoteDescription(pion.SessionDescription{Type: pion.SDPTypeAnswer, SDP: string(b)}))
 }
