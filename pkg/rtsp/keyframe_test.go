@@ -121,10 +121,11 @@ func TestRequestKeyframe(t *testing.T) {
 	// the helper doesn't PLAY, and ends with TEARDOWN
 	require.Equal(t, []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions())
 
-	// a request right after the session is throttled
-	require.Eventually(t, func() bool { return conn.keyframeNext.Load() != math.MaxInt64 }, 5*time.Second, time.Millisecond)
+	// RequestKeyframe is synchronous, so wg.Wait also joins the helper session.
+	next := conn.keyframeNext.Load()
+	require.NotEqual(t, int64(math.MaxInt64), next)
 	conn.RequestKeyframe()
-	time.Sleep(100 * time.Millisecond)
+	require.Equal(t, next, conn.keyframeNext.Load())
 	require.Len(t, camera.sessions(), 3)
 
 	// a request after the interval starts the next session
@@ -214,7 +215,9 @@ func TestRequestKeyframeTimeout(t *testing.T) {
 	conn.Keyframe = KeyframeReSETUP
 	conn.RequestKeyframe()
 
-	require.Eventually(t, func() bool { return conn.keyframeNext.Load() != math.MaxInt64 }, 2*time.Second, 5*time.Millisecond)
+	next := conn.keyframeNext.Load()
+	require.Positive(t, next)
+	require.NotEqual(t, int64(math.MaxInt64), next)
 }
 
 // the main session followed a redirect, the helper uses the final location
