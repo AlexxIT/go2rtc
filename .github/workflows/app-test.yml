@@ -2,9 +2,6 @@ name: App tests
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - app-tests
 
 permissions:
   contents: read
