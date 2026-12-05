@@ -71,6 +71,9 @@ func (c *Conn) Dial() (err error) {
 	c.sequence = 0
 	c.state.Store(StateConn)
 
+	for _, conn := range c.udpConn {
+		_ = conn.Close()
+	}
 	c.udpConn = nil
 	c.udpAddr = nil
 
@@ -266,15 +269,28 @@ func (c *Conn) Record() (err error) {
 }
 
 func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
+	rawURL := media.ID // control
+	if !strings.Contains(rawURL, "://") {
+		rawURL = c.URL.String()
+		// prefix check for https://github.com/AlexxIT/go2rtc/issues/1236
+		if !strings.HasSuffix(rawURL, "/") && !strings.HasPrefix(media.ID, "/") {
+			rawURL += "/"
+		}
+		rawURL += media.ID
+	}
+	trackURL, err := urlParse(rawURL)
+	if err != nil {
+		return 0, err
+	}
+
 	var transport string
+	var conn1, conn2 *net.UDPConn
 
 	if c.Transport == "udp" {
-		conn1, conn2, err := ListenUDPPair()
+		conn1, conn2, err = ListenUDPPair()
 		if err != nil {
 			return 0, err
 		}
-
-		c.udpConn = append(c.udpConn, conn1, conn2)
 
 		port := conn1.LocalAddr().(*net.UDPAddr).Port
 		transport = fmt.Sprintf("RTP/AVP;unicast;client_port=%d-%d", port, port+1)
@@ -296,20 +312,6 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 		return 0, fmt.Errorf("wrong media: %v", media)
 	}
 
-	rawURL := media.ID // control
-	if !strings.Contains(rawURL, "://") {
-		rawURL = c.URL.String()
-		// prefix check for https://github.com/AlexxIT/go2rtc/issues/1236
-		if !strings.HasSuffix(rawURL, "/") && !strings.HasPrefix(media.ID, "/") {
-			rawURL += "/"
-		}
-		rawURL += media.ID
-	}
-	trackURL, err := urlParse(rawURL)
-	if err != nil {
-		return 0, err
-	}
-
 	req := &tcp.Request{
 		Method: MethodSetup,
 		URL:    trackURL,
@@ -320,6 +322,11 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 
 	res, err := c.Do(req)
 	if err != nil {
+		if conn1 != nil {
+			_ = conn1.Close()
+			_ = conn2.Close()
+		}
+
 		// some Dahua/Amcrest cameras fail here because two simultaneous
 		// backchannel connections
 		if c.Backchannel && media.Direction != core.DirectionSendonly {
@@ -352,7 +359,8 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 	transport = res.Header.Get("Transport")
 
 	if c.Transport == "udp" {
-		channel := byte(len(c.udpConn) - 2)
+		channel := byte(len(c.udpConn))
+		var addr1, addr2 *net.UDPAddr
 
 		// Dahua:   RTP/AVP/UDP;unicast;client_port=49292-49293;server_port=43670-43671;ssrc=7CB694B4
 		// OpenIPC: RTP/AVP/UDP;unicast;client_port=59612-59613
@@ -362,21 +370,21 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 			port2 := core.Atoi(s2)
 			// TODO: more smart handling empty server ports
 			if port1 > 0 && port2 > 0 {
-				remoteIP := c.conn.RemoteAddr().(*net.TCPAddr).IP
-				c.udpAddr = append(c.udpAddr,
-					&net.UDPAddr{IP: remoteIP, Port: port1},
-					&net.UDPAddr{IP: remoteIP, Port: port2},
-				)
+				remote := c.conn.RemoteAddr().(*net.TCPAddr)
+				addr1 = &net.UDPAddr{IP: remote.IP, Port: port1, Zone: remote.Zone}
+				addr2 = &net.UDPAddr{IP: remote.IP, Port: port2, Zone: remote.Zone}
 
 				go func() {
-					// Try to open a hole in the NAT router (to allow incoming UDP packets)
-					// by send a UDP packet for RTP and RTCP to the remote RTSP server.
+					// Try to open a hole in the NAT router (to allow incoming UDP packets).
 					// https://github.com/FFmpeg/FFmpeg/blob/aa91ae25b88e195e6af4248e0ab30605735ca1cd/libavformat/rtpdec.c#L416-L438
-					_, _ = c.WriteToUDP([]byte{0x80, 0x00, 0x00, 0x00}, channel)
-					_, _ = c.WriteToUDP([]byte{0x80, 0xC8, 0x00, 0x01}, channel+1)
+					_, _ = conn1.WriteToUDP([]byte{0x80, 0x00, 0x00, 0x00}, addr1)
+					_, _ = conn2.WriteToUDP([]byte{0x80, 0xC8, 0x00, 0x01}, addr2)
 				}()
 			}
 		}
+
+		c.udpConn = append(c.udpConn, conn1, conn2)
+		c.udpAddr = append(c.udpAddr, addr1, addr2)
 
 		return channel, nil
 	} else {
@@ -419,7 +427,15 @@ func (c *Conn) Close() error {
 }
 
 func (c *Conn) WriteToUDP(b []byte, channel byte) (int, error) {
+	if !c.hasUDPPeer(channel) {
+		return 0, fmt.Errorf("rtsp: no UDP peer for channel %d", channel)
+	}
 	return c.udpConn[channel].WriteToUDP(b, c.udpAddr[channel])
+}
+
+func (c *Conn) hasUDPPeer(channel byte) bool {
+	return int(channel) < len(c.udpConn) && c.udpConn[channel] != nil &&
+		int(channel) < len(c.udpAddr) && c.udpAddr[channel] != nil
 }
 
 const listenUDPAttemps = 10

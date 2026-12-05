@@ -74,7 +74,7 @@ func TestWriteInterleavedDataBounds(t *testing.T) {
 	// Use an uninitialized UDP socket so the write fails without opening a socket.
 	// The parser must reach WriteToUDP without overflowing its slice bounds.
 	c.udpConn = []*net.UDPConn{{}}
-	c.udpAddr = []*net.UDPAddr{nil}
+	c.udpAddr = []*net.UDPAddr{{IP: net.IPv4(127, 0, 0, 1), Port: 9}}
 	for size := maxInterleavedSize - 3; size <= maxInterleavedSize; size++ {
 		data := make([]byte, intHdr+size)
 		data[0] = '$'
