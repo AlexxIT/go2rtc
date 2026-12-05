@@ -28,10 +28,9 @@ type Conn struct {
 	Keepalive   int    // keepalive interval in seconds, 0 - auto, -1 - disabled
 	Keyframe    string // how video tracks request keyframes
 	Media       string
-	OnClose     func() error
 	PacketSize  uint16
 	SessionName string
-	Timeout     int
+	Timeout     time.Duration
 	Transport   string // custom transport support, ex. RTSP over WebSocket
 
 	URL *url.URL
@@ -142,7 +141,7 @@ func (c *Conn) Handle() (err error) {
 				timeout += keepaliveDT
 			}
 		} else {
-			timeout = time.Second * time.Duration(c.Timeout)
+			timeout = c.Timeout
 		}
 
 	case core.ModePassiveProducer:
@@ -150,7 +149,7 @@ func (c *Conn) Handle() (err error) {
 		if c.Timeout == 0 {
 			timeout = time.Second * 15
 		} else {
-			timeout = time.Second * time.Duration(c.Timeout)
+			timeout = c.Timeout
 		}
 
 	case core.ModePassiveConsumer:
@@ -165,12 +164,16 @@ func (c *Conn) Handle() (err error) {
 		go c.handleUDPData(udpConn, byte(i))
 	}
 
+	if timeout <= 0 {
+		_ = conn.SetReadDeadline(time.Time{})
+	}
+
 	for c.state.Load() != StateNone {
-		ts := time.Now()
+		if timeout > 0 {
+			_ = conn.SetReadDeadline(time.Now().Add(timeout))
+		}
 
-		_ = conn.SetReadDeadline(ts.Add(timeout))
-
-		if err = c.handleTCPData(conn, reader); err != nil {
+		if err = c.handleTCPData(reader); err != nil {
 			return
 		}
 	}
@@ -211,7 +214,7 @@ func (c *Conn) handleUDPData(conn *net.UDPConn, channel byte) {
 	}
 }
 
-func (c *Conn) handleTCPData(conn net.Conn, reader *bufio.Reader) error {
+func (c *Conn) handleTCPData(reader *bufio.Reader) error {
 	// we can read:
 	// 1. RTP interleaved: `$` + 1B channel number + 2B size
 	// 2. RTSP response:   RTSP/1.0 200 OK
@@ -231,7 +234,7 @@ func (c *Conn) handleTCPData(conn net.Conn, reader *bufio.Reader) error {
 		switch string(buf4) {
 		case "RTSP":
 			var res *tcp.Response
-			if res, err = readResponse(conn, reader); err != nil {
+			if res, err = tcp.ReadResponse(reader); err != nil {
 				return err
 			}
 			c.Fire(res)
@@ -240,9 +243,6 @@ func (c *Conn) handleTCPData(conn net.Conn, reader *bufio.Reader) error {
 			return nil
 
 		case "OPTI", "TEAR", "DESC", "SETU", "PLAY", "PAUS", "RECO", "ANNO", "GET_", "SET_":
-			if err = conn.SetReadDeadline(time.Now().Add(core.ConnDeadline)); err != nil {
-				return err
-			}
 			var req *tcp.Request
 			if req, err = tcp.ReadRequest(reader); err != nil {
 				return err

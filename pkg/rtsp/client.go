@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/tcp/websocket"
 
@@ -41,11 +40,11 @@ func (c *Conn) Dial() (err error) {
 
 	switch c.Transport {
 	case "", "tcp", "udp":
-		var timeout time.Duration
-		if c.Timeout != 0 {
-			timeout = time.Second * time.Duration(c.Timeout)
-		} else {
+		timeout := c.Timeout
+		if timeout == 0 {
 			timeout = core.ConnDialTimeout
+		} else if timeout < 0 {
+			timeout = 0
 		}
 		conn, err = tcp.Dial(c.URL, timeout)
 
@@ -412,9 +411,6 @@ func (c *Conn) Teardown() (err error) {
 func (c *Conn) Close() error {
 	if c.mode == core.ModeActiveProducer {
 		_ = c.Teardown()
-	}
-	if c.OnClose != nil {
-		_ = c.OnClose()
 	}
 	for _, conn := range c.udpConn {
 		_ = conn.Close()
