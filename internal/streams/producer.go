@@ -249,9 +249,12 @@ func (p *Producer) reconnect(workerID, retry int) {
 	go p.worker(conn, workerID)
 }
 
-func (p *Producer) stop() {
+// stop reports whether the producer was internal (added by Play).
+func (p *Producer) stop() (internal bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	internal = p.state == stateInternal
 
 	switch p.state {
 	case stateExternal:
@@ -274,4 +277,5 @@ func (p *Producer) stop() {
 	p.state = stateNone
 	p.receivers = nil
 	p.senders = nil
+	return
 }
