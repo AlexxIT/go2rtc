@@ -28,6 +28,11 @@ func webRTCSource(t *scenario, root, binary string, ws bool) {
 	s := newWebRTCConfiguredServer(t, root, binary, nil, "", map[string]any{
 		"loopback": true, "networks": []string{"udp4"}, "ips": []string{"127.0.0.1"},
 	}, func(s *server, c map[string]any) {
+		// Retain the SDP and media matching decisions for both sides of the relay.
+		log := c["log"].(map[string]string)
+		log["webrtc"] = "trace"
+		log["streams"] = "trace"
+		log["rtsp"] = "trace"
 		streams := c["streams"].(map[string]any)
 		streams["base"] = "ffmpeg:fixture.mp4#video=copy#audio=pcma"
 		url := s.api("webrtc", "src", "base")

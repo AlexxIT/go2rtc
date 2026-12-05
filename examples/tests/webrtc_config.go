@@ -37,7 +37,6 @@ func webRTCConfigScenarios(root, binary string) []testCase {
 		{"WebRTCFilterCandidatesEmpty", map[string]any{"candidates": []string{}}, ""},
 		{"WebRTCFilterCandidatesLoopback", map[string]any{"candidates": []string{"127.0.0.1"}}, "127.0.0.1"},
 		{"WebRTCFilterNetworksEmpty", map[string]any{"networks": []string{}}, ""},
-		{"WebRTCFilterNetworkIPv6", map[string]any{"networks": []string{"udp6"}, "ips": []string{"::1"}}, "::1"},
 	} {
 		add(tc.name, func(t *scenario) {
 			filters := map[string]any{"loopback": true, "networks": []string{"udp4"}}
@@ -48,6 +47,21 @@ func webRTCConfigScenarios(root, binary string) []testCase {
 			checkWebRTCHosts(t, c, tc.want)
 		})
 	}
+	add("WebRTCFilterNetworkIPv6", func(t *scenario) {
+		// Pion's automatic interface gathering excludes ::1. An explicit
+		// IPv6 UDP mux can advertise loopback without that restriction.
+		ln, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
+		must(t, err)
+		address := ln.LocalAddr().String()
+		port := strconv.Itoa(ln.LocalAddr().(*net.UDPAddr).Port)
+		must(t, ln.Close())
+		filters := map[string]any{"loopback": true, "networks": []string{"udp6"}, "ips": []string{"::1"}}
+		c := webRTCConfigCandidates(t, root, binary, address+"/udp", filters, nil)
+		checkWebRTCHosts(t, c, "::1")
+		for candidate := range c {
+			require(t, strings.Fields(candidate)[5] == port, "wrong IPv6 UDP port: %s, want %s", candidate, port)
+		}
+	})
 	add("WebRTCFilterInterfaces", func(t *scenario) {
 		ifaces, err := net.Interfaces()
 		must(t, err)
