@@ -26,6 +26,12 @@ func Init() {
 			DevicePrivate string   `yaml:"device_private"`
 			CategoryID    string   `yaml:"category_id"`
 			Pairings      []string `yaml:"pairings"`
+			Talk          struct {
+				Stream string `yaml:"stream"` // stream that receives Talk audio (Opus) from Apple Home
+				URL    string `yaml:"url"`    // optional POST on talk start, e.g. main go2rtc /api/streams?dst=...&src=...
+			} `yaml:"talk"`
+			Motion   bool `yaml:"motion"`   // add a Motion Sensor, set via POST /api/homekit/event
+			Doorbell bool `yaml:"doorbell"` // add a Doorbell, pressed via POST /api/homekit/event
 		} `yaml:"homekit"`
 	}
 	app.LoadConfig(&cfg)
@@ -36,6 +42,7 @@ func Init() {
 
 	api.HandleFunc("api/homekit", apiHomekit)
 	api.HandleFunc("api/homekit/accessories", apiHomekitAccessories)
+	api.HandleFunc("api/homekit/event", apiHomekitEvent)
 	api.HandleFunc("api/discovery/homekit", apiDiscovery)
 
 	if cfg.Mod == nil {
@@ -84,7 +91,7 @@ func Init() {
 			Name: name,
 			Port: uint16(api.Port),
 			Info: map[string]string{
-				hap.TXTConfigNumber: "1",
+				hap.TXTConfigNumber: configNumber(conf.Talk.Stream != "", conf.Motion, conf.Doorbell),
 				hap.TXTFeatureFlags: "0",
 				hap.TXTDeviceID:     deviceID,
 				hap.TXTModel:        app.UserAgent,
@@ -105,6 +112,16 @@ func Init() {
 		} else {
 			// 2. Act as basic HomeKit camera
 			srv.accessory = camera.NewAccessory("AlexxIT", "go2rtc", name, "-", app.Version)
+			if conf.Talk.Stream != "" {
+				camera.AddSpeaker(srv.accessory)
+				srv.talk = newTalkRelay(id, conf.Talk.Stream, conf.Talk.URL)
+			}
+			if conf.Motion {
+				camera.AddMotionSensor(srv.accessory)
+			}
+			if conf.Doorbell {
+				camera.AddDoorbell(srv.accessory)
+			}
 		}
 
 		host := srv.mdns.Host(mdns.ServiceHAP)
