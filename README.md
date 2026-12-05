@@ -20,21 +20,22 @@
   </a>
 </p>
 
-Ultimate camera streaming application with support for dozens formats and protocols.
+Ultimate camera streaming application and universal low-latency media gateway.
 
-- zero-dependency [small app](#go2rtc-binary) for all OS (Windows, macOS, Linux, FreeBSD)
-- zero-delay for many [supported protocols](#codecs-madness) (lowest possible streaming latency)
-- [streaming input](#streaming-input) from dozens formats and protocols
-- [streaming output](#streaming-output) in all popular formats
-- [streaming ingest](#streaming-ingest) in a number of popular formats
-- [publish](#publish-stream) any source to popular streaming services (YouTube, Telegram)
-- on-the-fly transcoding only if necessary via [FFmpeg](internal/ffmpeg/README.md)
-- [two-way audio](#two-way-audio) support for many formats
-- [streaming audio](#stream-to-camera) to all cameras with [two-way audio](#two-way-audio) support
-- mixing tracks from different sources to single stream
-- [auto-match](www/README.md#javascript-api) client-supported streaming formats and codecs
-- [streaming stats](#streaming-stats) for all active connections
-- can be [integrated to any project](#projects-using-go2rtc) or be used as [standalone app](#go2rtc-binary)
+**Any source. Any protocol. Any client.**
+
+- lightweight [standalone binary](#go2rtc-binary) with no external dependencies for Windows, macOS, Linux and FreeBSD
+- ultra-low-latency streaming across many [formats and protocols](#streaming-output)
+- [streaming input](#streaming-input), [output](#streaming-output) and [ingest](#streaming-ingest)
+- on-demand streaming and source sharing between multiple consumers
+- combining tracks from multiple sources into a single stream
+- automatic [codec negotiation](#codecs-negotiation) and streaming format selection based on client capabilities
+- on-demand transcoding via [FFmpeg](internal/ffmpeg/README.md), including hardware acceleration
+- [built-in audio transcoding](#built-in-transcoding) without FFmpeg
+- [two-way audio](#two-way-audio) and [streaming audio to cameras](#stream-to-camera)
+- [publishing streams](#publish-stream) to streaming services (YouTube, Telegram)
+- [streaming statistics](#streaming-stats) for active connections
+- [HTTP and WebSocket APIs](internal/api/README.md) for [integration with other applications](#projects-using-go2rtc)
 
 #### Inspired by
 
