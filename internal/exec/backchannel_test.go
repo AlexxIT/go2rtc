@@ -14,6 +14,8 @@ import (
 )
 
 func TestExecBackchannelExitError(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	prod, err := handleBackchannel("exec:test", []string{exe, "-test.run=^TestBackchannelHelperProcess$", "--", "exit-error"}, url.Values{"format": {"pcm"}, "timeout": {"-1"}})
@@ -34,6 +36,8 @@ func TestExecBackchannelExitError(t *testing.T) {
 }
 
 func TestExecBackchannelFormats(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -53,6 +57,8 @@ func TestExecBackchannelFormats(t *testing.T) {
 		{"explicit raw", url.Values{"format": {"pcm"}}, "pcm", core.Codec{Name: core.CodecPCML, ClockRate: 16000}, "raw"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			prod, err := handleBackchannel("exec:test", []string{exe, "-test.run=^TestBackchannelHelperProcess$", "--", tc.mode}, tc.query)
 			require.NoError(t, err)
 			p := prod.(*pcm.Backchannel)

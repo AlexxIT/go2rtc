@@ -68,6 +68,8 @@ func TestIOTimeout(t *testing.T) {
 }
 
 func TestPipeProbeTimeout(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -89,6 +91,8 @@ func TestPipeProbeTimeout(t *testing.T) {
 }
 
 func TestPipeProbeError(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -104,6 +108,8 @@ func TestPipeProbeError(t *testing.T) {
 }
 
 func TestPipeProducerEOF(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -111,6 +117,8 @@ func TestPipeProducerEOF(t *testing.T) {
 	// before returning to streams, even if Stop has not been called yet.
 	for _, timeout := range []string{"0", "-1"} {
 		t.Run(timeout, func(t *testing.T) {
+			t.Parallel()
+
 			source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- eof#starttimeout=%s`, exe, timeout)
 			prod, err := execHandle(source)
 			require.NoError(t, err)
@@ -129,6 +137,8 @@ func TestPipeProducerEOF(t *testing.T) {
 }
 
 func TestPipeProducerExitError(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -143,6 +153,8 @@ func TestPipeProducerExitError(t *testing.T) {
 }
 
 func TestPipeProducerStop(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -189,6 +201,8 @@ func TestPipeProducerStop(t *testing.T) {
 // The streaming timeout starts on the first blocking read, not during
 // probing or while the producer is waiting for its first consumer.
 func TestPipeProducerReadTimeout(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -220,6 +234,8 @@ func TestPipeProducerReadTimeout(t *testing.T) {
 // Several successful reads can span more than one timeout period. Each
 // read must get a fresh deadline instead of reusing the first one.
 func TestPipeReaderRefresh(t *testing.T) {
+	t.Parallel()
+
 	process, err := exec.Start([]string{os.Args[0], "-test.run=^TestPipeHelperProcess$", "--", "paced"}, exec.Options{
 		Stdout: true, KillSignal: os.Kill,
 	})
