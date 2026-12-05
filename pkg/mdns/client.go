@@ -97,6 +97,13 @@ func BasicDiscovery(service string, onentry func(*ServiceEntry) bool) error {
 
 // Discovery - better discovery version. Works well with multiple interfaces.
 func Discovery(service string, onentry func(*ServiceEntry) bool) error {
+	return discoveryContext(context.Background(), service, onentry)
+}
+
+func discoveryContext(ctx context.Context, service string, onentry func(*ServiceEntry) bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	b := Browser{
 		Service:     service,
 		Addr:        MulticastAddr,
@@ -109,12 +116,25 @@ func Discovery(service string, onentry func(*ServiceEntry) bool) error {
 	}
 
 	defer b.Close()
+	stop := context.AfterFunc(ctx, func() { _ = b.Close() })
+	defer stop()
 
-	return b.Browse(onentry)
+	err := b.Browse(onentry)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 // Query - direct Discovery request on device IP-address. Works even over VPN.
 func Query(host, service string) (entry *ServiceEntry, err error) {
+	return queryContext(context.Background(), host, service)
+}
+
+func queryContext(ctx context.Context, host, service string) (entry *ServiceEntry, err error) {
+	if err = ctx.Err(); err != nil {
+		return
+	}
 	conn, err := net.ListenPacket("udp4", ":0") // shouldn't use ":5353"
 	if err != nil {
 		return
@@ -133,11 +153,16 @@ func Query(host, service string) (entry *ServiceEntry, err error) {
 	}
 
 	defer br.Close()
+	stop := context.AfterFunc(ctx, func() { _ = br.Close() })
+	defer stop()
 
 	err = br.Browse(func(en *ServiceEntry) bool {
 		entry = en
 		return en.Complete()
 	})
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
 
 	return
 }
@@ -145,12 +170,19 @@ func Query(host, service string) (entry *ServiceEntry, err error) {
 // QueryOrDiscovery - useful if we know previous device host and want
 // to update port or any other information. Will work even over VPN.
 func QueryOrDiscovery(host, service string, onentry func(*ServiceEntry) bool) error {
-	entry, _ := Query(host, service)
+	return QueryOrDiscoveryContext(context.Background(), host, service, onentry)
+}
+
+func QueryOrDiscoveryContext(ctx context.Context, host, service string, onentry func(*ServiceEntry) bool) error {
+	entry, _ := queryContext(ctx, host, service)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if entry != nil && onentry(entry) {
 		return nil
 	}
 
-	return Discovery(service, onentry)
+	return discoveryContext(ctx, service, onentry)
 }
 
 type Browser struct {

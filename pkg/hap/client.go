@@ -3,6 +3,7 @@ package hap
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,10 @@ type Client struct {
 }
 
 func Dial(rawURL string) (*Client, error) {
+	return DialContext(context.Background(), rawURL)
+}
+
+func DialContext(ctx context.Context, rawURL string) (*Client, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
@@ -60,7 +65,8 @@ func Dial(rawURL string) (*Client, error) {
 		ClientPrivate: DecodeKey(query.Get("client_private")),
 	}
 
-	if err = c.Dial(); err != nil {
+	if err = c.dial(ctx); err != nil {
+		_ = c.Close()
 		return nil, err
 	}
 
@@ -86,23 +92,42 @@ func (c *Client) DeviceHost() string {
 }
 
 func (c *Client) Dial() (err error) {
+	return c.dial(context.Background())
+}
+
+func (c *Client) dial(ctx context.Context) (err error) {
+	if err = ctx.Err(); err != nil {
+		return
+	}
 	if len(c.ClientID) == 0 || len(c.ClientPrivate) == 0 {
 		return errors.New("hap: can't dial witout client_id or client_private")
 	}
 
 	// update device address (host and/or port) before dial
-	_ = mdns.QueryOrDiscovery(c.DeviceHost(), mdns.ServiceHAP, func(entry *mdns.ServiceEntry) bool {
+	_ = mdns.QueryOrDiscoveryContext(ctx, c.DeviceHost(), mdns.ServiceHAP, func(entry *mdns.ServiceEntry) bool {
 		if entry.Complete() && entry.Info["id"] == c.DeviceID {
 			c.DeviceAddress = entry.Addr()
 			return true
 		}
 		return false
 	})
-
-	// TODO: close conn on error
-	if c.Conn, err = net.DialTimeout("tcp", c.DeviceAddress, ConnDialTimeout); err != nil {
+	if err = ctx.Err(); err != nil {
 		return
 	}
+
+	// TODO: close conn on error
+	dialer := net.Dialer{Timeout: ConnDialTimeout}
+	raw, err := dialer.DialContext(ctx, "tcp", c.DeviceAddress)
+	if err != nil {
+		return
+	}
+	c.Conn = raw
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	defer stop()
+	if err = c.Conn.SetDeadline(time.Now().Add(ConnDeadline)); err != nil {
+		return
+	}
+	defer func() { _ = c.Conn.SetDeadline(time.Time{}) }()
 
 	c.reader = bufio.NewReader(c.Conn)
 
@@ -229,7 +254,7 @@ func (c *Client) Dial() (err error) {
 	// new reader for new conn
 	c.reader = bufio.NewReader(c.Conn)
 
-	return
+	return ctx.Err()
 }
 
 func (c *Client) Close() error {
