@@ -1,28 +1,24 @@
-<h1 align="center">
-  <a href="https://github.com/AlexxIT/go2rtc">
-    <img src="./website/images/logo.gif" alt="go2rtc - GitHub">
-  </a>
-</h1>
 <p align="center">
-  <a href="https://github.com/AlexxIT/go2rtc/stargazers" target="_blank">
-    <img style="display: inline" src="https://img.shields.io/github/stars/AlexxIT/go2rtc?style=flat-square&logo=github" alt="go2rtc - GitHub Stars">
-  </a>
-  <a href="https://hub.docker.com/r/alexxit/go2rtc" target="_blank">
-    <img style="display: inline" src="https://img.shields.io/docker/pulls/alexxit/go2rtc?style=flat-square&logo=docker&logoColor=white&label=pulls" alt="go2rtc - Docker Pulls">
-  </a>
-  <a href="https://github.com/AlexxIT/go2rtc/releases" target="_blank">
-    <img style="display: inline" src="https://img.shields.io/github/downloads/AlexxIT/go2rtc/total?color=blue&style=flat-square&logo=github" alt="go2rtc - GitHub Downloads">
-  </a>
-</p>
-<p align="center">
-  <a href="https://trendshift.io/repositories/4628" target="_blank">
-    <img src="https://trendshift.io/api/badge/repositories/4628" alt="go2rtc - Trendshift"/>
-  </a>
+  <a href="https://github.com/AlexxIT/go2rtc"><img src="./website/images/logo.gif" width="600" alt="go2rtc"></a>
 </p>
 
-Ultimate camera streaming application and universal low-latency media gateway.
+<p align="center">
+  <a href="https://github.com/AlexxIT/go2rtc/stargazers"><img style="display: inline" src="https://img.shields.io/github/stars/AlexxIT/go2rtc?style=flat-square&logo=github" alt="GitHub Stars"></a>
+  <a href="https://hub.docker.com/r/alexxit/go2rtc"><img style="display: inline" src="https://img.shields.io/docker/pulls/alexxit/go2rtc?style=flat-square&logo=docker&logoColor=white&label=pulls" alt="Docker Pulls"></a>
+  <a href="https://github.com/AlexxIT/go2rtc/releases"><img style="display: inline" src="https://img.shields.io/github/downloads/AlexxIT/go2rtc/total?color=blue&style=flat-square&logo=github" alt="GitHub Downloads"></a>
+</p>
 
-**Any source. Any protocol. Any client.**
+<p align="center">
+  <a href="https://trendshift.io/repositories/4628"><img src="https://trendshift.io/api/badge/repositories/4628" width="250" alt="Trendshift"></a>
+</p>
+
+<p align="center">
+  Ultimate camera streaming application and universal low-latency media gateway.
+</p>
+
+<p align="center">
+  <strong>Any source. Any protocol. Any client.</strong>
+</p>
 
 - lightweight [standalone binary](#go2rtc-binary) with no external dependencies for Windows, macOS, Linux and FreeBSD
 - ultra-low-latency streaming across many [formats and protocols](#streaming-output)
@@ -37,15 +33,15 @@ Ultimate camera streaming application and universal low-latency media gateway.
 - [streaming statistics](#streaming-stats) for active connections
 - [HTTP and WebSocket APIs](internal/api/README.md) for [integration with other applications](#projects-using-go2rtc)
 
-#### Inspired by
+## Inspired by
 
-- series of streaming projects from [@deepch](https://github.com/deepch)
-- [webrtc](https://github.com/pion/webrtc) go library and whole [@pion](https://github.com/pion) team
-- [rtsp-simple-server](https://github.com/aler9/rtsp-simple-server) idea from [@aler9](https://github.com/aler9)
-- [GStreamer](https://gstreamer.freedesktop.org/) framework pipeline idea
-- [MediaSoup](https://mediasoup.org/) framework routing idea
-- HomeKit Accessory Protocol from [@brutella](https://github.com/brutella/hap)
-- creator of the project's logo [@v_novoseltsev](https://www.instagram.com/v_novoseltsev)
+- Streaming projects by [@deepch](https://github.com/deepch)
+- [Pion WebRTC](https://github.com/pion/webrtc) and the [@pion](https://github.com/pion) team
+- [rtsp-simple-server](https://github.com/aler9/rtsp-simple-server) by [@aler9](https://github.com/aler9)
+- [GStreamer](https://gstreamer.freedesktop.org/) for the pipeline concept
+- [mediasoup](https://mediasoup.org/) for the media routing concept
+- [HomeKit Accessory Protocol](https://github.com/brutella/hap) by [@brutella](https://github.com/brutella)
+- [@v_novoseltsev](https://www.instagram.com/v_novoseltsev) for the project's logo
 
 <br>
 <details>
@@ -74,6 +70,7 @@ Ultimate camera streaming application and universal low-latency media gateway.
   - [Codecs negotiation](#codecs-negotiation)
 - [Security](#security)
 - [Projects using go2rtc](#projects-using-go2rtc)
+  - [Packages and distributions](#packages-and-distributions)
 - [Camera experience](#camera-experience)
 - [Tips](#tips)
 
@@ -211,6 +208,8 @@ See the [module overview](internal/README.md) for supported formats, protocols a
 
 ### Streaming input
 
+<a name="public-protocols"></a>
+
 #### Standard protocols
 
 - [`onvif`](internal/onvif/README.md#onvif-client) - Camera discovery and RTSP stream access via ONVIF.
@@ -218,6 +217,8 @@ See the [module overview](internal/README.md) for supported formats, protocols a
 - [`rtsp`](internal/rtsp/README.md#rtsp-client) - Real-Time Streaming Protocol widely used by IP cameras.
 - [`webrtc`](internal/webrtc/README.md#webrtc-client) - Low-latency, browser-compatible media streaming.
 - [`webtorrent`](internal/webtorrent/README.md) - Stream from another go2rtc via [WebTorrent](https://en.wikipedia.org/wiki/WebTorrent) protocol.
+
+<a name="private-protocols"></a>
 
 #### Vendor integrations
 
@@ -241,10 +242,14 @@ See the [module overview](internal/README.md) for supported formats, protocols a
 - [`xiaomi`](internal/xiaomi/README.md) - [Xiaomi Mi Home](https://home.mi.com/) ecosystem cameras with two-way audio support.
 - [`yandex`](internal/yandex/README.md) - Yandex IP cameras.
 
+<a name="devices"></a>
+
 #### Local devices
 
 - [`alsa`](internal/alsa/README.md) - Audio capture from local Linux devices via ALSA.
 - [`v4l2`](internal/v4l2/README.md) - Video capture from local Linux devices via Video4Linux.
+
+<a name="files"></a>
 
 #### Media formats
 
@@ -260,12 +265,16 @@ See the [module overview](internal/README.md) for supported formats, protocols a
 - [`wav`](internal/http/README.md#tcp) - Waveform audio format.
 - [`yuv4mpegpipe`](internal/http/README.md#tcp) - Raw YUV frames with YUV4MPEG headers.
 
+<a name="scripts"></a>
+
 #### External applications and scripts
 
 - [`echo`](internal/echo/README.md) - Resolve dynamic source URLs using external scripts.
 - [`exec`](internal/exec/README.md) - Receive media from external applications (FFmpeg, GStreamer, rpicam, etc.).
 - [`expr`](internal/expr/README.md) - Resolve dynamic source URLs using the [Expr](https://github.com/expr-lang/expr) language.
 - [`ffmpeg`](internal/ffmpeg/README.md) - Use FFmpeg for files, streams, devices and hardware-accelerated transcoding.
+
+<a name="webrtc"></a>
 
 #### WebRTC-based sources
 
@@ -551,7 +560,7 @@ The `/api/streams` endpoint can modify and delete streams; `api.allow_paths` doe
 - [EufyP2PStream](https://github.com/oischinger/eufyp2pstream) - P2P streaming from Eufy cameras
 - [MMM-go2rtc](https://github.com/Anonym-tsk/MMM-go2rtc) - camera streaming module for MagicMirror²
 
-**Packages and distributions**
+### Packages and distributions
 
 - [Alpine Linux](https://pkgs.alpinelinux.org/packages?name=go2rtc) - community package
 - [Arch Linux](https://aur.archlinux.org/packages/go2rtc) - AUR package
@@ -567,21 +576,17 @@ The `/api/streams` endpoint can modify and delete streams; `api.allow_paths` doe
 
 ## Camera experience
 
-- [Dahua](https://www.dahuasecurity.com/) - reference implementation streaming protocols, a lot of settings, high stream quality, multiple streaming clients
-- [EZVIZ](https://www.ezviz.com/) - awful RTSP protocol implementation, many bugs in SDP
-- [Hikvision](https://www.hikvision.com/) - a lot of proprietary streaming technologies
-- [Reolink](https://reolink.com/) - some models have an awful, unusable RTSP implementation and not the best RTMP alternative (I recommend that you contact Reolink support for new firmware), few settings
-- [Sonoff](https://sonoff.tech/) - very low stream quality, no settings, not the best protocol implementation
-- [TP-Link](https://www.tp-link.com/) - few streaming clients, packet loss?
-- Cheap noname cameras, Wyze Cams, Xiaomi cameras with hacks (usually have `/live/ch00_1` in RTSP URL) - awful but usable RTSP protocol implementation, low stream quality, few settings, packet loss?
+Compatibility depends on the camera model and firmware version. These are general observations from experience with supported devices:
+
+- [Dahua](https://www.dahuasecurity.com/) - good protocol compatibility, extensive stream settings and support for multiple clients
+- [EZVIZ](https://www.ezviz.com/) - RTSP and SDP compatibility issues on some models
+- [Hikvision](https://www.hikvision.com/) - extensive use of proprietary streaming protocols
+- [Reolink](https://reolink.com/) - RTSP and RTMP compatibility issues on some models and firmware versions
+- [Sonoff](https://sonoff.tech/) - limited stream quality and configuration options on some models
+- [TP-Link](https://www.tp-link.com/) - limited concurrent streaming connections on some models
+- Generic IP cameras and cameras with unofficial firmware - RTSP compatibility and stream quality vary significantly
 
 ## Tips
 
-**Using apps for low RTSP delay**
-
-- `ffplay -fflags nobuffer -flags low_delay "rtsp://192.168.1.123:8554/camera1"`
-- VLC > Preferences > Input / Codecs > Default Caching Level: Lowest Latency
-
-**Snapshots to Telegram**
-
-[read more](https://github.com/AlexxIT/go2rtc/wiki/Snapshot-to-Telegram)
+- [Low-latency RTSP playback](internal/rtsp/README.md#low-latency-playback)
+- [Snapshots to Telegram](internal/mp4/README.md#snapshot-to-telegram)

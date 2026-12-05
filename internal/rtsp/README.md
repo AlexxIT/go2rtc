@@ -89,6 +89,11 @@ By default go2rtc provide RTSP-stream with only one first video and only one fir
 
 Read more about [codecs filters](../../README.md#codecs-filters).
 
+### Low-latency playback
+
+- FFplay: `ffplay -fflags nobuffer -flags low_delay "rtsp://192.168.1.123:8554/camera1"`
+- VLC: reduce network caching in Preferences > Input / Codecs.
+
 ## Streaming ingest
 
 ```shell
