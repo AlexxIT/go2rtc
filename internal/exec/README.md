@@ -40,6 +40,20 @@ streams:
   canon: exec:gphoto2 --capture-movie --stdout#killsignal=2#killtimeout=5
 ```
 
+## Logging
+
+```yaml
+log:
+  exec: trace
+```
+
+- `debug` - command arguments and startup time
+- `trace` - also logs the application's stderr output as it is received
+
+By default, the exec module inherits `log.level` (`info` by default). The last 4 KiB of stderr are retained regardless of the log level and can be included in error messages.
+
+The application's own verbosity is controlled by its command-line arguments. For `ffmpeg:` sources, see [FFmpeg logging](../ffmpeg/README.md#logging).
+
 ## Backchannel
 
 WAV sends a streaming header with the negotiated audio codec, sample rate and channel count, followed by the audio payload. No input sample rate or raw codec needs to be specified in FFplay. The default supports mono PCML, PCMA and PCMU at common sample rates. Use `#audio=s16le/22050` to request a specific WAV format.

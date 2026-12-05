@@ -62,3 +62,20 @@ ffmpeg:
 Read more about [hardware acceleration](hardware/README.md).
 
 **PS.** It is recommended to check the available hardware in the WebUI add page.
+
+## Logging
+
+FFmpeg and go2rtc have separate log levels. To troubleshoot FFmpeg sources:
+
+```yaml
+log:
+  ffmpeg: debug
+  exec: trace
+```
+
+- `log.ffmpeg` - sets the FFmpeg `-v` (loglevel) argument for `ffmpeg:` sources and the go2rtc FFmpeg module log level. The default FFmpeg log level is `error`. Use `warn` for warnings, `info` for stream and codec information, or `debug` / `trace` for more details.
+- `log.exec` - set to `debug` to see the generated command arguments and startup time, or `trace` to also see FFmpeg stderr output in the go2rtc log.
+
+Even without `exec: trace`, the last 4 KiB of stderr are retained for error diagnostics. For sources using `exec:ffmpeg` directly, set FFmpeg's log level in the command itself (e.g. `-v debug`).
+
+See also [Exec logging](../exec/README.md#logging).
