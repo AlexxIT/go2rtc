@@ -519,28 +519,31 @@ PS. Additionally, WebRTC will try to use the 8555 UDP port to transmit encrypted
 
 ## Projects using go2rtc
 
-- [Home Assistant](https://www.home-assistant.io/) [2024.11+](https://www.home-assistant.io/integrations/go2rtc/) - top open-source smart home project
-- [Frigate](https://frigate.video/) [0.12+](https://docs.frigate.video/guides/configuring_go2rtc/) - open-source NVR built around real-time AI object detection
-- [camera.ui](https://www.cameraui.com/) - The modern, local-first platform for professional video surveillance.
-- [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) - custom card for Home Assistant
-- [OpenIPC](https://github.com/OpenIPC/firmware/tree/master/general/package/go2rtc) - alternative IP camera firmware from an open community
+- [Home Assistant](https://www.home-assistant.io/) [2024.11+](https://www.home-assistant.io/integrations/go2rtc/) - open-source home automation platform
+- [Frigate](https://frigate.video/) [0.12+](https://docs.frigate.video/guides/configuring_go2rtc/) - open-source NVR with real-time AI object detection
+- [camera.ui](https://www.cameraui.com/) - local-first video surveillance platform
+- [OpenIPC](https://github.com/OpenIPC/firmware/tree/master/general/package/go2rtc) - open-source IP camera firmware
+- [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) - custom camera card for Home Assistant
 - [wz_mini_hacks](https://github.com/gtxaspec/wz_mini_hacks) - custom firmware for Wyze cameras
-- [EufyP2PStream](https://github.com/oischinger/eufyp2pstream) - a small project that provides a video/audio stream from Eufy cameras that don't directly support RTSP
-- [ioBroker.euSec](https://github.com/bropat/ioBroker.eusec) - [ioBroker](https://www.iobroker.net/) adapter for controlling Eufy security devices
-- [MMM-go2rtc](https://github.com/Anonym-tsk/MMM-go2rtc) - MagicMirror² module
 - [ring-mqtt](https://github.com/tsightler/ring-mqtt) - Ring-to-MQTT bridge
-- [lightNVR](https://github.com/opensensor/lightNVR)
+- [lightNVR](https://github.com/opensensor/lightNVR) - lightweight open-source NVR
+- [ioBroker.euSec](https://github.com/iobroker-community-adapters/ioBroker.eusec) - [ioBroker](https://www.iobroker.net/) adapter for Eufy security devices
+- [EufyP2PStream](https://github.com/oischinger/eufyp2pstream) - P2P streaming from Eufy cameras
+- [MMM-go2rtc](https://github.com/Anonym-tsk/MMM-go2rtc) - camera streaming module for MagicMirror²
 
-**Distributions**
+**Packages and distributions**
 
-- [Alpine Linux](https://pkgs.alpinelinux.org/packages?name=go2rtc)
-- [Arch User Repository](https://linux-packages.com/aur/package/go2rtc)
-- [Gentoo](https://github.com/inode64/inode64-overlay/tree/main/media-video/go2rtc)
-- [NixOS](https://search.nixos.org/packages?query=go2rtc)
-- [Proxmox Helper Scripts](https://github.com/community-scripts/ProxmoxVE/)
-- [QNAP](https://www.myqnap.org/product/go2rtc/)
-- [Synology NAS](https://synocommunity.com/package/go2rtc)
-- [Unraid](https://unraid.net/community/apps?q=go2rtc)
+- [Alpine Linux](https://pkgs.alpinelinux.org/packages?name=go2rtc) - community package
+- [Arch Linux](https://aur.archlinux.org/packages/go2rtc) - AUR package
+- [Entware](https://github.com/Entware/entware-go/tree/master/go2rtc) - package for embedded devices
+- [Gentoo](https://gpo.zugaina.org/media-video/go2rtc) - Portage overlay package
+- [NixOS](https://search.nixos.org/packages?query=go2rtc) - Nixpkgs package
+- [OpenWrt](https://github.com/openwrt/packages/tree/master/multimedia/go2rtc) - router firmware package
+- [Proxmox VE](https://community-scripts.org/scripts/go2rtc) - community LXC installer
+- [QNAP](https://www.myqnap.org/product/go2rtc/) - MyQNAP package
+- [Synology NAS](https://synocommunity.com/package/go2rtc) - SynoCommunity package
+- [Unraid](https://ca.unraid.net/apps/go2rtc-1tfnm200v6egoc) - community Docker template
+- [Xlings](https://index.xlings.org/packages/go2rtc/) - cross-platform package
 
 ## Camera experience
 
