@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/pion/webrtc/v4"
 	"github.com/stretchr/testify/require"
 )
 
@@ -126,4 +127,34 @@ func TestGetTrackConcurrent(t *testing.T) {
 			require.Same(t, conn.Receivers[0], track)
 		}
 	}
+}
+
+func TestStopWhileGetTrack(t *testing.T) {
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	require.NoError(t, err)
+
+	conn := NewConn(pc)
+	conn.Mode = core.ModeActiveProducer
+
+	// new media for every call, so every GetTrack appends a new receiver
+	getTrack := func() {
+		media := &core.Media{Kind: core.KindVideo, Direction: core.DirectionRecvonly}
+		_, _ = conn.GetTrack(media, &core.Codec{Name: core.CodecH264})
+	}
+	getTrack()
+
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		getTrack()
+		close(started)
+		for i := 0; i < 2000; i++ {
+			getTrack()
+		}
+	}()
+
+	<-started
+	require.NoError(t, conn.Stop())
+	<-done
 }
