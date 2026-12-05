@@ -15,6 +15,8 @@ import (
 // Verify that supervised exits clean up descendants, including when the
 // initial signal is ignored, absent or invalid.
 func TestLinuxGroupCleanup(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range []struct {
 		name    string
 		signal  os.Signal
@@ -33,6 +35,8 @@ func TestLinuxGroupCleanup(t *testing.T) {
 			script = "sleep 60 & echo $!; exit 0"
 		}
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			p, err := Start([]string{"sh", "-c", script}, Options{Stdout: true, KillSignal: test.signal, KillTimeout: test.grace})
 			if err != nil {
 				t.Fatal(err)
@@ -79,6 +83,8 @@ func TestLinuxGroupCleanup(t *testing.T) {
 }
 
 func TestLinuxNoEscalation(t *testing.T) {
+	t.Parallel()
+
 	// Exit on the soft signal without escalation.
 	p, err := Start([]string{"sh", "-c", "trap 'echo stopped >&2; exit 0' TERM; echo ready; while :; do sleep 1; done"}, Options{
 		Stdout: true, KillSignal: syscall.SIGTERM, KillTimeout: 0,
