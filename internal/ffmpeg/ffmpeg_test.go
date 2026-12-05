@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"maps"
 	"net/url"
 	"runtime"
 	"strings"
@@ -41,7 +42,7 @@ func TestParseArgsFile(t *testing.T) {
 		{
 			name:   "[FILE] video will be output for MJPEG to pipe, audio will be skipped",
 			source: "/media/bbb.mp4#video=mjpeg",
-			expect: `ffmpeg -hide_banner -re -i /media/bbb.mp4 -c:v mjpeg -an -f mjpeg -`,
+			expect: `ffmpeg -hide_banner -re -i /media/bbb.mp4 -c:v mjpeg -an -f nut -write_index 0 -`,
 		},
 		{
 			name:   "https://github.com/AlexxIT/go2rtc/issues/509",
@@ -155,12 +156,12 @@ func TestParseArgsAudio(t *testing.T) {
 		{
 			name:   "[AUDIO] audio will be transcoded to AAC, video will be skipped",
 			source: "rtsp://example.com#audio=aac",
-			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a aac -vn -f adts -`,
+			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a aac -vn -f nut -write_index 0 -`,
 		},
 		{
 			name:   "[AUDIO] audio will be transcoded to AAC/16000, video will be skipped",
 			source: "rtsp://example.com#audio=aac/16000",
-			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a aac -ar:a 16000 -ac:a 1 -vn -f adts -`,
+			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a aac -ar:a 16000 -ac:a 1 -vn -f nut -write_index 0 -`,
 		},
 		{
 			name:   "[AUDIO] audio will be transcoded to OPUS, video will be skipped",
@@ -170,32 +171,32 @@ func TestParseArgsAudio(t *testing.T) {
 		{
 			name:   "[AUDIO] audio will be transcoded to PCMU, video will be skipped",
 			source: "rtsp://example.com#audio=pcmu",
-			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_mulaw -ar:a 8000 -ac:a 1 -vn -f wav -`,
+			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_mulaw -ar:a 8000 -ac:a 1 -vn -f nut -write_index 0 -`,
 		},
 		{
 			name:   "[AUDIO] audio will be transcoded to PCMU/16000, video will be skipped",
 			source: "rtsp://example.com#audio=pcmu/16000",
-			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_mulaw -ar:a 16000 -ac:a 1 -vn -f wav -`,
+			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_mulaw -ar:a 16000 -ac:a 1 -vn -f nut -write_index 0 -`,
 		},
 		{
 			name:   "[AUDIO] audio will be transcoded to PCMU/48000, video will be skipped",
 			source: "rtsp://example.com#audio=pcmu/48000",
-			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_mulaw -ar:a 48000 -ac:a 1 -vn -f wav -`,
+			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_mulaw -ar:a 48000 -ac:a 1 -vn -f nut -write_index 0 -`,
 		},
 		{
 			name:   "[AUDIO] audio will be transcoded to PCMA, video will be skipped",
 			source: "rtsp://example.com#audio=pcma",
-			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_alaw -ar:a 8000 -ac:a 1 -vn -f wav -`,
+			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_alaw -ar:a 8000 -ac:a 1 -vn -f nut -write_index 0 -`,
 		},
 		{
 			name:   "[AUDIO] audio will be transcoded to PCMA/16000, video will be skipped",
 			source: "rtsp://example.com#audio=pcma/16000",
-			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_alaw -ar:a 16000 -ac:a 1 -vn -f wav -`,
+			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_alaw -ar:a 16000 -ac:a 1 -vn -f nut -write_index 0 -`,
 		},
 		{
 			name:   "[AUDIO] audio will be transcoded to PCMA/48000, video will be skipped",
 			source: "rtsp://example.com#audio=pcma/48000",
-			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_alaw -ar:a 48000 -ac:a 1 -vn -f wav -`,
+			expect: `ffmpeg -hide_banner -allowed_media_types audio -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:a pcm_alaw -ar:a 48000 -ac:a 1 -vn -f nut -write_index 0 -`,
 		},
 	}
 	for _, test := range tests {
@@ -247,7 +248,7 @@ func TestParseArgsHwVaapi(t *testing.T) {
 		{
 			name:   "[FILE] video will be output for MJPEG to pipe, audio will be skipped",
 			source: "/media/bbb.mp4#video=mjpeg#hardware=vaapi",
-			expect: `ffmpeg -hide_banner -init_hw_device vaapi=vaapi0 -filter_hw_device vaapi0 -hwaccel vaapi -hwaccel_output_format vaapi -hwaccel_flags allow_profile_mismatch -re -i /media/bbb.mp4 -c:v mjpeg_vaapi -an -vf "format=vaapi|nv12,hwupload" -f mjpeg -`,
+			expect: `ffmpeg -hide_banner -init_hw_device vaapi=vaapi0 -filter_hw_device vaapi0 -hwaccel vaapi -hwaccel_output_format vaapi -hwaccel_flags allow_profile_mismatch -re -i /media/bbb.mp4 -c:v mjpeg_vaapi -an -vf "format=vaapi|nv12,hwupload" -f nut -write_index 0 -`,
 		},
 		{
 			name:   "[VIRTUAL] raw video with size 1920x1080 will be transcoded to H265",
@@ -344,7 +345,7 @@ func TestParseArgsHwDxva2(t *testing.T) {
 
 	// [FILE] video will be output for MJPEG to pipe, audio will be skipped
 	args = parseArgs("/media/bbb.mp4#video=mjpeg#hardware=dxva2")
-	require.Equal(t, `ffmpeg -hide_banner -hwaccel dxva2 -hwaccel_output_format dxva2_vld -re -i /media/bbb.mp4 -c:v mjpeg_qsv -an -vf "hwmap=derive_device=qsv,format=qsv" -f mjpeg -`, args.String())
+	require.Equal(t, `ffmpeg -hide_banner -hwaccel dxva2 -hwaccel_output_format dxva2_vld -re -i /media/bbb.mp4 -c:v mjpeg_qsv -an -vf "hwmap=derive_device=qsv,format=qsv" -f nut -write_index 0 -`, args.String())
 
 	// [VIRTUAL] raw video with size 1920x1080 will be transcoded to H265
 	args = parseArgs("virtual?video=testsrc2&size=1920x1080#video=h265#hardware=dxva2")
@@ -424,4 +425,41 @@ func TestVersion(t *testing.T) {
 			require.Equal(t, test.expect, args.String())
 		})
 	}
+}
+
+func TestParseArgsOutput(t *testing.T) {
+	original := defaults
+	defaults = maps.Clone(defaults)
+	t.Cleanup(func() { defaults = original })
+
+	defaults["output/test"] = "-f mpegts -"
+	defaults["test"] = "-f flv -"
+	defaults["legacy"] = "-f mpegts -"
+
+	for _, tc := range []struct {
+		name   string
+		params string
+		want   string
+	}{
+		{"default", "", "-f nut -write_index 0 -"},
+		{"empty", "#output=", "-f nut -write_index 0 -"},
+		{"RTSP", "#output=rtsp", "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}"},
+		{"MJPEG", "#video=mjpeg#output=mjpeg", "-f mjpeg -"},
+		{"RAW", "#video=raw/yuv420p#output=raw", "-f yuv4mpegpipe -"},
+		{"AAC", "#audio=aac#output=aac", "-f adts -"},
+		{"WAV", "#audio=pcma#output=wav", "-f wav -"},
+		{"custom template", "#output=test", "-f mpegts -"},
+		{"legacy template", "#output=legacy", "-f mpegts -"},
+		{"raw arguments", "#output=-f mpegts -", "-f mpegts -"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := parseArgs("/media/bbb.mp4" + tc.params)
+			require.Equal(t, tc.want, args.Output)
+			require.True(t, strings.HasSuffix(args.String(), " "+tc.want), args.String())
+		})
+	}
+
+	defaults["output"] = "-f mpegts -"
+	require.Equal(t, "-f mpegts -", parseArgs("/media/bbb.mp4").Output)
+	require.Equal(t, "-f mjpeg -", parseArgs("/media/bbb.mp4#video=mjpeg#output=mjpeg").Output)
 }
