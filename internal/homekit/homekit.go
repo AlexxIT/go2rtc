@@ -135,14 +135,18 @@ func streamHandler(rawURL string) (core.Producer, error) {
 
 	rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
 	client, err := homekit.Dial(rawURL, srtp.Server)
-	if client != nil && rawQuery != "" {
+	if err != nil {
+		return nil, err
+	}
+	client.SessionStore = loadSessionStore()
+	if rawQuery != "" {
 		query := streams.ParseQuery(rawQuery)
 		client.MaxWidth = core.Atoi(query.Get("maxwidth"))
 		client.MaxHeight = core.Atoi(query.Get("maxheight"))
 		client.Bitrate = parseBitrate(query.Get("bitrate"))
 	}
 
-	return client, err
+	return client, nil
 }
 
 func resolve(host string) *server {
