@@ -4,7 +4,7 @@
 
 [`new in v1.3.0`](https://github.com/AlexxIT/go2rtc/releases/tag/v1.3.0)
 
-This source type supports four connection formats.
+This source type supports several connection formats.
 
 ### Creality
 
@@ -61,7 +61,7 @@ streams:
 
 ### WHEP
 
-[WebRTC/WHEP](https://datatracker.ietf.org/doc/draft-murillo-whep/) is replaced by [WebRTC/WISH](https://datatracker.ietf.org/doc/charter-ietf-wish/02/) standard for WebRTC video/audio viewers. But it may already be supported in some third-party software. It is supported in go2rtc.
+[WebRTC-HTTP Egress Protocol (WHEP)](https://datatracker.ietf.org/doc/draft-ietf-wish-whep/) defines HTTP-based signaling for receiving media streams over WebRTC. go2rtc supports WHEP as a stream source.
 
 ```yaml
 streams:
@@ -278,8 +278,8 @@ prevent those connections from working.
 
 ## Useful links
 
-- https://www.ietf.org/archive/id/draft-ietf-wish-whip-01.html
-- https://www.ietf.org/id/draft-murillo-whep-01.html
+- https://www.rfc-editor.org/rfc/rfc9725.html
+- https://datatracker.ietf.org/doc/draft-ietf-wish-whep/
 - https://github.com/Glimesh/broadcast-box/
 - https://github.com/obsproject/obs-studio/pull/7926
 - https://misi.github.io/webrtc-c0d3l4b/

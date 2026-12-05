@@ -201,77 +201,79 @@ See [configuration options](internal/app/README.md) and [security](#security) be
 
 ## Features
 
-A summary table of all modules and features can be found [here](internal/README.md).
+See the [module overview](internal/README.md) for supported formats, protocols and streaming directions.
 
 **Core modules**
 
-- [`app`](internal/app/README.md) - Reading [configs](internal/app/README.md) and setting up [logs](internal/app/README.md#log).
+- [`app`](internal/app/README.md) - Read [configuration](internal/app/README.md) and configure [logging](internal/app/README.md#log).
 - [`api`](internal/api/README.md) - Handle [HTTP](internal/api/README.md) and [WebSocket](internal/api/ws/README.md) API.
 - [`streams`](internal/streams/README.md) - Handle a list of streams.
 
 ### Streaming input
 
-#### public protocols
+#### Standard protocols
 
-- [`mpjpeg`](internal/mjpeg/README.md#mjpeg-client) - The legacy but still used [MJPEG](https://en.wikipedia.org/wiki/Motion_JPEG) protocol for real-time media transmission.
-- [`onvif`](internal/onvif/README.md#onvif-client) - A popular [ONVIF](https://en.wikipedia.org/wiki/ONVIF) protocol for receiving media in RTSP format.
-- [`rtmp`](internal/rtmp/README.md#rtmp-client) - The legacy but still used [RTMP](https://en.wikipedia.org/wiki/Real-Time_Messaging_Protocol) protocol for real-time media transmission.
-- [`rtsp`](internal/rtsp/README.md#rtsp-client) - The most common [RTSP](https://en.wikipedia.org/wiki/Real-Time_Streaming_Protocol) protocol for real-time media transmission.
-- [`webrtc`](internal/webrtc/README.md#webrtc-client) - [WebRTC](https://en.wikipedia.org/wiki/WebRTC) web-compatible protocol for real-time media transmission.
-- [`yuv4mpegpipe`](internal/http/README.md#tcp) - Raw [YUV](https://en.wikipedia.org/wiki/Y%E2%80%B2UV) frame stream with [YUV4MPEG](https://manned.org/yuv4mpeg) header.
+- [`onvif`](internal/onvif/README.md#onvif-client) - Camera discovery and RTSP stream access via ONVIF.
+- [`rtmp`](internal/rtmp/README.md#rtmp-client) - Real-Time Messaging Protocol for audio and video streaming.
+- [`rtsp`](internal/rtsp/README.md#rtsp-client) - Real-Time Streaming Protocol widely used by IP cameras.
+- [`webrtc`](internal/webrtc/README.md#webrtc-client) - Low-latency, browser-compatible media streaming.
+- [`webtorrent`](internal/webtorrent/README.md) - Stream from another go2rtc via [WebTorrent](https://en.wikipedia.org/wiki/WebTorrent) protocol.
 
-#### private protocols
+#### Vendor integrations
 
-- [`bubble`](internal/bubble/README.md) - Some NVR from [dvr163.com](http://help.dvr163.com/) and [eseecloud.com](http://www.eseecloud.com/).
+- [`bubble`](internal/bubble/README.md) - Some NVRs from [dvr163.com](http://help.dvr163.com/) and [eseecloud.com](http://www.eseecloud.com/).
 - [`doorbird`](internal/doorbird/README.md) - [Doorbird](https://www.doorbird.com/) devices with two-way audio.
 - [`dvrip`](internal/dvrip/README.md) - DVR-IP NVR, NetSurveillance, Sofia protocol (XMeye SDK).
-- [`eseecloud`](internal/eseecloud/README.md) - Some NVR from [dvr163.com](http://help.dvr163.com/) and [eseecloud.com](http://www.eseecloud.com/).
+- [`eseecloud`](internal/eseecloud/README.md) - Some NVRs from [dvr163.com](http://help.dvr163.com/) and [eseecloud.com](http://www.eseecloud.com/).
+- [`flussonic`](internal/flussonic/README.md) - Streams from Flussonic servers.
 - [`gopro`](internal/gopro/README.md) - [GoPro](https://gopro.com/) cameras, connected via USB or Wi-Fi.
 - [`hass`](internal/hass/README.md) - Import cameras from [Home Assistant](https://www.home-assistant.io/) config files.
-- [`homekit`](internal/homekit/README.md) - Cameras with [Apple HomeKit](https://www.apple.com/home-app/accessories/) protocol.
-- [`isapi`](internal/isapi/README.md) - Two-way audio for [Hikvision ISAPI](https://tpp.hikvision.com/download/ISAPI_OTAP) protocol.
+- [`homekit`](internal/homekit/README.md) - Cameras using the Apple HomeKit protocol.
+- [`ivideon`](internal/ivideon/README.md) - Public cameras from Ivideon.
 - [`kasa`](internal/kasa/README.md) - [TP-Link Kasa](https://www.kasasmart.com/) cameras.
-- [`multitrans`](internal/multitrans/README.md) - Two-way audio for Chinese version of [TP-Link](https://www.tp-link.com.cn/) cameras.
-- [`nest`](internal/nest/README.md) - [Google Nest](https://developers.google.com/nest/device-access/supported-devices) cameras through user-unfriendly and paid APIs.
+- [`nest`](internal/nest/README.md) - Google Nest cameras via the Device Access API.
 - [`ring`](internal/ring/README.md) - Ring cameras with two-way audio support.
-- [`roborock`](internal/roborock/README.md) - [Roborock](https://roborock.com/) vacuums with cameras with two-way audio support. 
+- [`roborock`](internal/roborock/README.md) - Roborock vacuum cameras with two-way audio support.
 - [`tapo`](internal/tapo/README.md) - [TP-Link Tapo](https://www.tapo.com/) cameras with two-way audio support.
-- [`vigi`](internal/tapo/README.md#tp-link-vigi) - TP-Link Vigi cameras.
 - [`tuya`](internal/tuya/README.md) - [Tuya](https://www.tuya.com/) ecosystem cameras with two-way audio support.
-- [`webtorrent`](internal/webtorrent/README.md) - Stream from another go2rtc via [WebTorrent](https://en.wikipedia.org/wiki/WebTorrent) protocol.
-- [`wyze`](internal/wyze/README.md) - [Wyze](https://wyze.com/) cameras using native P2P protocol
+- [`vigi`](internal/tapo/README.md#tp-link-vigi) - TP-Link Vigi cameras.
+- [`wyze`](internal/wyze/README.md) - Wyze cameras using their native P2P protocol.
 - [`xiaomi`](internal/xiaomi/README.md) - [Xiaomi Mi Home](https://home.mi.com/) ecosystem cameras with two-way audio support.
+- [`yandex`](internal/yandex/README.md) - Yandex IP cameras.
 
-#### devices
+#### Local devices
 
-- [`alsa`](internal/alsa/README.md) - A [framework](https://en.wikipedia.org/wiki/Advanced_Linux_Sound_Architecture) for receiving audio from devices on Linux OS.
-- [`v4l2`](internal/v4l2/README.md) - A [framework](https://en.wikipedia.org/wiki/Video4Linux) for receiving video from devices on Linux OS.
+- [`alsa`](internal/alsa/README.md) - Audio capture from local Linux devices via ALSA.
+- [`v4l2`](internal/v4l2/README.md) - Video capture from local Linux devices via Video4Linux.
 
-#### files
+#### Media formats
 
-- [`adts`](internal/http/README.md#tcp) - Audio stream in [AAC](https://en.wikipedia.org/wiki/Advanced_Audio_Coding) codec with Audio Data Transport Stream headers.
-- [`flv`](internal/http/README.md#tcp) - The legacy but still used [Flash Video](https://en.wikipedia.org/wiki/Flash_Video) format.
+- [`adts`](internal/http/README.md#tcp) - AAC audio with ADTS headers.
+- [`flv`](internal/http/README.md#tcp) - Flash Video container format.
 - [`h264`](internal/http/README.md#tcp) - AVC/H.264 bitstream.
 - [`hevc`](internal/http/README.md#tcp) - HEVC/H.265 bitstream.
-- [`hls`](internal/http/README.md) - A popular [HTTP Live Streaming](https://en.wikipedia.org/wiki/HTTP_Live_Streaming) format.
-- [`mjpeg`](internal/http/README.md#tcp) - A continuous sequence of JPEG frames (without HTTP headers).
-- [`mpegts`](internal/http/README.md#tcp) - The legacy [MPEG transport stream](https://en.wikipedia.org/wiki/MPEG_transport_stream) format.
-- [`wav`](internal/http/README.md#tcp) - Audio stream in [Waveform Audio File](https://en.wikipedia.org/wiki/WAV) format.
+- [`hls`](internal/http/README.md) - HTTP Live Streaming.
+- [`jpeg`](internal/http/README.md) - HTTP snapshots converted into an MJPEG stream.
+- [`mjpeg`](internal/http/README.md#tcp) - A continuous sequence of JPEG frames without HTTP headers.
+- [`mpegts`](internal/http/README.md#tcp) - MPEG transport stream format.
+- [`mpjpeg`](internal/mjpeg/README.md#mjpeg-client) - Multipart MJPEG streaming over HTTP.
+- [`wav`](internal/http/README.md#tcp) - Waveform audio format.
+- [`yuv4mpegpipe`](internal/http/README.md#tcp) - Raw YUV frames with YUV4MPEG headers.
 
-#### scripts
+#### External applications and scripts
 
-- [`echo`](internal/echo/README.md) - If the source has a dynamic link, you can use a bash or python script to get it.
-- [`exec`](internal/exec/README.md) - You can run an external application (`ffmpeg`, `gstreamer`, `rpicam`, etc.) and receive a media stream from it.
-- [`expr`](internal/expr/README.md) - If the source has a dynamic link, you can use [Expr](https://github.com/expr-lang/expr) language to get it.
-- [`ffmpeg`](internal/ffmpeg/README.md) - Use [FFmpeg](https://ffmpeg.org/) as a stream source. Hardware-accelerated transcoding and streaming from USB devices are supported.
+- [`echo`](internal/echo/README.md) - Resolve dynamic source URLs using external scripts.
+- [`exec`](internal/exec/README.md) - Receive media from external applications (FFmpeg, GStreamer, rpicam, etc.).
+- [`expr`](internal/expr/README.md) - Resolve dynamic source URLs using the [Expr](https://github.com/expr-lang/expr) language.
+- [`ffmpeg`](internal/ffmpeg/README.md) - Use FFmpeg for files, streams, devices and hardware-accelerated transcoding.
 
-#### webrtc
+#### WebRTC-based sources
 
 - [`creality`](internal/webrtc/README.md#creality) - [Creality](https://www.creality.com/) 3D printer cameras.
 - [`kinesis`](internal/webrtc/README.md#kinesis) - [Amazon Kinesis](https://aws.amazon.com/kinesis/video-streams/) video streams.
 - [`openipc`](internal/webrtc/README.md#openipc) - Cameras on open-source [OpenIPC](https://openipc.org/) firmware.
 - [`switchbot`](internal/webrtc/README.md#switchbot) - [SwitchBot](https://us.switch-bot.com/) cameras.
-- [`whep`](internal/webrtc/README.md#whep) - [WebRTC/WHEP](https://datatracker.ietf.org/doc/draft-murillo-whep/) is replaced by [WebRTC/WISH](https://datatracker.ietf.org/doc/charter-ietf-wish/02/) standard for WebRTC video/audio viewers.
+- [`whep`](internal/webrtc/README.md#whep) - [WebRTC-HTTP Egress Protocol (WHEP)](https://datatracker.ietf.org/doc/draft-ietf-wish-whep/) for receiving media streams.
 - [`wyze`](internal/webrtc/README.md#wyze) - Legacy method to connect to [Wyze](https://www.wyze.com/) cameras via [docker-wyze-bridge](https://github.com/mrlt8/docker-wyze-bridge).
 
 ### Streaming output
@@ -283,14 +285,16 @@ A summary table of all modules and features can be found [here](internal/README.
 - [`homekit`](internal/homekit/README.md#homekit-server) - Output stream to [Apple Home](https://www.apple.com/home-app/) using [HomeKit](https://en.wikipedia.org/wiki/Apple_Home) protocol.
 - [`jpeg`](internal/mjpeg/README.md#jpeg) - Output snapshots in [JPEG](https://en.wikipedia.org/wiki/JPEG) format.
 - [`mpjpeg`](internal/mjpeg/README.md#mpjpeg) - Output a stream in [MJPEG](https://en.wikipedia.org/wiki/Motion_JPEG) format.
-- [`mp4`](internal/mp4/README.md) - Output as [MP4 stream](https://en.wikipedia.org/wiki/Progressive_download) or [Media Source Extensions](https://developer.mozilla.org/en-US/docs/Web/API/Media_Source_Extensions_API) (MSE) compatible format.
+- [`mp4`](internal/mp4/README.md) - Fragmented MP4 streaming over HTTP or WebSocket for Media Source Extensions (MSE).
 - [`mpegts`](internal/mpeg/README.md) - Output stream in [MPEG transport stream](https://en.wikipedia.org/wiki/MPEG_transport_stream) format.
-- [`onvif`](internal/onvif/README.md#onvif-server) - Output stream using [ONVIF](https://en.wikipedia.org/wiki/ONVIF) protocol.
+- [`onvif`](internal/onvif/README.md#onvif-server) - Expose streams to ONVIF clients via RTSP and provide snapshots.
 - [`rtmp`](internal/rtmp/README.md#rtmp-server) - Output stream using [Real-Time Messaging](https://en.wikipedia.org/wiki/Real-Time_Messaging_Protocol) protocol.
 - [`rtsp`](internal/rtsp/README.md#rtsp-server) - Output stream using [Real-Time Streaming](https://en.wikipedia.org/wiki/Real-Time_Streaming_Protocol) protocol.
 - [`webrtc`](internal/webrtc/README.md#webrtc-server) - Output stream using [Web Real-Time Communication](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API) API.
 - [`webtorrent`](internal/webtorrent/README.md#webtorrent-server) - Output stream using [WebTorrent](https://en.wikipedia.org/wiki/WebTorrent) protocol.
 - [`yuv4mpegpipe`](internal/mjpeg/README.md#yuv4mpegpipe) - Output in raw [YUV](https://en.wikipedia.org/wiki/Y%E2%80%B2UV) frame stream with [YUV4MPEG](https://manned.org/yuv4mpeg) header.
+
+The experimental [`wyoming`](internal/wyoming/README.md) module also supports audio input and output for Home Assistant voice assistants.
 
 ### Streaming ingest
 
@@ -302,7 +306,7 @@ Supported for:
 [`rtsp`](internal/rtsp/README.md#streaming-ingest), 
 [`webrtc`](internal/webrtc/README.md#streaming-ingest).
 
-This is a feature when go2rtc expects to receive an incoming stream from an external application. The stream transmission is started and stopped by an external application.
+External applications can push media into go2rtc instead of go2rtc pulling media from a source. For example, OBS Studio can publish via [WHIP](internal/webrtc/README.md#ingest-whip).
 
 - You can push data only to an existing stream (create a stream with empty source in config).
 - You can push multiple incoming sources to the same stream.
@@ -325,7 +329,7 @@ Supported for:
 [`wyze`](internal/wyze/README.md), 
 [`xiaomi`](internal/xiaomi/README.md).
 
-Two-way audio can be used in browser with [WebRTC](internal/webrtc/README.md) technology. The browser will give access to the microphone only for HTTPS sites ([read more](https://stackoverflow.com/questions/52759992/how-to-access-camera-and-microphone-in-chrome-without-https)).
+Two-way audio is available in browsers via [WebRTC](internal/webrtc/README.md). Microphone access requires a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts), such as HTTPS or localhost.
 
 ### Stream to camera
 
@@ -347,8 +351,7 @@ You can preload any stream on go2rtc start. This is useful for cameras that take
 
 ### Streaming stats
 
-[WebUI](www/README.md) provides detailed information about all active connections, including IP-addresses, formats, protocols, number of packets and bytes transferred. 
-Via the [HTTP API](internal/api/README.md) in [`json`](https://en.wikipedia.org/wiki/JSON) or [`dot`](https://en.wikipedia.org/wiki/DOT_(graph_description_language)) format on an interactive connection map.
+The [WebUI](www/README.md) provides an interactive connection map with detailed statistics, including IP addresses, protocols, codecs, and packet and byte counters. Statistics are also available via the [HTTP API](internal/api/README.md) in JSON and DOT formats.
 
 ![go2rtc webui net](website/images/webui-net.png)
 
