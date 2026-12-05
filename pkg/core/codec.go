@@ -284,11 +284,19 @@ func ParseCodecString(s string) *Codec {
 		return nil
 	}
 
-	if len(ss) >= 2 {
-		codec.ClockRate = uint32(Atoi(ss[1]))
+	if len(ss) >= 2 && ss[1] != "" {
+		rate, err := strconv.Atoi(ss[1])
+		if err != nil || rate < 0 || uint64(rate) > 0xFFFFFFFF {
+			return nil
+		}
+		codec.ClockRate = uint32(rate)
 	}
-	if len(ss) >= 3 {
-		codec.Channels = uint8(Atoi(ss[2]))
+	if len(ss) >= 3 && ss[2] != "" {
+		channels, err := strconv.Atoi(ss[2])
+		if err != nil || channels < 0 || channels > 255 {
+			return nil
+		}
+		codec.Channels = uint8(channels)
 	}
 
 	return &codec

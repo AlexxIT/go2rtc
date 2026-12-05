@@ -44,11 +44,11 @@ func TestExecBackchannelFormats(t *testing.T) {
 		codec  core.Codec
 		mode   string
 	}{
-		{"default PCM", nil, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 22050, Channels: 2}, "wav-pcml"},
+		{"default PCM", nil, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
 		{"default PCMA", nil, "wav", core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, "wav-pcma"},
 		{"default PCMU", nil, "wav", core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, "wav-pcmu"},
-		{"explicit WAV", url.Values{"format": {"wav"}, "audio": {"s16le/22050/2"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 22050, Channels: 2}, "wav-pcml"},
-		{"WAV with audio", url.Values{"audio": {"s16le/22050/2"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 22050, Channels: 2}, "wav-pcml"},
+		{"explicit WAV", url.Values{"format": {"wav"}, "audio": {"s16le/24000/1"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
+		{"WAV with audio", url.Values{"audio": {"s16le/24000/1"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
 		{"raw with audio", url.Values{"format": {"pcm"}, "audio": {"s16le/16000"}}, "pcm", core.Codec{Name: core.CodecPCML, ClockRate: 16000}, "raw"},
 		{"explicit raw", url.Values{"format": {"pcm"}}, "pcm", core.Codec{Name: core.CodecPCML, ClockRate: 16000}, "raw"},
 	} {
@@ -87,6 +87,7 @@ func TestExecBackchannelInvalidFormat(t *testing.T) {
 		{"format": {"invalid"}},
 		{"format": {"wav"}, "audio": {"opus/48000"}},
 		{"format": {"wav"}, "audio": {"s16le"}},
+		{"format": {"wav"}, "audio": {"s16le/24000/2"}},
 	} {
 		_, err := handleBackchannel("exec:test", args, query)
 		require.ErrorContains(t, err, "unsupported")
@@ -119,8 +120,8 @@ func TestBackchannelHelperProcess(t *testing.T) {
 		switch mode {
 		case "wav-pcml":
 			require.Equal(t, core.CodecPCML, codec.Name)
-			require.EqualValues(t, 22050, codec.ClockRate)
-			require.EqualValues(t, 2, codec.Channels)
+			require.EqualValues(t, 24000, codec.ClockRate)
+			require.EqualValues(t, 1, codec.Channels)
 		case "wav-pcma":
 			require.Equal(t, core.CodecPCMA, codec.Name)
 			require.EqualValues(t, 8000, codec.ClockRate)

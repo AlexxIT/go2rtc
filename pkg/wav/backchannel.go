@@ -19,8 +19,8 @@ func NewBackchannel(wr pcm.PipeWriter, audio string) (*pcm.Backchannel, error) {
 		// Codec.Match treats zero on the remote side as a wildcard only.
 		// Advertise concrete formats rather than changing global matching.
 		for _, name := range []string{core.CodecPCMA, core.CodecPCMU, core.CodecPCML} {
-			for _, rate := range []uint32{8000, 16000, 22050, 24000, 32000, 44100, 48000, 11025, 12000, 88200, 96000} {
-				for _, channels := range []uint8{0, 1, 2} {
+			for _, rate := range []uint32{8000, 16000, 24000, 32000, 44100, 48000} {
+				for _, channels := range []uint8{0, 1} {
 					codecs = append(codecs, &core.Codec{Name: name, ClockRate: rate, Channels: channels})
 				}
 			}
