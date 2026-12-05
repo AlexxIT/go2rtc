@@ -81,33 +81,33 @@ Ultimate camera streaming application and universal low-latency media gateway.
 
 ## Installation
 
-1. Download [binary](#go2rtc-binary) or use [Docker](#go2rtc-docker) or Home Assistant [add-on](#go2rtc-home-assistant-add-on) or [integration](#go2rtc-home-assistant-integration)
-2. Open web interface: `http://localhost:1984/`
-3. Add [streams](#streaming-input) to [config](#configuration)
+1. Download and run a [binary](#go2rtc-binary), deploy with [Docker](#go2rtc-docker), or use the Home Assistant [add-on](#go2rtc-home-assistant-add-on) or [integration](#go2rtc-home-assistant-integration).
+2. Open the WebUI at `http://localhost:1984/` (use the server address for a remote installation).
+3. Add a [stream](#streaming-input) to the [configuration](#configuration) and open it in the WebUI.
 
-**Developers:** integrate [HTTP API](internal/api/README.md) into your smart home platform.
+**Developers:** integrate go2rtc into your application using the [HTTP and WebSocket APIs](internal/api/README.md).
 
 ### go2rtc: Binary
 
-Download binary for your OS from [latest release](https://github.com/AlexxIT/go2rtc/releases/):
+Download a binary for your OS and CPU architecture from the [latest release](https://github.com/AlexxIT/go2rtc/releases/):
 
-| name                                                                                | description                                   |
-|-------------------------------------------------------------------------------------|-----------------------------------------------|
-| [go2rtc_win64.zip][win64-zip]                                                       | Windows 10+ 64-bit                            |
-| [go2rtc_win32.zip][win32-zip]                                                       | Windows 10+ 32-bit                            |
-| [go2rtc_win_arm64.zip][win-arm64-zip]                                               | Windows ARM 64-bit                            |
-| [go2rtc_linux_amd64.tar.gz][linux-amd64-tar], [go2rtc_linux_amd64][linux-amd64]     | Linux 64-bit                                  |
-| [go2rtc_linux_386.tar.gz][linux-386-tar], [go2rtc_linux_i386][linux-i386]           | Linux 32-bit                                  |
-| [go2rtc_linux_arm64.tar.gz][linux-arm64-tar], [go2rtc_linux_arm64][linux-arm64]     | Linux ARM 64-bit (ex. Raspberry 64-bit OS)    |
-| [go2rtc_linux_arm.tar.gz][linux-arm-tar], [go2rtc_linux_arm][linux-arm]             | Linux ARM 32-bit (ex. Raspberry 32-bit OS)    |
-| [go2rtc_linux_armv6.tar.gz][linux-armv6-tar], [go2rtc_linux_armv6][linux-armv6]     | Linux ARMv6 (for old Raspberry 1 and Zero)    |
-| [go2rtc_linux_mipsle.tar.gz][linux-mipsle-tar], [go2rtc_linux_mipsel][linux-mipsel] | Linux MIPS (ex. [Wyze cameras][wyze-cameras]) |
-| [go2rtc_linux_riscv64.tar.gz][linux-riscv64-tar]                                    | Linux RISC-V 64-bit                           |
-| [go2rtc_darwin_amd64.tar.gz][darwin-amd64-tar]                                      | macOS 12+ Intel 64-bit                        |
-| [go2rtc_darwin_arm64.tar.gz][darwin-arm64-tar]                                      | macOS ARM 64-bit                              |
-| [go2rtc_freebsd_amd64.tar.gz][freebsd-amd64-tar]                                    | FreeBSD 64-bit                                |
-| [go2rtc_freebsd_arm64.tar.gz][freebsd-arm64-tar]                                    | FreeBSD ARM 64-bit                            |
-| [go2rtc_freebsd_riscv64.tar.gz][freebsd-riscv64-tar]                                | FreeBSD RISC-V 64-bit                         |
+| name                                                                             | description                                       |
+|----------------------------------------------------------------------------------|---------------------------------------------------|
+| [go2rtc_win64.zip][win64-zip]                                                     | Windows 10+ x64                                   |
+| [go2rtc_win32.zip][win32-zip]                                                     | Windows 10+ x86 (32-bit)                          |
+| [go2rtc_win_arm64.zip][win-arm64-zip]                                             | Windows 10+ ARM64                                 |
+| [go2rtc_linux_amd64.tar.gz][linux-amd64-tar], [go2rtc_linux_amd64][linux-amd64]    | Linux x64                                         |
+| [go2rtc_linux_386.tar.gz][linux-386-tar], [go2rtc_linux_i386][linux-i386]           | Linux x86 (32-bit)                                |
+| [go2rtc_linux_arm64.tar.gz][linux-arm64-tar], [go2rtc_linux_arm64][linux-arm64]    | Linux ARM64 (64-bit Raspberry Pi OS)              |
+| [go2rtc_linux_arm.tar.gz][linux-arm-tar], [go2rtc_linux_arm][linux-arm]            | Linux ARMv7 (32-bit Raspberry Pi OS)              |
+| [go2rtc_linux_armv6.tar.gz][linux-armv6-tar], [go2rtc_linux_armv6][linux-armv6]    | Linux ARMv6 (Raspberry Pi 1 and Zero)             |
+| [go2rtc_linux_mipsle.tar.gz][linux-mipsle-tar], [go2rtc_linux_mipsel][linux-mipsel] | Linux MIPS32 LE (e.g. [Wyze cameras][wyze-cameras]) |
+| [go2rtc_linux_riscv64.tar.gz][linux-riscv64-tar]                                   | Linux RISC-V 64-bit                               |
+| [go2rtc_darwin_amd64.tar.gz][darwin-amd64-tar]                                     | macOS 13+ Intel                                   |
+| [go2rtc_darwin_arm64.tar.gz][darwin-arm64-tar]                                     | macOS 13+ Apple Silicon                           |
+| [go2rtc_freebsd_amd64.tar.gz][freebsd-amd64-tar]                                   | FreeBSD x64                                       |
+| [go2rtc_freebsd_arm64.tar.gz][freebsd-arm64-tar]                                   | FreeBSD ARM64                                     |
+| [go2rtc_freebsd_riscv64.tar.gz][freebsd-riscv64-tar]                               | FreeBSD RISC-V 64-bit                             |
 
 [win64-zip]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win64.zip
 [win32-zip]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win32.zip
@@ -134,13 +134,20 @@ Download binary for your OS from [latest release](https://github.com/AlexxIT/go2
 
 Linux binaries without an archive are compressed with [UPX](https://upx.github.io/). The `.tar.gz` versions preserve executable permissions when extracted.
 
-PS. The application is compiled with the latest versions of the Go language for maximum speed and security. Therefore, the [minimum OS versions](https://go.dev/wiki/MinimumRequirements) depend on the Go language.
+Minimum supported OS versions depend on the Go version used to build go2rtc. See the [Go minimum requirements](https://go.dev/wiki/MinimumRequirements).
 
 ### go2rtc: Docker
 
-The Docker containers [`alexxit/go2rtc`](https://hub.docker.com/r/alexxit/go2rtc) and [`ghcr.io/alexxit/go2rtc`](https://github.com/AlexxIT/go2rtc/pkgs/container/go2rtc) support multiple architectures including `386`, `amd64`, `arm/v6`, `arm/v7` and `arm64`.
-These containers offer the same functionality as the Home Assistant [add-on](#go2rtc-home-assistant-add-on) but are designed to operate independently of Home Assistant.
-It comes preinstalled with [FFmpeg](internal/ffmpeg/README.md) and [Python](internal/echo/README.md).
+Docker images are available on [Docker Hub](https://hub.docker.com/r/alexxit/go2rtc) (`alexxit/go2rtc`) and [GitHub Container Registry](https://github.com/AlexxIT/go2rtc/pkgs/container/go2rtc) (`ghcr.io/alexxit/go2rtc`).
+
+- `latest` - standard image with FFmpeg and Python
+- `latest-slim` - minimal image without FFmpeg, Python or hardware drivers
+- `latest-hardware` - extended hardware acceleration support (amd64)
+- `latest-rockchip` - Rockchip hardware acceleration (arm64)
+
+The standard and slim images support `amd64`, `386`, `arm/v6`, `arm/v7`, `arm64` and `riscv64`.
+
+See the [Docker documentation](docker/README.md) for deployment instructions, image variants and hardware acceleration.
 
 ### go2rtc: Home Assistant add-on
 
@@ -154,21 +161,23 @@ It comes preinstalled with [FFmpeg](internal/ffmpeg/README.md) and [Python](inte
 
 ### go2rtc: Home Assistant Integration
 
-[WebRTC Camera](https://github.com/AlexxIT/WebRTC) custom component can be used on any Home Assistant [installation](https://www.home-assistant.io/installation/), including [HassWP](https://github.com/AlexxIT/HassWP) on Windows. It can automatically download and use the latest version of go2rtc. Or it can connect to an existing version of go2rtc. Addon installation in this case is optional.
+Home Assistant [2024.11 and later](https://www.home-assistant.io/integrations/go2rtc/) includes a built-in go2rtc integration for WebRTC camera streaming.
+
+The [Home Assistant add-on](#go2rtc-home-assistant-add-on) provides a separate, configurable go2rtc instance with its own WebUI.
+
+The [WebRTC Camera](https://github.com/AlexxIT/WebRTC) custom integration can download and manage go2rtc automatically or connect to an existing instance. It can be used on Home Assistant installations without add-on support, including [HassWP](https://github.com/AlexxIT/HassWP) on Windows.
 
 ### go2rtc: Master version
 
-Latest, but maybe unstable version:
+Development builds from the master branch. May be unstable:
 
 - Binary: [latest master build](https://nightly.link/AlexxIT/go2rtc/workflows/build/master)
-- Docker: `alexxit/go2rtc:master` or `alexxit/go2rtc:master-hardware` versions
+- Docker: `master`, `master-slim`, `master-hardware` and `master-rockchip` tags (see [Docker documentation](docker/README.md))
 - Home Assistant add-on: `go2rtc master` or `go2rtc master hardware` versions
 
 ## Configuration
 
-This is the `go2rtc.yaml` file in [YAML-format](https://en.wikipedia.org/wiki/YAML).
-The configuration can be changed in the [WebUI](www/README.md) at `http://localhost:1984`.
-The editor provides syntax highlighting and checking.
+go2rtc uses a `go2rtc.yaml` configuration file. You can edit it in the [WebUI](www/README.md) at `http://localhost:1984/`, with syntax highlighting and schema validation.
 
 ![go2rtc webui config](website/images/webui-config.png)
 
@@ -179,12 +188,16 @@ streams:
   hall-camera: rtsp://admin:password@192.168.1.123/cam/realmonitor?channel=1&subtype=0
 ```
 
-- by default go2rtc will search `go2rtc.yaml` in the current work directory
-- `api` server will start on default **1984 port** (TCP)
-- `rtsp` server will start on default **8554 port** (TCP)
-- `webrtc` will use port **8555** (TCP/UDP) for connections
+Open the WebUI to play `hall-camera`, inspect its codecs or get streaming links for other applications. For example, the RTSP URL is `rtsp://localhost:8554/hall-camera`.
 
-More information can be [found here](internal/app/README.md).
+By default, go2rtc looks for `go2rtc.yaml` in the current working directory and uses the following ports:
+
+- **1984/TCP** - WebUI and HTTP API
+- **8554/TCP** - RTSP server
+- **8555/TCP and UDP** - WebRTC connections
+- **8443/UDP** - SRTP endpoint for HomeKit
+
+See [configuration options](internal/app/README.md) and [security](#security) before exposing go2rtc to other networks.
 
 ## Features
 
