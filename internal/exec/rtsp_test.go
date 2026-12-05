@@ -22,10 +22,12 @@ func TestRTSPStartupTimeout(t *testing.T) {
 
 	path := "/test-rtsp-timeout"
 	started := time.Now()
-	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "sleep"}, path, url.Values{"starttimeout": {"250ms"}})
+	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "sleep"}, path, url.Values{"starttimeout": {"1s"}})
 	require.Nil(t, prod)
-	require.EqualError(t, err, "exec: timeout")
-	require.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	require.ErrorContains(t, err, "exec: timeout")
+	require.ErrorContains(t, err, "startup stalled")
+	require.GreaterOrEqual(t, time.Since(started), time.Second)
 	require.Less(t, time.Since(started), 10*time.Second)
 
 	waitersMu.Lock()

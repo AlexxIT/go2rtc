@@ -81,7 +81,9 @@ func TestPipeProbeTimeout(t *testing.T) {
 	elapsed := time.Since(ts)
 
 	require.Nil(t, prod)
-	require.EqualError(t, err, "exec: timeout")
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	require.ErrorContains(t, err, "exec: timeout")
+	require.ErrorContains(t, err, "startup stalled")
 	require.GreaterOrEqual(t, elapsed, time.Second)
 	require.Less(t, elapsed, 10*time.Second)
 }
@@ -254,6 +256,7 @@ func TestPipeHelperProcess(t *testing.T) {
 
 	switch args[len(args)-1] {
 	case "sleep":
+		_, _ = os.Stderr.WriteString("startup stalled")
 		time.Sleep(time.Minute)
 	case "garbage":
 		_, _ = os.Stdout.WriteString("garbage-not-a-stream")

@@ -33,12 +33,8 @@ func handlePipe(source string, args []string, query url.Values) (core.Producer, 
 	// Keep the process alive only if we can return a usable producer.
 	prod, err := openPipe(process, query)
 	if err != nil {
-		err = finishProcess(process, err, "pipe")
+		err = finishStartup(process, err, "pipe")
 		log.Error().Err(err).Str("source", source).Send()
-
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return nil, errors.New("exec: timeout")
-		}
 		return nil, err
 	}
 

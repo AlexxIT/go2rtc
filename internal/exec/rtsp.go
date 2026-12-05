@@ -88,11 +88,8 @@ func handleRTSP(source string, args []string, path string, query url.Values) (co
 	// On failure removeWaiter closes any connection delivered concurrently.
 	removeWaiter(path, waiter)
 	if err != nil {
-		err = finishProcess(process, err, "rtsp")
+		err = finishStartup(process, err, "rtsp")
 		log.Error().Err(err).Str("source", source).Send()
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return nil, errors.New("exec: timeout")
-		}
 		return nil, err
 	}
 

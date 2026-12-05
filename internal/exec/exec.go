@@ -150,6 +150,15 @@ func finishProcess(process *exec.Process, err error, transport string) error {
 	return fmt.Errorf("exec/%s: %w", transport, err)
 }
 
+// finishStartup retains the legacy timeout prefix, cause and final stderr.
+func finishStartup(process *exec.Process, err error, transport string) error {
+	err = finishProcess(process, err, transport)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return fmt.Errorf("exec: timeout: %w", err)
+	}
+	return err
+}
+
 var log zerolog.Logger
 
 // logWriter forwards stderr at debug level. pkg/exec keeps its own stderr tail.
