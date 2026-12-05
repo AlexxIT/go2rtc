@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
 )
@@ -147,6 +148,14 @@ func (t *track) writeFrame(receiver *core.Receiver, data []byte, ts uint32) erro
 		data = videoPayload(data, t.lengthSize, t.codec.Name == core.CodecH265)
 		if len(data) == 0 {
 			return errInvalid
+		}
+	case core.CodecAAC:
+		// FFmpeg may preserve ADTS headers when copying AAC from cameras.
+		// Noticed at Reolink RLC-520A.
+		if aac.IsADTS(data) && int(aac.ReadADTSSize(data)) == len(data) {
+			if n := aac.ADTSHeaderLen(data); n < len(data) {
+				data = data[n:]
+			}
 		}
 	case core.CodecRAW:
 		// A planar raw frame must match the advertised dimensions and
