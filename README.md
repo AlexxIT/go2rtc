@@ -357,35 +357,38 @@ The [WebUI](www/README.md) provides an interactive connection map with detailed 
 
 ## Codecs
 
-If you have questions about why video or audio is not displayed, you need to read the following sections.
+The following sections explain how go2rtc selects codecs and how to troubleshoot playback compatibility. Common codec names:
 
-| Name                         | FFmpeg   | RTSP          | Aliases     |
-|------------------------------|----------|---------------|-------------|
-| Advanced Audio Coding        | `aac`    | MPEG4-GENERIC |             |
-| Advanced Video Coding        | `h264`   | H264          | AVC, H.264  |
-| G.711 PCM (A-law)            | `alaw`   | PCMA          | G711A       |
-| G.711 PCM (µ-law)            | `mulaw`  | PCMU          | G711u       |
-| High Efficiency Video Coding | `hevc`   | H265          | HEVC, H.265 |
-| Motion JPEG                  | `mpjpeg` | JPEG          |             |
-| MPEG-1 Audio Layer III       | `mp3`    | MPA           |             |
-| Opus Codec                   | `opus`   | OPUS          |             |
-| PCM signed 16-bit big-endian | `s16be`  | L16           |             |
+| Codec                        | FFmpeg codec | RTSP/RTP      | Aliases     |
+|------------------------------|--------------|---------------|-------------|
+| Advanced Audio Coding        | `aac`        | MPEG4-GENERIC |             |
+| Advanced Video Coding        | `h264`       | H264          | AVC, H.264  |
+| G.711 PCM (A-law)             | `pcm_alaw`   | PCMA          | G711A       |
+| G.711 PCM (µ-law)             | `pcm_mulaw`  | PCMU          | G711u       |
+| High Efficiency Video Coding | `hevc`       | H265          | HEVC, H.265 |
+| Motion JPEG                  | `mjpeg`      | JPEG          |             |
+| MPEG-1 Audio Layer III        | `mp3`        | MPA           |             |
+| Opus                         | `opus`       | OPUS          |             |
+| PCM signed 16-bit big-endian | `pcm_s16be`  | L16           |             |
+| PCM signed 16-bit little-endian | `pcm_s16le` |               |             |
+| VP8                          | `vp8`        | VP8           |             |
+| VP9                          | `vp9`        | VP9           |             |
+| AV1                          | `av1`        | AV1           |             |
+| FLAC                         | `flac`       |               |             |
+
+These are FFmpeg codec names, not necessarily go2rtc's `ffmpeg:` source parameters. See [FFmpeg templates](internal/ffmpeg/README.md) for transcoding options.
 
 ### Codecs filters
 
-go2rtc can automatically detect which codecs your device supports for [WebRTC](internal/webrtc/README.md) and [MSE](internal/mp4/README.md) technologies.
+For [WebRTC](internal/webrtc/README.md) and the built-in [MSE player](www/README.md), go2rtc can select codecs based on the client's advertised capabilities.
 
-But it cannot be done for [RTSP](internal/rtsp/README.md), [HTTP progressive streaming](internal/mp4/README.md), [HLS](internal/hls/README.md) technologies. 
-You can manually add a codec filter when you create a link to a stream. 
-The filters work the same for all three technologies. 
-Filters do not create a new codec, they only select the suitable codec from existing sources. 
-You can add new codecs to the stream using the [FFmpeg transcoding](internal/ffmpeg/README.md).
+For [RTSP](internal/rtsp/README.md), [HTTP/fMP4](internal/mp4/README.md) and [HLS](internal/hls/README.md), use URL query parameters to select tracks manually. Codec filters select available tracks rather than creating new codecs. Use [FFmpeg](internal/ffmpeg/README.md) to add transcoded tracks when necessary.
 
 Without filters:
 
-- RTSP will provide only the first video and only the first audio (any codec)
-- MP4 will include only compatible codecs (H264, H265, AAC)
-- HLS will output in the legacy TS format (H264 without audio)
+- RTSP selects the first video and first audio track by default (configurable via `rtsp.default_query`).
+- MP4 selects compatible tracks (H.264, H.265 and AAC).
+- HLS uses MPEG-TS with H.264 or H.265 video and AAC audio when available. Adding a codec filter selects fMP4 instead.
 
 Some examples:
 
@@ -400,34 +403,30 @@ Some examples:
 
 ### Codecs madness
 
-`AVC/H.264` video can be played almost anywhere. But `HEVC/H.265` has many limitations in supporting different devices and browsers.
+H.264 is widely supported. H.265 (HEVC) support depends on the browser, operating system, available decoders and codec profile. The following table describes common playback options for go2rtc, not every codec a browser supports.
 
-| Device                                                             | WebRTC                                  | MSE                                     | HTTP*                                        | HLS                         |
-|--------------------------------------------------------------------|-----------------------------------------|-----------------------------------------|----------------------------------------------|-----------------------------|
-| *latency*                                                          | best                                    | medium                                  | bad                                          | bad                         |
-| Desktop Chrome 136+ <br/> Desktop Edge <br/> Android Chrome 136+   | H264, H265* <br/> PCMU, PCMA <br/> OPUS | H264, H265* <br/> AAC, FLAC* <br/> OPUS | H264, H265* <br/> AAC, FLAC* <br/> OPUS, MP3 | no                          |
-| Desktop Firefox                                                    | H264 <br/> PCMU, PCMA <br/> OPUS        | H264 <br/> AAC, FLAC* <br/> OPUS        | H264 <br/> AAC, FLAC* <br/> OPUS             | no                          |
-| Desktop Safari 14+ <br/> iPad Safari 14+ <br/> iPhone Safari 17.1+ | H264, H265* <br/> PCMU, PCMA <br/> OPUS | H264, H265 <br/> AAC, FLAC*             | **no!**                                      | H264, H265 <br/> AAC, FLAC* |
-| iPhone Safari 14+                                                  | H264, H265* <br/> PCMU, PCMA <br/> OPUS | **no!**                                 | **no!**                                      | H264, H265 <br/> AAC, FLAC* |
-| macOS [Hass App][1]                                                | no                                      | no                                      | no                                           | H264, H265 <br/> AAC, FLAC* |
+| Browser | WebRTC | MSE | HTTP/fMP4 | Native HLS |
+|---------|--------|-----|-----------|------------|
+| Typical latency | Very low | Low | Higher | Higher |
+| Chrome 136+ / Chromium-based browsers | H.264, H.265* | H.264, H.265* | H.264, H.265* | Platform-dependent |
+| Firefox | H.264 | H.264, H.265* | H.264, H.265* | Platform-dependent |
+| Safari (macOS, iPadOS, iOS 17.1+) | H.264, H.265* | H.264, H.265* | Use HLS instead | H.264, H.265* |
+| Safari (older iOS) | H.264 | Not supported | Use HLS instead | H.264, H.265* |
 
-[1]: https://apps.apple.com/app/home-assistant/id1099568401
-
-- `HTTP*` - HTTP Progressive Streaming, not related to [progressive download](https://en.wikipedia.org/wiki/Progressive_download), because the file has no size and no end
-- `WebRTC H265` - supported in [Chrome 136+](https://developer.chrome.com/release-notes/136), supported in [Safari 18+](https://developer.apple.com/documentation/safari-release-notes/safari-18-release-notes)
-- `MSE iPhone` - supported in [iOS 17.1+](https://webkit.org/blog/14735/webkit-features-in-safari-17-1/)
+- `*` - H.265 availability depends on the platform and actual codec negotiation. In particular, H.265 playback support does not imply H.265 support in WebRTC.
+- WebRTC H.265: [Chrome 136+](https://developer.chrome.com/release-notes/136) and [Safari 18+](https://developer.apple.com/documentation/safari-release-notes/safari-18-release-notes).
+- Firefox H.265 playback: [platform-dependent support](https://support.mozilla.org/en-US/kb/audio-and-video-firefox), including Windows, macOS and Linux.
+- MSE on iPhone uses [Managed Media Source (iOS 17.1+)](https://webkit.org/blog/14735/webkit-features-in-safari-17-1/).
+- HTTP/fMP4 is an ongoing fragmented MP4 stream, not a progressive download of a finite file. go2rtc redirects Safari to HLS/fMP4 for live HTTP playback.
+- Native HLS support is distinct from HLS playback through a JavaScript player. HLS generally has higher latency than WebRTC and MSE.
 
 **Audio**
 
-- go2rtc supports [automatic repackaging](#built-in-transcoding) of `PCMA/PCMU/PCM` codecs into `FLAC` for MSE/MP4/HLS so they'll work almost anywhere
-- **WebRTC** audio codecs: `PCMU/8000`, `PCMA/8000`, `OPUS/48000/2`
-- `OPUS` and `MP3` inside **MP4** are part of the standard, but some players do not support them anyway (especially Apple)
+- WebRTC: `PCMU/8000`, `PCMA/8000`, `OPUS/48000/2`.
+- MSE, HTTP/fMP4 and HLS/fMP4: AAC is widely supported. go2rtc can also [encode PCM-family audio as FLAC](#built-in-transcoding) when supported by the client.
+- Opus and MP3 in MP4 are standardized, but playback support varies between clients.
 
-**Apple devices**
-
-- all Apple devices don't support HTTP progressive streaming
-- old iPhone firmwares don't support MSE technology because it competes with the HTTP Live Streaming (HLS) technology, invented by Apple
-- HLS is the worst technology for **live** streaming, it still exists only because of iPhones
+Use the [WebUI player](www/README.md) to test actual playback on your device.
 
 ### Built-in transcoding
 
