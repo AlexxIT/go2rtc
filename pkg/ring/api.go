@@ -2,9 +2,8 @@ package ring
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -176,8 +175,10 @@ func NewRestClient(auth interface{}, onTokenRefresh func(string)) (*RingApi, err
 	defer cacheMutex.Unlock()
 
 	if cachedClient, ok := clientCache[cacheKey]; ok {
-		// Check if token is not nil and not expired
-		if cachedClient.authToken != nil && time.Now().Before(cachedClient.tokenExpiry) {
+		// Reuse it even with an expired access token: it holds the latest refresh
+		// token, and ensureAuth renews it. Rebuilding from the original source
+		// would send Ring a refresh token it has already rotated.
+		if cachedClient.authConfig != nil {
 			cachedClient.onTokenRefresh = onTokenRefresh
 			return cachedClient, nil
 		}
@@ -321,9 +322,13 @@ func (c *RingApi) GetAuth(twoFactorAuthCode string) (*AuthTokenResponse, error) 
 	expiresIn := time.Duration(authResp.ExpiresIn-60) * time.Second
 	c.tokenExpiry = time.Now().Add(expiresIn)
 
+	oldRefreshToken := c.RefreshToken
 	c.RefreshToken = encodeAuthConfig(c.authConfig)
 	if c.onTokenRefresh != nil {
 		c.onTokenRefresh(c.RefreshToken)
+	}
+	if OnRefreshTokenChange != nil && oldRefreshToken != "" && oldRefreshToken != c.RefreshToken {
+		OnRefreshTokenChange(oldRefreshToken, c.RefreshToken)
 	}
 
 	// Refresh the cached client
@@ -650,7 +655,11 @@ func (c *RingApi) ensureAuth() error {
 	}
 
 	// Refreshn the token in the client
+	oldRefreshToken := c.RefreshToken
 	c.RefreshToken = encodeAuthConfig(c.authConfig)
+	if OnRefreshTokenChange != nil && oldRefreshToken != "" && oldRefreshToken != c.RefreshToken {
+		OnRefreshTokenChange(oldRefreshToken, c.RefreshToken)
+	}
 
 	// Refresh the cached client
 	cacheMutex.Lock()
@@ -680,11 +689,21 @@ func encodeAuthConfig(config *AuthConfig) string {
 	return base64.StdEncoding.EncodeToString(jsonBytes)
 }
 
+// generateHardwareID returns a random UUID v4 for every new login.
+// A fixed ID (it was sha256("ring-client-go2rtc"), the same for every go2rtc install)
+// is rejected by Ring with "406 Not Acceptable". The ID is stored inside the encoded
+// refresh token, so a session keeps the same ID after login.
 func generateHardwareID() string {
-	h := sha256.New()
-	h.Write([]byte("ring-client-go2rtc"))
-	return hex.EncodeToString(h.Sum(nil)[:16])
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = (b[6] & 0x0f) | 0x40 // version 4
+	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
+
+// OnRefreshTokenChange, when set, is called after Ring rotates a refresh token
+// that came from a stream source, so the new one can be saved to the config.
+var OnRefreshTokenChange func(oldToken, newToken string)
 
 func interfaceSlice(slice interface{}) []CameraData {
 	s := reflect.ValueOf(slice)
