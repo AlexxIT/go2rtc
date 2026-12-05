@@ -14,6 +14,8 @@ import (
 // TestRenegotiationBackchannel - browser starts with recvonly audio and later
 // enables two-way audio (recvonly => sendrecv) with renegotiation
 func TestRenegotiationBackchannel(t *testing.T) {
+	t.Parallel()
+
 	api, err := NewAPI()
 	require.Nil(t, err)
 
