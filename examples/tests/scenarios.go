@@ -96,6 +96,10 @@ func scenarios(root, binary string) []testCase {
 	add("WebRTCICEGathering", func(t *scenario) { webRTCGather(t, root, binary, false) })
 	add("WebRTCICEFilterIPs", func(t *scenario) { webRTCGather(t, root, binary, true) })
 	add("WebRTCHomeAssistantTURN", func(t *scenario) { webRTCHomeAssistant(t, root, binary) })
+	add("WebRTCICEOfferInherit", func(t *scenario) { webRTCWSWithICE(t, root, binary, "inherit") })
+	add("WebRTCICEOfferEmpty", func(t *scenario) { webRTCWSWithICE(t, root, binary, "empty") })
+	cases = append(cases, webRTCConfigScenarios(root, binary)...)
+	cases = append(cases, webRTCMediaScenarios(root, binary)...)
 	return append(append(cases, additionalScenarios(root, binary)...), execScenarios(root, binary)...)
 }
 

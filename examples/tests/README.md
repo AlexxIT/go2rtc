@@ -7,10 +7,21 @@ existing Pion and WebSocket dependencies; no additional Go modules are required.
 WebRTC scenarios (`-run WebRTC`) cover complete WHIP ICE gathering with default
 and explicit IP filters, and Home Assistant-style WebSocket offers containing
 `ice_servers`. Local STUN and authenticated TCP TURN servers verify that only
-one STUN request and one TURN connection are needed for IPv4, a relay candidate
+one STUN source socket and one TURN connection are needed for IPv4, a relay candidate
 is actually allocated, the STUN related address respects the IP filter, and
 Docker host candidates are suppressed. The WebSocket client must receive H.264
 RTP over a host candidate pair. No public ICE servers are contacted.
+
+Configuration scenarios inspect complete SDP answers for fixed TCP/UDP/both
+listeners, random UDP, UDP port ranges, IPv4/IPv6, loopback and interface/IP/host
+candidate filters (including empty and nonmatching lists), offer ICE server
+inheritance and explicit empty overrides, manual candidates
+and their priority, and `stun:port` discovery. `ice_servers: []` keeps all other
+scenarios offline. Media scenarios publish FFmpeg-generated G.711 audio via
+WHIP and verify it through RTSP, receive WHEP H.264 on a fixed UDP port and
+through a real client-side TURN relay, and exercise the native WebRTC client
+through WHEP and WebSocket sources with FFmpeg recording and decoding.
+IPv6 requires the standard Linux IPv6 loopback interface.
 
 ## Run locally (Linux)
 

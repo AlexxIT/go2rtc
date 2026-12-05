@@ -24,9 +24,9 @@ const testMappedIP = "127.0.0.2" // Keep even connectivity checks on loopback.
 // A deterministic STUN mapping and a real, authenticated TCP TURN server.
 // Only go2rtc receives these URLs, so the counters measure its gathering alone.
 type iceFixture struct {
-	servers      []pion.ICEServer
-	stunRequests atomic.Int32
-	turnDials    atomic.Int32
+	servers     []pion.ICEServer
+	stunSockets atomic.Int32
+	turnDials   atomic.Int32
 }
 
 type countingListener struct {
@@ -49,6 +49,7 @@ func newICEFixture(t *scenario) *iceFixture {
 	t.cleanup(func() { _ = udp.Close() })
 	go func() {
 		buf := make([]byte, 1500)
+		seen := make(map[string]bool)
 		for {
 			n, addr, err := udp.ReadFromUDP(buf)
 			if err != nil {
@@ -58,7 +59,11 @@ func newICEFixture(t *scenario) *iceFixture {
 			if req.Decode() != nil || req.Type != stun.BindingRequest {
 				continue
 			}
-			f.stunRequests.Add(1)
+			// Retransmissions from the same socket are not fan-out.
+			if key := addr.String(); !seen[key] {
+				seen[key] = true
+				f.stunSockets.Add(1)
+			}
 			res, err := stun.Build(&req, stun.BindingSuccess, &stun.XORMappedAddress{
 				IP: net.ParseIP(testMappedIP), Port: addr.Port,
 			})
@@ -94,21 +99,25 @@ func newICEFixture(t *scenario) *iceFixture {
 	return f
 }
 
-func (f *iceFixture) check(t *scenario, s *server) {
-	stun, turn := f.stunRequests.Load(), f.turnDials.Load()
-	must(t, os.WriteFile(filepath.Join(s.dir, "ice-counts.txt"), []byte(fmt.Sprintf("STUN requests: %d\nTURN TCP connections: %d\n", stun, turn)), 0600))
-	require(t, stun == 1, "expected one STUN request, got %d", stun)
-	require(t, turn == 1, "expected one TURN TCP connection, got %d", turn)
+func (f *iceFixture) check(t *scenario, s *server, want int32) {
+	stun, turn := f.stunSockets.Load(), f.turnDials.Load()
+	must(t, os.WriteFile(filepath.Join(s.dir, "ice-counts.txt"), []byte(fmt.Sprintf("STUN source sockets: %d\nTURN TCP connections: %d\n", stun, turn)), 0600))
+	require(t, stun == want, "expected %d STUN source sockets, got %d", want, stun)
+	require(t, turn == want, "expected %d TURN TCP connections, got %d", want, turn)
 }
 
 func newWebRTCServer(t *scenario, root, binary string, servers []pion.ICEServer, explicitIP bool, listen string) *server {
-	s := newConfiguredServer(t, root, binary, serverOptions{configure: func(_ *server, c map[string]any) {
+	filters := map[string]any{"loopback": true, "networks": []string{"udp4", "tcp4"}}
+	if explicitIP {
+		filters["ips"] = []string{"127.0.0.1"}
+	}
+	return newWebRTCConfiguredServer(t, root, binary, servers, listen, filters, nil)
+}
+
+func newWebRTCConfiguredServer(t *scenario, root, binary string, servers []pion.ICEServer, listen string, filters map[string]any, configure func(*server, map[string]any)) *server {
+	s := newConfiguredServer(t, root, binary, serverOptions{configure: func(s *server, c map[string]any) {
 		app := c["app"].(map[string]any)
 		app["modules"] = append(app["modules"].([]string), "webrtc")
-		filters := map[string]any{"loopback": true, "networks": []string{"udp4", "tcp4"}}
-		if explicitIP {
-			filters["ips"] = []string{"127.0.0.1"}
-		}
 		// Use only local ICE servers, with or without the normal server mux.
 		iceServers := make([]map[string]any, 0, len(servers))
 		for _, server := range servers {
@@ -117,6 +126,9 @@ func newWebRTCServer(t *scenario, root, binary string, servers []pion.ICEServer,
 			})
 		}
 		c["webrtc"] = map[string]any{"listen": listen, "filters": filters, "ice_servers": iceServers}
+		if configure != nil {
+			configure(s, c)
+		}
 	}})
 	eventually(t, waitTimeout, "WebRTC API", func() bool {
 		status, _, _, err := request("OPTIONS", s.api("webrtc"), time.Second)
@@ -125,15 +137,20 @@ func newWebRTCServer(t *scenario, root, binary string, servers []pion.ICEServer,
 	return s
 }
 
-func webRTCPeer(t *scenario, direction pion.RTPTransceiverDirection) *pion.PeerConnection {
+func webRTCNewPeer(t *scenario, config pion.Configuration) *pion.PeerConnection {
 	se := pion.SettingEngine{}
 	se.SetIncludeLoopbackCandidate(true)
 	se.SetNetworkTypes([]pion.NetworkType{pion.NetworkTypeUDP4})
 	se.SetIPFilter(func(ip net.IP) bool { return ip.Equal(net.IPv4(127, 0, 0, 1)) })
-	pc, err := pion.NewAPI(pion.WithSettingEngine(se)).NewPeerConnection(pion.Configuration{})
+	pc, err := pion.NewAPI(pion.WithSettingEngine(se)).NewPeerConnection(config)
 	must(t, err)
 	t.cleanup(func() { _ = pc.Close() })
-	_, err = pc.AddTransceiverFromKind(pion.RTPCodecTypeVideo, pion.RTPTransceiverInit{Direction: direction})
+	return pc
+}
+
+func webRTCPeer(t *scenario, direction pion.RTPTransceiverDirection) *pion.PeerConnection {
+	pc := webRTCNewPeer(t, pion.Configuration{})
+	_, err := pc.AddTransceiverFromKind(pion.RTPCodecTypeVideo, pion.RTPTransceiverInit{Direction: direction})
 	must(t, err)
 	return pc
 }
@@ -203,10 +220,7 @@ func (c iceCandidates) check(t *scenario, related string) (srflx, relay int) {
 	return
 }
 
-func webRTCGather(t *scenario, root, binary string, explicitIP bool) {
-	f := newICEFixture(t)
-	s := newWebRTCServer(t, root, binary, f.servers, explicitIP, "")
-	pc := webRTCPeer(t, pion.RTPTransceiverDirectionSendonly)
+func webRTCWHIP(t *scenario, s *server, pc *pion.PeerConnection) string {
 	offer := webRTCOffer(t, pc)
 	must(t, os.WriteFile(filepath.Join(s.dir, "offer.sdp"), []byte(offer), 0600))
 
@@ -231,23 +245,38 @@ func webRTCGather(t *scenario, root, binary string, explicitIP bool) {
 		require(t, status == http.StatusOK, "WHIP DELETE HTTP %d: %s", status, b)
 	})
 	must(t, os.WriteFile(filepath.Join(s.dir, "answer.sdp"), b, 0600))
+	return string(b)
+}
+
+func webRTCGather(t *scenario, root, binary string, explicitIP bool) {
+	f := newICEFixture(t)
+	s := newWebRTCServer(t, root, binary, f.servers, explicitIP, "")
+	pc := webRTCPeer(t, pion.RTPTransceiverDirectionSendonly)
 	candidates := iceCandidates{}
-	candidates.add(string(b))
+	candidates.add(webRTCWHIP(t, s, pc))
 	related := "0.0.0.0"
 	if explicitIP {
 		related = "127.0.0.1"
 	}
 	// WHIP returns only after ICE gathering completes, so these assertions
 	// cannot miss sockets created late in the gathering process.
-	f.check(t, s)
+	f.check(t, s, 1)
 	srflx, relay := candidates.check(t, related)
 	require(t, srflx == 1 && relay == 1, "expected one srflx and one relay, got %d and %d", srflx, relay)
 }
 
 func webRTCHomeAssistant(t *scenario, root, binary string) {
+	webRTCWSWithICE(t, root, binary, "offer")
+}
+
+func webRTCWSWithICE(t *scenario, root, binary, mode string) {
 	f := newICEFixture(t)
-	// The ICE servers are supplied in the offer, not in go2rtc.yaml, as HA does.
-	s := newWebRTCServer(t, root, binary, []pion.ICEServer{}, false, ":0")
+	servers := f.servers
+	if mode == "offer" {
+		// HA supplies ICE servers in the offer instead of go2rtc.yaml.
+		servers = nil
+	}
+	s := newWebRTCServer(t, root, binary, servers, false, fmt.Sprintf("127.0.0.1:%d", webRTCFreePort(t)))
 	pc := webRTCPeer(t, pion.RTPTransceiverDirectionRecvonly)
 	rtp := make(chan error, 1)
 	pc.OnTrack(func(track *pion.TrackRemote, _ *pion.RTPReceiver) {
@@ -273,9 +302,14 @@ func webRTCHomeAssistant(t *scenario, root, binary string) {
 	must(t, err)
 	defer conn.Close()
 	defer pc.Close()
-	must(t, conn.WriteJSON(map[string]any{"type": "webrtc", "value": map[string]any{
-		"type": "offer", "sdp": offer, "ice_servers": f.servers,
-	}}))
+	value := map[string]any{"type": "offer", "sdp": offer}
+	switch mode {
+	case "offer":
+		value["ice_servers"] = f.servers
+	case "empty":
+		value["ice_servers"] = []pion.ICEServer{}
+	}
+	must(t, conn.WriteJSON(map[string]any{"type": "webrtc", "value": value}))
 
 	type message struct {
 		Type  string          `json:"type"`
@@ -288,7 +322,19 @@ func webRTCHomeAssistant(t *scenario, root, binary string) {
 	defer log.Close()
 	candidates := iceCandidates{}
 	answered := false
-	for !answered || !candidates.ready() {
+	ready := func() bool {
+		if mode != "empty" {
+			return candidates.ready()
+		}
+		for candidate := range candidates {
+			f := strings.Fields(candidate)
+			if len(f) >= 8 && f[7] == "host" && f[4] == "127.0.0.1" {
+				return true
+			}
+		}
+		return false
+	}
+	for !answered || !ready() {
 		var m message
 		must(t, conn.ReadJSON(&m))
 		must(t, json.NewEncoder(log).Encode(m))
@@ -315,9 +361,13 @@ func webRTCHomeAssistant(t *scenario, root, binary string) {
 	case <-time.After(time.Until(deadline)):
 		t.failf("no WebRTC video with TURN enabled")
 	}
-	f.check(t, s)
+	want := 1
+	if mode == "empty" {
+		want = 0
+	}
+	f.check(t, s, int32(want))
 	srflx, relay := candidates.check(t, "0.0.0.0")
-	require(t, srflx == 1 && relay == 1, "unexpected ICE fan-out: %d srflx, %d relay", srflx, relay)
+	require(t, srflx == want && relay == want, "unexpected ICE fan-out: %d srflx, %d relay (want %d each)", srflx, relay, want)
 	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
 	must(t, err)
 	require(t, pair != nil && pair.Remote.Typ == pion.ICECandidateTypeHost, "expected direct host candidate pair, got %v", pair)
