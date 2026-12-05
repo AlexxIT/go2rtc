@@ -122,7 +122,8 @@ producers:
 		}
 	}
 	if dropped != nil {
-		// New slice, so readers without s.mu keep a consistent old one.
+		// Build a new slice instead of shifting the old one, so a loop that
+		// already holds the old slice does not see its entries move.
 		kept := make([]*Producer, 0, len(s.producers)-len(dropped))
 		for _, producer := range s.producers {
 			if !slices.Contains(dropped, producer) {
