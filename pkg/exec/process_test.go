@@ -97,6 +97,8 @@ func TestExitPreservesStdoutAndStderr(t *testing.T) {
 
 // Drain stdout while writing stdin to avoid deadlocking on full pipes.
 func TestDuplex(t *testing.T) {
+	t.Parallel()
+
 	p := startHelper(t, "echo", Options{Stdin: true, Stdout: true})
 	want := bytes.Repeat([]byte("frame"), 1<<16)
 	written := make(chan error, 1)
@@ -125,6 +127,8 @@ func TestDuplex(t *testing.T) {
 // Concurrent cleanup must unblock an active read and publish one result
 // to every Wait caller.
 func TestConcurrentCloseAndWait(t *testing.T) {
+	t.Parallel()
+
 	p := startHelper(t, "hold", Options{Stdout: true, KillSignal: os.Kill})
 	read := make(chan error, 1)
 	go func() {
@@ -169,8 +173,12 @@ func TestTailBuffer(t *testing.T) {
 
 // Exercise native deadlines and the timer-based fallback.
 func TestReadDeadline(t *testing.T) {
+	t.Parallel()
+
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprint(fallback), func(t *testing.T) {
+			t.Parallel()
+
 			p := startHelper(t, "hold", Options{Stdout: true, KillSignal: os.Kill})
 			if fallback {
 				p.readTimer = &pipeTimer{p: p}
@@ -190,8 +198,12 @@ func TestReadDeadline(t *testing.T) {
 
 // A write timeout must also unblock an active read on the other pipe.
 func TestWriteDeadline(t *testing.T) {
+	t.Parallel()
+
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprint(fallback), func(t *testing.T) {
+			t.Parallel()
+
 			p := startHelper(t, "hold", Options{Stdin: true, Stdout: true, KillSignal: os.Kill})
 			if fallback {
 				p.writeTimer = &pipeTimer{p: p}
@@ -225,8 +237,12 @@ func TestWriteDeadline(t *testing.T) {
 // Deadlines persist across operations, but an expired idle deadline does
 // not stop the child until the next I/O operation actually times out.
 func TestIdleDeadline(t *testing.T) {
+	t.Parallel()
+
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprint(fallback), func(t *testing.T) {
+			t.Parallel()
+
 			p := startHelper(t, "echo", Options{Stdin: true, Stdout: true, KillSignal: os.Kill})
 			if fallback {
 				p.readTimer = &pipeTimer{p: p}
@@ -259,8 +275,12 @@ func TestIdleDeadline(t *testing.T) {
 
 // Setting a deadline must also interrupt a read that was already blocked.
 func TestChangeReadDeadline(t *testing.T) {
+	t.Parallel()
+
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprint(fallback), func(t *testing.T) {
+			t.Parallel()
+
 			p := startHelper(t, "hold", Options{Stdout: true, KillSignal: os.Kill})
 			if fallback {
 				p.readTimer = &pipeTimer{p: p}
@@ -291,8 +311,12 @@ func TestChangeReadDeadline(t *testing.T) {
 
 // Clearing a deadline during a blocked read must cancel the old timer.
 func TestClearReadDeadline(t *testing.T) {
+	t.Parallel()
+
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprint(fallback), func(t *testing.T) {
+			t.Parallel()
+
 			p := startHelper(t, "echo", Options{Stdin: true, Stdout: true})
 			if fallback {
 				p.readTimer = &pipeTimer{p: p}
@@ -379,6 +403,8 @@ func TestCloseWithoutSignal(t *testing.T) {
 
 // A positive grace period enables a forced kill without an initial signal.
 func TestDelayedKillWithoutSignal(t *testing.T) {
+	t.Parallel()
+
 	const grace = 200 * time.Millisecond
 	p := startHelper(t, "hold", Options{KillTimeout: grace})
 	started := time.Now()

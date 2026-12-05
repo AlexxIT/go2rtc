@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -121,10 +122,11 @@ func TestRequestKeyframe(t *testing.T) {
 	// the helper doesn't PLAY, and ends with TEARDOWN
 	require.Equal(t, []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions())
 
-	// a request right after the session is throttled
-	require.Eventually(t, func() bool { return conn.keyframeNext.Load() != math.MaxInt64 }, 5*time.Second, time.Millisecond)
+	// RequestKeyframe is synchronous, so wg.Wait also joins the helper session.
+	next := conn.keyframeNext.Load()
+	require.NotEqual(t, int64(math.MaxInt64), next)
 	conn.RequestKeyframe()
-	time.Sleep(100 * time.Millisecond)
+	require.Equal(t, next, conn.keyframeNext.Load())
 	require.Len(t, camera.sessions(), 3)
 
 	// a request after the interval starts the next session
@@ -201,20 +203,51 @@ func TestRequestKeyframeError(t *testing.T) {
 	}
 }
 
-// a camera that never answers can't block the helper session, every request
-// has the usual timeout
-func TestRequestKeyframeTimeout(t *testing.T) {
+// A read error must release the keyframe request so it can be retried.
+func TestRequestKeyframeReadError(t *testing.T) {
 	t.Parallel()
 
-	ln, err := net.Listen("tcp", "localhost:0")
-	require.Nil(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer ln.Close()
 
 	conn := NewClient("rtsp://" + ln.Addr().String() + "/stream")
 	conn.Keyframe = KeyframeReSETUP
-	conn.RequestKeyframe()
 
-	require.Eventually(t, func() bool { return conn.keyframeNext.Load() != math.MaxInt64 }, 2*time.Second, 5*time.Millisecond)
+	var msg any
+	conn.Listen(func(m any) { msg = m })
+
+	for range 2 {
+		// Simulate the end of the throttle interval without sleeping.
+		conn.keyframeNext.Store(0)
+		msg = nil
+		done := make(chan struct{})
+		go func() {
+			conn.RequestKeyframe()
+			close(done)
+		}()
+
+		require.NoError(t, ln.SetDeadline(time.Now().Add(5*time.Second)))
+		peer, err := ln.Accept()
+		require.NoError(t, err)
+		defer peer.Close()
+		require.NoError(t, peer.SetReadDeadline(time.Now().Add(5*time.Second)))
+		req, err := tcp.ReadRequest(bufio.NewReader(peer))
+		require.NoError(t, err)
+		require.Equal(t, MethodDescribe, req.Method)
+		require.NoError(t, peer.Close()) // close without sending a response
+
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("keyframe request did not return after read error")
+		}
+
+		require.Equal(t, "RTSP keyframe: EOF", msg)
+		next := conn.keyframeNext.Load()
+		require.Positive(t, next)
+		require.NotEqual(t, int64(math.MaxInt64), next)
+	}
 }
 
 // the main session followed a redirect, the helper uses the final location

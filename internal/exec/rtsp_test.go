@@ -17,6 +17,8 @@ import (
 
 // A publisher that never connects must time out and unregister its waiter.
 func TestRTSPStartupTimeout(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -38,6 +40,8 @@ func TestRTSPStartupTimeout(t *testing.T) {
 
 // Early process exit must preserve the child's stderr in the returned error.
 func TestRTSPStartupExitError(t *testing.T) {
+	t.Parallel()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -163,7 +167,7 @@ func startTestRTSPProducer(t *testing.T, timeout string) (*rtspProducer, <-chan 
 		accepted <- err
 	}()
 
-	path := "/test-rtsp-stream"
+	path := "/" + t.Name()
 	source := "rtsp://" + ln.Addr().String() + path
 	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestRTSPHelperProcess$", "--", source}, path, url.Values{
 		"starttimeout": {"10"}, "timeout": {timeout},
@@ -178,6 +182,8 @@ func startTestRTSPProducer(t *testing.T, timeout string) (*rtspProducer, <-chan 
 // A publisher that completes the handshake but sends no media must time out
 // and be reaped before Start returns.
 func TestRTSPProducerReadTimeout(t *testing.T) {
+	t.Parallel()
+
 	p, _ := startTestRTSPProducer(t, "250ms")
 	require.Equal(t, 250*time.Millisecond, p.Timeout)
 
@@ -202,6 +208,8 @@ func TestRTSPProducerReadTimeout(t *testing.T) {
 // Stop must release both the accepted connection and the child even if
 // the producer has never been started.
 func TestRTSPProducerStopBeforeStart(t *testing.T) {
+	t.Parallel()
+
 	p, _ := startTestRTSPProducer(t, "-1")
 
 	require.NoError(t, p.Stop())
@@ -219,6 +227,8 @@ func TestRTSPProducerStopBeforeStart(t *testing.T) {
 
 // Stop must interrupt a pending streaming read even with deadlines disabled.
 func TestRTSPProducerStop(t *testing.T) {
+	t.Parallel()
+
 	p, reading := startTestRTSPProducer(t, "-1")
 
 	done := make(chan error, 1)

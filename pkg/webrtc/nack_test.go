@@ -14,6 +14,8 @@ import (
 // The test receiver accepts a duplicate only so we can verify a requested repair
 // without relying on random packet loss. Production replay protection is unchanged.
 func TestConnectionRetransmitsNack(t *testing.T) {
+	t.Parallel()
+
 	api, err := NewServerAPI("", "", &Filters{Loopback: true, Networks: []string{"udp4"}})
 	require.NoError(t, err)
 	pc, err := api.NewPeerConnection(pion.Configuration{})
