@@ -1,16 +1,53 @@
 package mdns
 
-import "net"
+import (
+	"net"
+	"time"
+)
 
 // ClassCacheFlush https://datatracker.ietf.org/doc/html/rfc6762#section-10.2
 const ClassCacheFlush = 0x8001
+
+// dnsTypeANY is the "*" query type (RFC 1035, Section 3.2.3).
+const dnsTypeANY = 255
+
+// classUnicastResponse is the QU bit in a question class (RFC 6762, Section 5.4).
+const classUnicastResponse = 0x8000
 
 func Serve(service string, entries []*ServiceEntry) error {
 	b := Browser{Service: service}
 	if err := b.ListenMulticastUDP(); err != nil {
 		return err
 	}
+	go b.Announce(entries, time.Second)
 	return b.Serve(entries)
+}
+
+// Announce sends unsolicited responses for all entries twice, pause apart (RFC 6762, Section 8.3).
+// The TXT record has the cache-flush bit, so devices replace a cached copy, for example a
+// HomeKit config number (c#) from before a restart.
+func (b *Browser) Announce(entries []*ServiceEntry, pause time.Duration) {
+	service := absoluteDNSName(b.Service)
+
+	for i := 0; i < 2; i++ {
+		if i > 0 {
+			time.Sleep(pause)
+		}
+		for j, send := range b.Sends {
+			if j >= len(b.Nets) {
+				break
+			}
+			msg := &dnsMessage{flags: dnsFlagQR | dnsFlagAA}
+			for _, entry := range entries {
+				appendEntry(msg, entry, service, b.Nets[j].IP)
+			}
+			data, err := msg.pack()
+			if err != nil {
+				return
+			}
+			_, _ = send.WriteTo(data, MulticastAddr)
+		}
+	}
 }
 
 func (b *Browser) Serve(entries []*ServiceEntry) error {
@@ -43,7 +80,18 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 
 		res := &dnsMessage{}
 		for _, q := range req.questions {
-			if q.typ != dnsTypePTR || q.class != dnsClassIN {
+			if q.class&^classUnicastResponse != dnsClassIN {
+				continue
+			}
+
+			if q.typ != dnsTypePTR {
+				// direct queries for an instance name (resolve, cache refresh)
+				switch q.typ {
+				case dnsTypeTXT, dnsTypeSRV, dnsTypeANY:
+					if entry, ok := names[foldDNSName(q.name)]; ok {
+						appendEntry(res, entry, service, localIP)
+					}
+				}
 				continue
 			}
 
