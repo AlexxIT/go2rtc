@@ -31,10 +31,6 @@ func AddPreload(name, rawQuery string) error {
 	preloadsMu.Lock()
 	defer preloadsMu.Unlock()
 
-	if p := preloads[name]; p != nil {
-		p.stream.RemoveConsumer(p.Cons)
-	}
-
 	stream := Get(name)
 	if stream == nil {
 		return fmt.Errorf("streams: stream not found: %s", name)
@@ -43,6 +39,12 @@ func AddPreload(name, rawQuery string) error {
 
 	if err = stream.AddConsumer(cons); err != nil {
 		return err
+	}
+
+	// remove the old preload only after the new one is added,
+	// so a failed replace keeps the old one working
+	if p := preloads[name]; p != nil {
+		p.stream.RemoveConsumer(p.Cons)
 	}
 
 	preloads[name] = &Preload{stream: stream, Cons: cons, Query: rawQuery}
