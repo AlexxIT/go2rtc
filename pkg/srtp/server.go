@@ -55,7 +55,10 @@ func (s *Server) AddSession(session *Session) {
 func (s *Server) DelSession(session *Session) {
 	s.mu.Lock()
 
-	delete(s.sessions, session.Remote.SSRC)
+	// a newer session may have registered the same remote SSRC; keep it
+	if s.sessions[session.Remote.SSRC] == session {
+		delete(s.sessions, session.Remote.SSRC)
+	}
 
 	// check s.conn for https://github.com/AlexxIT/go2rtc/issues/734
 	if len(s.sessions) == 0 && s.conn != nil {
