@@ -1,33 +1,30 @@
 package rtsp
 
 import (
+	"bufio"
 	"net"
 	"os"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTimeout(t *testing.T) {
 	t.Parallel()
 
-	ln, err := net.Listen("tcp", "localhost:0")
-	require.Nil(t, err)
-	defer ln.Close()
+	synctest.Test(t, func(t *testing.T) {
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
 
-	client := NewClient("rtsp://" + ln.Addr().String() + "/stream")
-	client.Backchannel = true
-
-	err = client.Dial()
-	require.Nil(t, err)
-	defer client.Close()
-
-	peer, err := ln.Accept()
-	require.Nil(t, err)
-	defer peer.Close()
-
-	err = client.Describe()
-	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+		started := time.Now()
+		_, err := readResponse(conn, bufio.NewReader(conn))
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+		require.Equal(t, core.ConnDeadline, time.Since(started))
+	})
 }
 
 func TestMissedControl(t *testing.T) {
