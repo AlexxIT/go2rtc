@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
 )
@@ -52,7 +53,14 @@ func TestProducer(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				var version uint8
+				if c.IsRTP() {
+					version = 2
+				}
 				r.Input = func(pkt *core.Packet) {
+					if pkt.Version != version {
+						t.Errorf("track %d version: %d != %d", i, pkt.Version, version)
+					}
 					if pkt.SequenceNumber != uint16(counts[i]) {
 						t.Errorf("track %d sequence: %d", i, pkt.SequenceNumber)
 					}
@@ -82,6 +90,31 @@ func TestProducer(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAACRTP verifies that the AAC payloader adds AU headers to NUT payloads.
+func TestAACRTP(t *testing.T) {
+	codec := audioStreamCodec(Stream{
+		Tag: "\xff\x00", SampleRate: 16000, Channels: 1,
+		Extra: []byte{0x14, 0x08},
+	})
+	if codec == nil {
+		t.Fatal("unsupported AAC codec")
+	}
+
+	tr := track{codec: codec}
+	r := core.NewReceiver(nil, codec)
+	var got *core.Packet
+	r.Input = aac.RTPPay(func(pkt *core.Packet) {
+		got = pkt
+	})
+
+	if err := tr.writeFrame(r, []byte{1, 2, 3}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.Version != 2 || !bytes.Equal(got.Payload, []byte{0, 16, 0, 24, 1, 2, 3}) {
+		t.Fatalf("invalid AAC RTP packet: %v", got)
 	}
 }
 

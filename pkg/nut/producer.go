@@ -166,9 +166,15 @@ func (t *track) writeFrame(receiver *core.Receiver, data []byte, ts uint32) erro
 // with a per-track sequence number and timestamp. Raw payload codecs are
 // packetized for the actual transport by downstream consumers.
 func (t *track) writePacket(receiver *core.Receiver, data []byte, ts uint32) {
+	// Raw payloads use version zero so RTP payloaders do not skip them.
+	var version uint8
+	if t.codec.IsRTP() {
+		version = 2
+	}
+
 	packet := &rtp.Packet{
 		Header: rtp.Header{
-			Version:        2,
+			Version:        version,
 			Marker:         true,
 			PayloadType:    t.codec.PayloadType,
 			SequenceNumber: t.seq,
