@@ -14,6 +14,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/magic/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 	"github.com/AlexxIT/go2rtc/pkg/wav"
 	"github.com/AlexxIT/go2rtc/pkg/y4m"
 )
@@ -33,6 +34,8 @@ func Open(r io.Reader) (core.Producer, error) {
 		return wav.Open(rd)
 	case y4m.FourCC:
 		return y4m.Open(rd)
+	case nut.Signature:
+		return nut.Open(rd)
 	}
 
 	switch string(b[:3]) {
@@ -40,12 +43,12 @@ func Open(r io.Reader) (core.Producer, error) {
 		return flv.Open(rd)
 	}
 
-	switch string(b[:2]) {
-	case "\xFF\xD8":
+	switch [2]byte(b) {
+	case [2]byte{0xFF, 0xD8}:
 		return mjpeg.Open(rd)
-	case "\xFF\xF1", "\xFF\xF9":
+	case [2]byte{0xFF, 0xF1}, [2]byte{0xFF, 0xF9}:
 		return aac.Open(rd)
-	case "--":
+	case [2]byte{'-', '-'}:
 		return mpjpeg.Open(rd)
 	}
 

@@ -3,6 +3,7 @@ package rtsp
 import (
 	"errors"
 	"io"
+	"math/rand/v2"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -85,6 +86,8 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 	var buf []byte
 	var n int
 
+	ssrc := rand.Uint32() | 1
+
 	video := codec.IsVideo()
 	if video {
 		buf = make([]byte, startVideoBuf)
@@ -115,6 +118,11 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 				SSRC:           packet.SSRC,
 			},
 			Payload: packet.Payload,
+		}
+
+		// Packetizers may leave SSRC unset. Keep a stable SSRC for this track.
+		if clone.SSRC == 0 {
+			clone.SSRC = ssrc
 		}
 
 		if !video {

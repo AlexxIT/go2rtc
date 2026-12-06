@@ -17,6 +17,8 @@ import (
 // TestKeyframeRequest - the browser asks for a keyframe with PLI and FIR, the
 // request goes to the source of that track only
 func TestKeyframeRequest(t *testing.T) {
+	t.Parallel()
+
 	api, err := NewAPI()
 	require.Nil(t, err)
 

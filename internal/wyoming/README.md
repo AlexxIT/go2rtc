@@ -152,7 +152,7 @@ Satellite on Windows server using FFmpeg and FFplay.
 streams:
   satellite_win:
     - exec:ffmpeg -hide_banner -f dshow -i "audio=Microphone (High Definition Audio Device)" -c pcm_s16le -ar 16000 -ac 1 -f wav -
-    - exec:ffplay -hide_banner -nodisp -probesize 32 -f s16le -ar 22050 -#backchannel=1#audio=s16le/22050
+    - exec:ffplay -hide_banner -nodisp -i -#backchannel=1
 
 wyoming:
   satellite_win:
@@ -204,7 +204,7 @@ streams:
   wyoming_mic_external:
     - exec:ffmpeg -hide_banner -f dshow -i "audio=Microphone (High Definition Audio Device)" -c pcm_s16le -ar 16000 -ac 1 -f wav -
   wyoming_snd_external:
-    - exec:ffplay -hide_banner -nodisp -probesize 32 -f s16le -ar 22050 -#backchannel=1#audio=s16le/22050
+    - exec:ffplay -hide_banner -nodisp -i -#backchannel=1
 
 wyoming:
   wyoming_mic_external:

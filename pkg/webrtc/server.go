@@ -2,6 +2,7 @@ package webrtc
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/sdp/v3"
@@ -149,6 +150,26 @@ transeivers:
 
 		for _, sender := range c.Senders {
 			if sender.Media.ID == tr.Mid() {
+				// Prefer the actual outgoing codec in the SDP answer.
+				// Pion may advertise multiple codecs (e.g. OPUS, PCMU, PCMA),
+				// while go2rtc sends only PCMA. Clients that select the first
+				// codec before receiving RTP (including go2rtc itself) may fail.
+				//
+				// Move the selected payload type to the front, preserving other codecs.
+				// Only apply to sendonly transceivers, since sendrecv may use
+				// different codecs for incoming and outgoing media.
+				if tr.Direction() == webrtc.RTPTransceiverDirectionSendonly {
+					codecs := tr.Sender().GetParameters().Codecs
+					i := slices.IndexFunc(codecs, func(codec webrtc.RTPCodecParameters) bool {
+						return codec.PayloadType == webrtc.PayloadType(sender.Codec.PayloadType)
+					})
+					if i > 0 {
+						codecs = slices.Concat(codecs[i:i+1], codecs[:i], codecs[i+1:])
+						if err = tr.SetCodecPreferences(codecs); err != nil {
+							return
+						}
+					}
+				}
 				continue transeivers
 			}
 		}

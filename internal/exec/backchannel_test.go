@@ -1,0 +1,149 @@
+package exec
+
+import (
+	"io"
+	"net/url"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/wav"
+	"github.com/stretchr/testify/require"
+)
+
+func TestExecBackchannelExitError(t *testing.T) {
+	t.Parallel()
+
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	prod, err := handleBackchannel("exec:test", []string{exe, "-test.run=^TestBackchannelHelperProcess$", "--", "exit-error"}, url.Values{"format": {"pcm"}, "timeout": {"-1"}})
+	require.NoError(t, err)
+	p := prod.(*pcm.Backchannel)
+	defer p.Stop()
+	media := p.GetMedias()[0]
+	track := core.NewReceiver(media, media.Codecs[0])
+	require.NoError(t, p.AddTrack(media, track.Codec, track))
+	done := make(chan error, 1)
+	go func() { done <- p.Start() }()
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, "backchannel test failure")
+	case <-time.After(10 * time.Second):
+		t.Fatal("backchannel did not finish")
+	}
+}
+
+func TestExecBackchannelFormats(t *testing.T) {
+	t.Parallel()
+
+	exe, err := os.Executable()
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		query  url.Values
+		format string
+		codec  core.Codec
+		mode   string
+	}{
+		{"default PCM", nil, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
+		{"default PCMA", nil, "wav", core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, "wav-pcma"},
+		{"default PCMU", nil, "wav", core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, "wav-pcmu"},
+		{"explicit WAV", url.Values{"format": {"wav"}, "audio": {"s16le/24000/1"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
+		{"WAV with audio", url.Values{"audio": {"s16le/24000/1"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
+		{"raw with audio", url.Values{"format": {"pcm"}, "audio": {"s16le/16000"}}, "pcm", core.Codec{Name: core.CodecPCML, ClockRate: 16000}, "raw"},
+		{"explicit raw", url.Values{"format": {"pcm"}}, "pcm", core.Codec{Name: core.CodecPCML, ClockRate: 16000}, "raw"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			prod, err := handleBackchannel("exec:test", []string{exe, "-test.run=^TestBackchannelHelperProcess$", "--", tc.mode}, tc.query)
+			require.NoError(t, err)
+			p := prod.(*pcm.Backchannel)
+			t.Cleanup(func() { _ = p.Stop() })
+			require.Equal(t, tc.format, p.FormatName)
+
+			media := p.GetMedias()[0]
+			remote := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{&tc.codec}}
+			codec, remoteCodec := media.MatchMedia(remote)
+			require.NotNil(t, codec)
+			track := core.NewReceiver(remote, remoteCodec)
+			require.NoError(t, p.AddTrack(media, codec, track))
+			track.WriteRTP(&core.Packet{Payload: []byte("pcm test")})
+
+			done := make(chan error, 1)
+			go func() { done <- p.Start() }()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("backchannel did not finish")
+			}
+		})
+	}
+}
+
+func TestExecBackchannelInvalidFormat(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	args := []string{exe, "-test.run=^TestBackchannelHelperProcess$", "--", "sleep"}
+	for _, query := range []url.Values{
+		{"format": {"invalid"}},
+		{"format": {"wav"}, "audio": {"opus/48000"}},
+		{"format": {"wav"}, "audio": {"s16le"}},
+		{"format": {"wav"}, "audio": {"s16le/24000/2"}},
+	} {
+		_, err := handleBackchannel("exec:test", args, query)
+		require.ErrorContains(t, err, "unsupported")
+	}
+}
+
+// Opening a backchannel launches the process immediately. A startup error
+// must be returned before a producer is handed to streams.
+func TestExecBackchannelStartFailure(t *testing.T) {
+	prod, err := handleBackchannel("exec:test", []string{t.TempDir() + "/missing-executable"}, nil)
+	require.Error(t, err)
+	require.Nil(t, prod)
+}
+
+// A real process checks both raw audio and WAV on stdin without FFmpeg.
+func TestBackchannelHelperProcess(t *testing.T) {
+	args := os.Args
+	if len(args) < 3 || args[len(args)-2] != "--" {
+		return
+	}
+	switch mode := args[len(args)-1]; mode {
+	case "sleep":
+		time.Sleep(time.Minute)
+	case "exit-error":
+		_, _ = os.Stderr.WriteString("backchannel test failure")
+		os.Exit(7)
+	case "wav-pcml", "wav-pcma", "wav-pcmu":
+		codec, err := wav.ReadHeader(os.Stdin)
+		require.NoError(t, err)
+		switch mode {
+		case "wav-pcml":
+			require.Equal(t, core.CodecPCML, codec.Name)
+			require.EqualValues(t, 24000, codec.ClockRate)
+			require.EqualValues(t, 1, codec.Channels)
+		case "wav-pcma":
+			require.Equal(t, core.CodecPCMA, codec.Name)
+			require.EqualValues(t, 8000, codec.ClockRate)
+			require.EqualValues(t, 1, codec.Channels)
+		case "wav-pcmu":
+			require.Equal(t, core.CodecPCMU, codec.Name)
+			require.EqualValues(t, 8000, codec.ClockRate)
+			require.EqualValues(t, 1, codec.Channels)
+		}
+	case "raw":
+	default:
+		os.Exit(1)
+	}
+	b := make([]byte, len("pcm test"))
+	_, err := io.ReadFull(os.Stdin, b)
+	require.NoError(t, err)
+	require.Equal(t, "pcm test", string(b))
+	os.Exit(0)
+}

@@ -1,34 +1,38 @@
 package pcm
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"sync/atomic"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/shell"
-	"github.com/pion/rtp"
 )
+
+// PipeWriter is an open writable destination. Close interrupts
+// writes and requests shutdown; Wait joins the destination. Both methods
+// must support concurrent and repeated calls.
+type PipeWriter interface {
+	io.WriteCloser
+	Wait() error
+}
 
 type Backchannel struct {
 	core.Connection
-	cmd *shell.Command
+
+	Writer PipeWriter
+	Header func(*core.Codec) []byte
+
+	sent atomic.Int64
 }
 
-func NewBackchannel(cmd *shell.Command, audio string) (core.Producer, error) {
+func NewBackchannel(wr PipeWriter, audio string) (*Backchannel, error) {
 	var codec *core.Codec
-
 	if audio == "" {
-		// default codec
 		codec = &core.Codec{Name: core.CodecPCML, ClockRate: 16000}
 	} else if codec = core.ParseCodecString(audio); codec == nil {
 		return nil, errors.New("pcm: unsupported audio format: " + audio)
-	}
-
-	medias := []*core.Media{
-		{
-			Kind:      core.KindAudio,
-			Direction: core.DirectionSendonly,
-			Codecs:    []*core.Codec{codec},
-		},
 	}
 
 	return &Backchannel{
@@ -36,34 +40,68 @@ func NewBackchannel(cmd *shell.Command, audio string) (core.Producer, error) {
 			ID:         core.NewID(),
 			FormatName: "pcm",
 			Protocol:   "pipe",
-			Medias:     medias,
-			Transport:  cmd,
+			Medias: []*core.Media{{
+				Kind:      core.KindAudio,
+				Direction: core.DirectionSendonly,
+				Codecs:    []*core.Codec{codec},
+			}},
 		},
-		cmd: cmd,
+		Writer: wr,
 	}, nil
 }
 
-func (c *Backchannel) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, error) {
+func (p *Backchannel) GetTrack(*core.Media, *core.Codec) (*core.Receiver, error) {
 	return nil, core.ErrCantGetTrack
 }
 
-func (c *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
-	wr, err := c.cmd.StdinPipe()
-	if err != nil {
-		return err
+func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
+	if len(p.Senders) != 0 {
+		return fmt.Errorf("%s: backchannel cannot add another track", p.FormatName)
+	}
+
+	// Write the container header before any audio reaches the transport.
+	if p.Header != nil {
+		b := p.Header(track.Codec)
+		if len(b) == 0 {
+			return fmt.Errorf("%s: unsupported backchannel header format", p.FormatName)
+		}
+
+		n, err := p.Writer.Write(b)
+		p.sent.Add(int64(n))
+		if err != nil {
+			return errors.Join(err, p.Writer.Close(), p.Writer.Wait())
+		}
 	}
 
 	sender := core.NewSender(media, track.Codec)
-	sender.Handler = func(packet *rtp.Packet) {
-		if n, err := wr.Write(packet.Payload); err == nil {
-			c.Send += n
+	sender.Handler = func(packet *core.Packet) {
+		n, err := p.Writer.Write(packet.Payload)
+		p.sent.Add(int64(n))
+		if err != nil {
+			_ = p.Writer.Close()
 		}
 	}
 	sender.HandleRTP(track)
-	c.Senders = append(c.Senders, sender)
+	p.Senders = append(p.Senders, sender)
 	return nil
 }
 
-func (c *Backchannel) Start() error {
-	return c.cmd.Run()
+func (p *Backchannel) Start() error {
+	// The transport is already open. Keep tracks for streams.reconnect.
+	return errors.Join(p.Writer.Wait(), p.Writer.Close())
+}
+
+func (p *Backchannel) Stop() error {
+	// Interrupt blocked writes before closing and joining the sender.
+	err := errors.Join(p.Writer.Close(), p.Connection.Stop())
+	for _, sender := range p.Senders {
+		sender.Wait()
+	}
+	return errors.Join(err, p.Writer.Wait())
+}
+
+func (p *Backchannel) MarshalJSON() ([]byte, error) {
+	info := p.Connection
+	info.Send = int(p.sent.Load())
+	return json.Marshal(info)
 }

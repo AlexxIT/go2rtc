@@ -148,6 +148,8 @@ func (p *nackPeer) resent() (packets, bytes int) {
 // retransmitted bytes than roughly what go2rtc itself sent. Without the limiter
 // the pion responder answers every NACK in full (measured ~29 MB for 1.2 MB sent).
 func TestNackFloodIsBudgeted(t *testing.T) {
+	t.Parallel()
+
 	p := newNackPeer(t)
 	seqs := p.send(t, 1024, 1200)
 
@@ -179,6 +181,8 @@ func TestNackFloodIsBudgeted(t *testing.T) {
 // however often it is requested. Payloads are small so the byte budget
 // (floor) is not what limits here.
 func TestNackResendsPerSequenceAreLimited(t *testing.T) {
+	t.Parallel()
+
 	p := newNackPeer(t)
 	seqs := p.send(t, 10, 100)
 
