@@ -97,7 +97,7 @@ func main() {
 		{"isapi", isapi.Init},
 		{"ivideon", ivideon.Init},
 		{"kasa", kasa.Init},
-		{"mpegts", mpeg.Init},
+		{"mpeg", mpeg.Init},
 		{"multitrans", multitrans.Init},
 		{"nest", nest.Init},
 		{"ring", ring.Init},
