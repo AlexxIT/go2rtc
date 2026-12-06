@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
@@ -183,8 +183,7 @@ func webRTCTalk(t *scenario, root, binary string, renegotiate bool) {
 		sender = tr.Sender()
 	}
 	address := "ws" + strings.TrimPrefix(s.api("ws", "src", "base"), "http")
-	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
-	conn, _, err := dialer.Dial(address, nil)
+	conn, err := websocket.Dial(address)
 	must(t, err)
 	defer conn.Close()
 	webRTCWSExchange(t, s, pc, conn, true)
