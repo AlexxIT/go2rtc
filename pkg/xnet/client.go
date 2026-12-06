@@ -210,17 +210,18 @@ func authRequest(req *http.Request, res *http.Response) (*http.Request, error) {
 	return wire, nil
 }
 
-// maxHeaderSize limits the total size of HTTP response headers.
-const maxHeaderSize = 1 << 20 // 1 MiB
+// maxDrainSize limits the size of an intermediate HTTP response body we drain.
+const maxDrainSize = 1 << 20 // 1 MiB
 
 // reuseConn consumes the intermediate body so the next response starts at
 // the correct position in the same buffered reader. If reuse is unsafe,
 // it closes the connection and returns nil to trigger a new dial.
 // The exchange deadline remains active, and draining is bounded to 1 MiB.
 func reuseConn(res *http.Response, c *httpConn) *httpConn {
-	if !res.Close && !res.Request.Close && !hasConnectionClose(res.Request.Header) {
+	if !res.Close && !res.Request.Close &&
+		!hasConnectionClose(res.Request.Header) && res.ContentLength <= maxDrainSize {
 		// Read one byte beyond the limit to distinguish EOF from a larger body.
-		if _, err := io.CopyN(io.Discard, res.Body, maxHeaderSize+1); err == io.EOF {
+		if _, err := io.CopyN(io.Discard, res.Body, maxDrainSize+1); err == io.EOF {
 			if res.Body.Close() == nil {
 				return c
 			}
@@ -249,6 +250,9 @@ func hasConnectionClose(header http.Header) bool {
 func sameOrigin(a, b *url.URL) bool {
 	return a.Scheme == b.Scheme && shouldCopyHeaderOnRedirect(a, b) && defaultPort(a) == defaultPort(b)
 }
+
+// maxHeaderSize limits the total size of HTTP response headers.
+const maxHeaderSize = 1 << 20 // 1 MiB
 
 func dialHTTP(req *http.Request) (*httpConn, error) {
 	switch req.URL.Scheme {
