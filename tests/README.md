@@ -40,14 +40,14 @@ From the repository root:
 
 ```sh
 go build -o /tmp/go2rtc .
-go build -o /tmp/go2rtc-test ./examples/tests
+go build -o /tmp/go2rtc-test ./tests
 /tmp/go2rtc-test -bin /tmp/go2rtc -artifacts /tmp/go2rtc-integration
 ```
 
 Or run without building the test runner first:
 
 ```sh
-go run ./examples/tests -bin /tmp/go2rtc
+go run ./tests -bin /tmp/go2rtc
 ```
 
 Select scenarios by regular expression, list them, or stop on the first failure:

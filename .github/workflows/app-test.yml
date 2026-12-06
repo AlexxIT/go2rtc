@@ -31,7 +31,7 @@ jobs:
         run: go build -o "$RUNNER_TEMP/go2rtc" .
 
       - name: Build app runner
-        run: go build -o "$RUNNER_TEMP/go2rtc-test" ./examples/tests
+        run: go build -o "$RUNNER_TEMP/go2rtc-test" ./tests
 
       - name: Run app tests
         timeout-minutes: 12

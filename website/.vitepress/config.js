@@ -186,7 +186,7 @@ export default defineConfig({
     },
 
     srcDir: '..',
-    srcExclude: ['examples/', 'pkg/'],
+    srcExclude: ['examples/', 'pkg/', 'tests/'],
 
     // cleanUrls: true,
     ignoreDeadLinks: true,
