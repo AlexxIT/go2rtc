@@ -16,22 +16,49 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
-// Do sends an HTTP/1.1 request on a dedicated connection, reusing it for
-// authentication and same-origin redirects when possible.
-// Closing the response body closes the connection.
-func Do(req *http.Request) (*http.Response, error) {
-	res, _, err := Open(req)
-	return res, err
-}
-
 // maxRedirects limits the number of consecutive redirects,
 // matching the default behavior of net/http.
 const maxRedirects = 10
 
+// Client sends HTTP/1.1 requests on dedicated connections. The zero value
+// uses the default connection and exchange timeouts.
+// A negative timeout disables that limit, but does not disable context
+// cancellation or deadlines set by the caller.
+type Client struct {
+	// DialTimeout covers DNS resolution, TCP connect and TLS handshake.
+	DialTimeout time.Duration
+
+	// HandshakeTimeout limits network I/O during each HTTP exchange, including
+	// draining intermediate responses. Authentication retries and redirects
+	// receive a fresh timeout. The final response body is not limited.
+	HandshakeTimeout time.Duration
+}
+
+// DefaultClient is the client used by Do and Open.
+var DefaultClient = &Client{}
+
+// Do sends an HTTP/1.1 request using DefaultClient.
+func Do(req *http.Request) (*http.Response, error) {
+	return DefaultClient.Do(req)
+}
+
+// Open calls DefaultClient.Open.
+func Open(req *http.Request) (*http.Response, net.Conn, error) {
+	return DefaultClient.Open(req)
+}
+
+// Do sends an HTTP/1.1 request on a dedicated connection, reusing it for
+// authentication and same-origin redirects when possible.
+// Closing the response body closes the connection.
+func (c *Client) Do(req *http.Request) (*http.Response, error) {
+	res, _, err := c.Open(req)
+	return res, err
+}
+
 // Open is like Do but also returns the underlying connection, including
 // any bytes buffered while reading the response headers.
 // Use either the response body or the connection for reading, not both.
-func Open(req *http.Request) (*http.Response, net.Conn, error) {
+func (c *Client) Open(req *http.Request) (*http.Response, net.Conn, error) {
 	if req == nil || req.URL == nil {
 		return nil, nil, errors.New("http: missing request URL")
 	}
@@ -46,13 +73,13 @@ func Open(req *http.Request) (*http.Response, net.Conn, error) {
 	}
 
 	var res *http.Response
-	var c *httpConn
+	var hc *httpConn
 	var err error
 
 	// Follow redirects before returning ownership of the final connection.
 redirects:
 	for i := 0; ; i++ {
-		res, c, err = doRequest(req, c)
+		res, hc, err = c.doRequest(req, hc)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -80,14 +107,14 @@ redirects:
 		}
 
 		if i == maxRedirects-1 {
-			_ = c.Close()
+			_ = hc.Close()
 			return nil, nil, errors.New("http: too many redirects")
 		}
 
 		// Resolve relative redirects against the current request URL.
 		u, err := req.URL.Parse(location)
 		if err != nil {
-			_ = c.Close()
+			_ = hc.Close()
 			return nil, nil, err
 		}
 
@@ -124,17 +151,17 @@ redirects:
 			next.Header.Del("Trailer")
 			next.Header.Del("Content-Type")
 		} else if err = rewindBody(next); err != nil {
-			_ = c.Close()
+			_ = hc.Close()
 			return nil, nil, err
 		}
 
 		// Credentials may be forwarded to the same host, but a connection
 		// can only be reused for the same scheme, host and effective port.
 		if sameOrigin(req.URL, u) {
-			c = reuseConn(res, c)
+			hc = reuseConn(res, hc)
 		} else {
-			_ = c.Close()
-			c = nil
+			_ = hc.Close()
+			hc = nil
 		}
 
 		req = next
@@ -142,25 +169,25 @@ redirects:
 
 	// Keep the exchange deadline active for intermediate responses, but
 	// remove it before handing a potentially endless stream to the caller.
-	if err = c.SetDeadline(time.Time{}); err != nil {
-		_ = c.Close()
+	if err = hc.SetDeadline(time.Time{}); err != nil {
+		_ = hc.Close()
 		return nil, nil, err
 	}
 	// ReadResponse returns no HTTP body for 101. Expose the buffered
 	// connection for bidirectional traffic after the protocol switch.
 	if res.StatusCode == http.StatusSwitchingProtocols {
-		res.Body = c
+		res.Body = hc
 	} else {
 		// Preserve HTTP body framing (e.g. chunked encoding) and expose deadlines.
-		res.Body = &httpBody{Reader: res.Body, conn: c}
+		res.Body = &httpBody{Reader: res.Body, conn: hc}
 	}
-	return res, c, nil
+	return res, hc, nil
 }
 
-func doRequest(req *http.Request, c *httpConn) (*http.Response, *httpConn, error) {
+func (c *Client) doRequest(req *http.Request, hc *httpConn) (*http.Response, *httpConn, error) {
 	// Wait for a challenge before adding credentials: some cameras reject
 	// preemptive Basic authentication.
-	res, c, err := roundTrip(req, c)
+	res, hc, err := c.roundTrip(req, hc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,15 +195,15 @@ func doRequest(req *http.Request, c *httpConn) (*http.Response, *httpConn, error
 	if res.StatusCode == http.StatusUnauthorized && req.URL.User != nil {
 		wire, err := authRequest(req, res)
 		if err != nil {
-			_ = c.Close()
+			_ = hc.Close()
 			return nil, nil, err
 		}
 
 		// Retry authentication only once, on the same connection if possible.
-		return roundTrip(wire, reuseConn(res, c))
+		return c.roundTrip(wire, reuseConn(res, hc))
 	}
 
-	return res, c, nil
+	return res, hc, nil
 }
 
 // authRequest builds a retry with a fresh body, leaving the original request intact.
@@ -254,7 +281,7 @@ func sameOrigin(a, b *url.URL) bool {
 // maxHeaderSize limits the total size of HTTP response headers.
 const maxHeaderSize = 1 << 20 // 1 MiB
 
-func dialHTTP(req *http.Request) (*httpConn, error) {
+func (c *Client) dialHTTP(req *http.Request) (*httpConn, error) {
 	switch req.URL.Scheme {
 	case "http", "https", "httpx":
 	default:
@@ -264,7 +291,7 @@ func dialHTTP(req *http.Request) (*httpConn, error) {
 		return nil, errors.New("http: unsupported scheme: " + req.URL.Scheme)
 	}
 
-	conn, err := DialContext(req.Context(), req.URL, core.ConnDialTimeout)
+	conn, err := DialContext(req.Context(), req.URL, resolveTimeout(c.DialTimeout))
 	if err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
@@ -274,38 +301,43 @@ func dialHTTP(req *http.Request) (*httpConn, error) {
 
 	// Limit response headers, but not the media stream that follows them.
 	limit := &io.LimitedReader{R: conn, N: maxHeaderSize}
-	c := &httpConn{Conn: &Conn{Conn: conn, Reader: bufio.NewReader(limit)}, limit: limit}
+	hc := &httpConn{Conn: &Conn{Conn: conn, Reader: bufio.NewReader(limit)}, limit: limit}
 	// Cancellation must interrupt both the HTTP exchange and subsequent streaming.
-	c.stop = context.AfterFunc(req.Context(), func() { _ = conn.Close() })
+	hc.stop = context.AfterFunc(req.Context(), func() { _ = conn.Close() })
 
-	return c, nil
+	return hc, nil
 }
 
 // roundTrip sends one request using an existing connection or dials a new one.
 // The response body remains unwrapped so intermediate responses can be drained.
-func roundTrip(req *http.Request, c *httpConn) (*http.Response, *httpConn, error) {
+func (c *Client) roundTrip(req *http.Request, hc *httpConn) (*http.Response, *httpConn, error) {
 	var err error
-	if c == nil {
-		if c, err = dialHTTP(req); err != nil {
+	if hc == nil {
+		if hc, err = c.dialHTTP(req); err != nil {
 			return nil, nil, err
 		}
 	}
 
 	// Restore the header limit for each exchange without resetting the reader.
-	c.limit.N = maxHeaderSize
-	conn := c.Conn.Conn
+	hc.limit.N = maxHeaderSize
+	conn := hc.Conn.Conn
 
-	// Bound the HTTP exchange, including draining an intermediate response.
-	if err = conn.SetDeadline(time.Now().Add(core.ConnDialTimeout)); err != nil {
+	// Set a new deadline for each exchange, including on a reused connection.
+	// A zero deadline clears the limit when the timeout is disabled.
+	var deadline time.Time
+	if timeout := resolveTimeout(c.HandshakeTimeout); timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
+	if err = conn.SetDeadline(deadline); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
-		_ = c.Close()
+		_ = hc.Close()
 		return nil, nil, err
 	}
 
 	if err = writeRequest(conn, req); err != nil {
-		_ = c.Close()
+		_ = hc.Close()
 		if ctxErr := req.Context().Err(); ctxErr != nil {
 			err = ctxErr
 		}
@@ -313,9 +345,9 @@ func roundTrip(req *http.Request, c *httpConn) (*http.Response, *httpConn, error
 	}
 
 	for {
-		res, err := http.ReadResponse(c.Reader, req)
+		res, err := http.ReadResponse(hc.Reader, req)
 		if err != nil {
-			_ = c.Close()
+			_ = hc.Close()
 			if ctxErr := req.Context().Err(); ctxErr != nil {
 				err = ctxErr
 			}
@@ -328,9 +360,18 @@ func roundTrip(req *http.Request, c *httpConn) (*http.Response, *httpConn, error
 		}
 
 		// Effectively disable the limit for the body, preserving buffered bytes.
-		c.limit.N = math.MaxInt64
-		return res, c, nil
+		hc.limit.N = math.MaxInt64
+		return res, hc, nil
 	}
+}
+
+// resolveTimeout keeps finite defaults for the zero-value Client while
+// allowing callers to explicitly disable a timeout with a negative value.
+func resolveTimeout(timeout time.Duration) time.Duration {
+	if timeout == 0 {
+		return core.ConnDialTimeout
+	}
+	return max(timeout, 0)
 }
 
 // writeRequest closes a blocked request body on context cancellation.

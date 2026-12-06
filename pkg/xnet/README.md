@@ -26,3 +26,17 @@ Unlike the standard `net/http` client, the xnet client:
 The implementation relies on Go's standard HTTP request serialization and response parsing.
 
 It is not intended to replace `net/http` for general-purpose HTTP requests.
+
+### Timeouts
+
+The package-level `Do` and `Open` functions use `DefaultClient`. Use a separate `Client` to customize timeouts:
+
+```go
+client := xnet.Client{
+    DialTimeout:      5 * time.Second,
+    HandshakeTimeout: 15 * time.Second,
+}
+res, err := client.Do(req)
+```
+
+Both fields default to `core.ConnDialTimeout` (5 seconds) when zero. A negative value disables the corresponding timeout. `DialTimeout` covers DNS, TCP and TLS. `HandshakeTimeout` limits network I/O during each HTTP exchange, including intermediate response bodies, and is renewed for authentication retries and redirects. Neither timeout limits the final response body. The request context still controls the entire connection lifetime; use connection deadlines to limit subsequent reads and writes.
