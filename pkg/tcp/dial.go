@@ -33,7 +33,7 @@ func Dial(u *url.URL, timeout time.Duration) (net.Conn, error) {
 	switch u.Scheme {
 	case "rtsp", "rtmp":
 	case "rtsps", "rtspx", "rtmps", "rtmpx":
-		if u.Scheme[4] == 'x' || IsIP(hostname) {
+		if u.Scheme[4] == 'x' || net.ParseIP(hostname) != nil {
 			secure = &tls.Config{InsecureSkipVerify: true}
 		} else {
 			secure = &tls.Config{ServerName: hostname}
