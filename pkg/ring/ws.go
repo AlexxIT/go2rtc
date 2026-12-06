@@ -1,14 +1,15 @@
 package ring
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 )
 
 type SessionBody struct {
@@ -115,18 +116,13 @@ func StartWebsocket(cameraID int, api *RingApi) (*WSClient, error) {
 	url := fmt.Sprintf("wss://api.prod.signalling.ring.devices.a2z.com/ws?api_version=4.0&auth_type=ring_solutions&client_id=ring_site-%s&token=%s",
 		uuid.NewString(), url.QueryEscape(ticket.Ticket))
 
-	httpHeader := http.Header{}
-	httpHeader.Set("User-Agent", "android:com.ringapp")
-
-	client.ws, _, err = websocket.DefaultDialer.Dial(url, httpHeader)
+	dialer := websocket.Dialer{
+		Header: http.Header{"User-Agent": {"android:com.ringapp"}},
+	}
+	client.ws, err = dialer.Dial(url)
 	if err != nil {
 		return nil, err
 	}
-
-	client.ws.SetCloseHandler(func(code int, text string) error {
-		client.onWsClose()
-		return nil
-	})
 
 	go client.startPingLoop()
 	go client.startMessageLoop()
@@ -178,6 +174,10 @@ func (c *WSClient) startMessageLoop() {
 		default:
 			var res WSMessage
 			if err := c.ws.ReadJSON(&res); err != nil {
+				var closeErr *websocket.CloseError
+				if errors.As(err, &closeErr) {
+					c.onWsClose()
+				}
 				select {
 				case <-c.closed:
 					// Ignore error if closed

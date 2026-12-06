@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 	"github.com/pion/stun/v4"
 	"github.com/pion/turn/v5"
 	pion "github.com/pion/webrtc/v4"
@@ -298,9 +298,7 @@ func webRTCWSWithICE(t *scenario, root, binary, mode string) {
 	offer := webRTCOffer(t, pc)
 	must(t, os.WriteFile(filepath.Join(s.dir, "offer.sdp"), []byte(offer), 0600))
 	address := "ws" + strings.TrimPrefix(s.api("ws", "src", "base"), "http")
-	// Disable HTTP_PROXY and use a bounded handshake.
-	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
-	conn, _, err := dialer.Dial(address, nil)
+	conn, err := websocket.Dial(address)
 	must(t, err)
 	defer conn.Close()
 	defer pc.Close()
