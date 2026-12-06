@@ -1,9 +1,11 @@
 package core
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/pion/sdp/v3"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUnmarshalCodec(t *testing.T) {
@@ -122,4 +124,19 @@ func TestUnmarshalCodecMalformedRtpmap(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDecodeH264StartCode(t *testing.T) {
+	// some cameras put an Annex B start code before each parameter set
+	// https://github.com/AlexxIT/go2rtc/issues/2729
+	fmtp := "packetization-mode=1;sprop-parameter-sets=AAAAASdNADPnQGQc01AQEB8AAAMAAQAAAwAZNoAlgOF//wKA,AAAAASjuPIA="
+
+	profile, level := DecodeH264(fmtp)
+	require.Equal(t, "Main", profile)
+	require.Equal(t, byte(51), level)
+
+	codec := &Codec{Name: CodecH264, ClockRate: 90000, FmtpLine: fmtp}
+	b, err := json.Marshal(codec)
+	require.Nil(t, err)
+	require.JSONEq(t, `{"codec_name":"h264","codec_type":"video","profile":"Main","level":51}`, string(b))
 }

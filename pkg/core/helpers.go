@@ -59,6 +59,22 @@ func Between(s, sub1, sub2 string) string {
 	return s
 }
 
+// TrimStartCode removes a leading Annex B start code from a NAL unit.
+// Some cameras put one before each parameter set in the SDP fmtp line, even
+// though RFC 6184 and RFC 7798 define those fields as bare NAL units.
+// Minimal H264 SPS - 6 bytes, PPS - 3 bytes, so ">= 4" is safe check.
+func TrimStartCode(b []byte) []byte {
+	if len(b) >= 4 && b[0] == 0 && b[1] == 0 {
+		if b[2] == 1 {
+			return b[3:]
+		}
+		if b[2] == 0 && b[3] == 1 {
+			return b[4:]
+		}
+	}
+	return b
+}
+
 func Atoi(s string) (i int) {
 	if s != "" {
 		i, _ = strconv.Atoi(s)

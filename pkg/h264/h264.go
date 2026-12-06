@@ -79,7 +79,7 @@ func GetProfileLevelID(fmtp string) string {
 		// https://github.com/AlexxIT/go2rtc/issues/155
 		if s := core.Between(fmtp, "sprop-parameter-sets=", ","); s != "" {
 			sps, _ := base64.StdEncoding.DecodeString(s)
-			if sps = trimStartCode(sps); len(sps) >= 4 {
+			if sps = core.TrimStartCode(sps); len(sps) >= 4 {
 				conf = sps[1:4]
 			}
 		} else if s = core.Between(fmtp, "profile-level-id=", ";"); s != "" {
@@ -126,20 +126,7 @@ func GetParameterSet(fmtp string) (sps, pps []byte) {
 
 	// some cameras put an Annex B start code before each parameter set
 	// https://github.com/AlexxIT/go2rtc/issues/2729
-	return trimStartCode(sps), trimStartCode(pps)
-}
-
-func trimStartCode(b []byte) []byte {
-	// Minimal SPS - 6 bytes, PPS - 3 bytes, so ">= 4" is safe check.
-	if len(b) >= 4 && b[0] == 0 && b[1] == 0 {
-		if b[2] == 1 {
-			return b[3:]
-		}
-		if b[2] == 0 && b[3] == 1 {
-			return b[4:]
-		}
-	}
-	return b
+	return core.TrimStartCode(sps), core.TrimStartCode(pps)
 }
 
 // GetFmtpLine builds an fmtp line from the parameter sets in an AVCC payload.

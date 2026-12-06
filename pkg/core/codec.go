@@ -241,7 +241,10 @@ func UnmarshalCodec(md *sdp.MediaDescription, payloadType string) *Codec {
 
 func DecodeH264(fmtp string) (profile string, level byte) {
 	if ps := Between(fmtp, "sprop-parameter-sets=", ","); ps != "" {
-		if sps, _ := base64.StdEncoding.DecodeString(ps); len(sps) >= 4 {
+		sps, _ := base64.StdEncoding.DecodeString(ps)
+		// some cameras put an Annex B start code before each parameter set
+		// https://github.com/AlexxIT/go2rtc/issues/2729
+		if sps = TrimStartCode(sps); len(sps) >= 4 {
 			switch sps[1] {
 			case 0x42:
 				profile = "Baseline"
