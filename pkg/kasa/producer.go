@@ -13,7 +13,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
-	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/pion/rtp"
 )
 
@@ -32,7 +32,7 @@ func Dial(url string) (*Producer, error) {
 
 	req.URL.Scheme = "httpx"
 
-	res, err := tcp.Do(req)
+	res, err := xnet.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -50,6 +50,7 @@ func Dial(url string) (*Producer, error) {
 
 	b, err := buf.Peek(2)
 	if err != nil {
+		_ = res.Body.Close()
 		return nil, err
 	}
 
@@ -75,6 +76,7 @@ func Dial(url string) (*Producer, error) {
 		rd: core.NewReadBuffer(rd),
 	}
 	if err = prod.probe(); err != nil {
+		_ = res.Body.Close()
 		return nil, err
 	}
 	return prod, nil

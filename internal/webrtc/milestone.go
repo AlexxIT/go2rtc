@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	pion "github.com/pion/webrtc/v4"
 )
 
@@ -43,8 +43,9 @@ func (m *milestoneAPI) GetToken() error {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	// support httpx protocol
-	res, err := tcp.Do(req)
+	// Support HTTPS connections to IP addresses without certificate verification.
+	// https://github.com/AlexxIT/go2rtc/commit/40dd390
+	res, err := xnet.Do(req)
 	if err != nil {
 		return err
 	}
@@ -108,7 +109,7 @@ func (m *milestoneAPI) GetOffer() (string, error) {
 	req.Header.Set("Authorization", "Bearer "+m.token)
 	req.Header.Set("Content-Type", "application/json")
 
-	res, err := tcp.Do(req)
+	res, err := xnet.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +163,7 @@ func (m *milestoneAPI) SetAnswer(sdp string) error {
 	req.Header.Set("Authorization", "Bearer "+m.token)
 	req.Header.Set("Content-Type", "application/json")
 
-	res, err := tcp.Do(req)
+	res, err := xnet.Do(req)
 	if err != nil {
 		return err
 	}
