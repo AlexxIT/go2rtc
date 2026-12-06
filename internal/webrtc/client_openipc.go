@@ -8,16 +8,18 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 	pion "github.com/pion/webrtc/v4"
 )
 
 func openIPCClient(rawURL string, query url.Values) (core.Producer, error) {
 	// 1. Connect to signalign server
-	conn, _, err := websocket.DefaultDialer.Dial(rawURL, nil)
+	conn, err := websocket.Dial(rawURL)
 	if err != nil {
 		return nil, err
 	}
+
+	conn.MaxMessageBytes = 1 << 20
 
 	// 2. Load ICEServers from query param (base64 json)
 	var conf pion.Configuration
