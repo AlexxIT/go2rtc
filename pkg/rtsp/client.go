@@ -16,6 +16,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 // maxRedirects is the number of 301/302 redirects followed in a row,
@@ -47,7 +48,12 @@ func (c *Conn) Dial() (err error) {
 		} else {
 			timeout = core.ConnDialTimeout
 		}
-		conn, err = tcp.Dial(c.URL, timeout)
+		conn, err = xnet.Dial(c.URL, timeout)
+
+		// The insecure scheme controls TLS verification, not the RTSP request URI.
+		if err == nil && c.URL.Scheme == "rtspx" {
+			c.URL.Scheme = "rtsps"
+		}
 
 		if c.Transport != "udp" {
 			c.Protocol = "rtsp+tcp"
