@@ -3,7 +3,9 @@ package rtsp
 import (
 	"bufio"
 	"net"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +13,19 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDialInsecureTLS(t *testing.T) {
+	s := httptest.NewTLSServer(nil)
+	defer s.Close()
+
+	uri := strings.Replace(s.URL, "https://", "rtspx://", 1) + "/stream"
+	client := NewClient(uri)
+	require.NoError(t, client.Dial())
+	defer client.Close()
+
+	require.Equal(t, strings.Replace(uri, "rtspx://", "rtsps://", 1), client.URL.String())
+	require.Equal(t, uri, client.uri)
+}
 
 func TestTimeout(t *testing.T) {
 	t.Parallel()

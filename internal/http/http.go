@@ -15,7 +15,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/magic"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
-	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 func Init() {
@@ -60,13 +60,14 @@ func handleHTTP(rawURL string) (core.Producer, error) {
 	return prod, nil
 }
 
-func do(req *http.Request) (core.Producer, error) {
-	res, err := tcp.Do(req)
+func do(req *http.Request) (prod core.Producer, err error) {
+	res, err := xnet.Do(req)
 	if err != nil {
 		return nil, err
 	}
 
 	if res.StatusCode != http.StatusOK {
+		_ = res.Body.Close()
 		return nil, errors.New(res.Status)
 	}
 
@@ -81,9 +82,17 @@ func do(req *http.Request) (core.Producer, error) {
 		ext = req.URL.Path[i+1:]
 	}
 
+	// A successful producer owns the body; a failed probe must close it here.
+	defer func() {
+		if err != nil {
+			_ = res.Body.Close()
+		}
+	}()
+
 	switch {
 	case ct == "application/vnd.apple.mpegurl" || ext == "m3u8":
-		return hls.OpenURL(req.URL, res.Body)
+		// Resolve relative playlist and segment URLs against the final URL after redirects.
+		return hls.OpenURL(res.Request.URL, res.Body)
 	case ct == "image/jpeg":
 		return image.Open(res)
 	case ct == "multipart/x-mixed-replace":

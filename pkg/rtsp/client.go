@@ -10,11 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/AlexxIT/go2rtc/pkg/tcp/websocket"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 )
 
 // maxRedirects is the number of 301/302 redirects followed in a row,
@@ -46,7 +47,12 @@ func (c *Conn) Dial() (err error) {
 		} else if timeout < 0 {
 			timeout = 0
 		}
-		conn, err = tcp.Dial(c.URL, timeout)
+		conn, err = xnet.Dial(c.URL, timeout)
+
+		// The insecure scheme controls TLS verification, not the RTSP request URI.
+		if err == nil && c.URL.Scheme == "rtspx" {
+			c.URL.Scheme = "rtsps"
+		}
 
 		if c.Transport != "udp" {
 			c.Protocol = "rtsp+tcp"
@@ -54,7 +60,19 @@ func (c *Conn) Dial() (err error) {
 			c.Protocol = "rtsp+udp"
 		}
 	default:
-		conn, err = websocket.Dial(c.Transport)
+		// Axis cameras require the binary WebSocket subprotocol.
+		// https://github.com/AlexxIT/go2rtc/issues/415
+		dialer := websocket.Dialer{
+			Header:  http.Header{"Sec-WebSocket-Protocol": {"binary"}},
+			Timeout: time.Second * c.Timeout,
+		}
+		ws, err := dialer.Dial(c.Transport)
+		if err != nil {
+			return err
+		}
+
+		// RTSP and interleaved RTP use a continuous byte stream.
+		conn = ws.BinaryStream()
 		c.Protocol = "ws"
 	}
 	if err != nil {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flv"
-	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 func DialPlay(rawURL string) (*flv.Producer, error) {
@@ -18,7 +18,7 @@ func DialPlay(rawURL string) (*flv.Producer, error) {
 		return nil, err
 	}
 
-	conn, err := tcp.Dial(u, core.ConnDialTimeout)
+	conn, err := xnet.Dial(u, core.ConnDialTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func DialPublish(rawURL string, cons *flv.Consumer) (io.Writer, error) {
 		return nil, err
 	}
 
-	conn, err := tcp.Dial(u, core.ConnDialTimeout)
+	conn, err := xnet.Dial(u, core.ConnDialTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +84,10 @@ func NewClient(conn net.Conn, u *url.URL) (*Conn, error) {
 		}
 	}
 
+	// The insecure scheme controls TLS verification, not the RTMP tcUrl.
+	if u.Scheme == "rtmpx" {
+		u.Scheme = "rtmps"
+	}
 	c.url = u.String()
 
 	if err := c.clienHandshake(); err != nil {
