@@ -248,7 +248,7 @@ func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *s
 		"slow_exec": "exec:sleep 60#starttimeout=1", "slow_rtsp": `exec:sh -c "sleep 60" {output}#starttimeout=1`,
 		"bad_rtsp": "exec:ffmpeg -hide_banner -loglevel error -i missing-ci-input.mp4 -f rtsp {output}#starttimeout=10", "fallback": []string{bad, "exec:" + loop + " -c copy -f mpegts -"},
 	}
-	config := map[string]any{"app": map[string]any{"modules": []string{"api", "ws", "http", "rtsp", "rtmp", "exec", "ffmpeg", "mjpeg", "mp4", "hls", "mpegts"}}, "api": map[string]string{"listen": addr[0]}, "rtsp": map[string]string{"listen": addr[1]}, "rtmp": map[string]string{"listen": addr[2]}, "log": map[string]string{"level": "debug", "ffmpeg": "error"}, "ffmpeg": map[string]string{"file": "-stream_loop -1 -re -i {input}", "finite": "-t 4"}, "streams": streams}
+	config := map[string]any{"app": map[string]any{"modules": []string{"api", "ws", "http", "rtsp", "rtmp", "exec", "ffmpeg", "mjpeg", "mp4", "hls", "mpeg"}}, "api": map[string]string{"listen": addr[0]}, "rtsp": map[string]string{"listen": addr[1]}, "rtmp": map[string]string{"listen": addr[2]}, "log": map[string]string{"level": "debug", "ffmpeg": "error"}, "ffmpeg": map[string]string{"file": "-stream_loop -1 -re -i {input}", "finite": "-t 4"}, "streams": streams}
 	if opt.configure != nil {
 		opt.configure(s, config)
 	}
