@@ -1,5 +1,4 @@
-# Simple workflow for deploying static content to GitHub Pages
-name: Deploy static content to Pages
+name: Deploy website
 
 on:
   workflow_dispatch:
@@ -27,10 +26,10 @@ jobs:
           package-manager-cache: false
 
       - name: Install dependencies
-        run: npm install --no-package-lock
+        run: make npm_install
 
       - name: Build website
-        run: npm run docs:build
+        run: make website_build
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

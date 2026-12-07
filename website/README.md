@@ -11,15 +11,15 @@ The [go2rtc.org](https://go2rtc.org/) website is built with [VitePress](https://
 Run from the repository root (Node.js 24):
 
 ```sh
-npm install --no-package-lock
-npm run docs:dev
+make npm_install
+make website_dev
 ```
 
 ## Build and preview
 
 ```sh
-npm run docs:build
-npm run docs:preview
+make website_build
+make website_preview
 ```
 
 The complete site, including the generated API reference, is written to `website/.vitepress/dist/`.

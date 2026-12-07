@@ -2,7 +2,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {defineConfig} from 'vitepress';
 
-function replace_link(md) {
+function replaceLinks(md) {
     const publicPath = /^(?:\.{1,2}\/)*website\/public\//;
     md.core.ruler.after('inline', 'replace-link', function (state) {
         for (const block of state.tokens) {
@@ -196,7 +196,7 @@ export default defineConfig({
     markdown: {
         config: (md) => {
             // change markdown links
-            md.use(replace_link);
+            md.use(replaceLinks);
         }
     },
 
@@ -215,6 +215,5 @@ export default defineConfig({
         await writeFile(join(dir, 'scalar.js'), getJsAsset());
     },
 
-    // cleanUrls: true,
     ignoreDeadLinks: true,
 });

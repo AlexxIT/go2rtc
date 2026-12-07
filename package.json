@@ -6,14 +6,6 @@
     "eslint-plugin-html": "^8.1.4",
     "vitepress": "2.0.0-alpha.21"
   },
-  "scripts": {
-    "docs:dev": "vitepress dev website --host",
-    "docs:build": "vitepress build website",
-    "docs:preview": "vitepress preview website",
-    "lint": "eslint www --ext .js,.html,.mjs",
-    "lint:fix": "eslint www --ext .js,.html,.mjs --fix",
-    "test:video-rtc": "node --test www/video-rtc.test.mjs"
-  },
   "eslintConfig": {
     "root": true,
     "env": {
