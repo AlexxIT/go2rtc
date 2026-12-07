@@ -1,6 +1,7 @@
 package magic
 
 import (
+	"bufio"
 	"bytes"
 	"os"
 	"testing"
@@ -13,7 +14,7 @@ func TestNUT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := Open(bytes.NewReader(b))
+	p, err := Open(bufio.NewReader(bytes.NewReader(b)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +24,7 @@ func TestNUT(t *testing.T) {
 	if len(p.GetMedias()) != 3 {
 		t.Fatalf("medias: %v", p.GetMedias())
 	}
-	if _, err = Open(bytes.NewReader([]byte("nut/invalid"))); err == nil {
+	if _, err = Open(bufio.NewReader(bytes.NewReader([]byte("nut/invalid")))); err == nil {
 		t.Fatal("accepted invalid signature")
 	}
 }

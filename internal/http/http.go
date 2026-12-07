@@ -102,7 +102,10 @@ func do(req *http.Request) (prod core.Producer, err error) {
 		return pcm.Open(res.Body)
 	}
 
-	return magic.Open(res.Body)
+	// xnet response bodies expose read deadlines and preserve HTTP framing.
+	body := res.Body.(core.DeadlineReader)
+	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
+	return magic.Open(rd)
 }
 
 func handleTCP(rawURL string) (core.Producer, error) {
@@ -116,7 +119,12 @@ func handleTCP(rawURL string) (core.Producer, error) {
 		return nil, err
 	}
 
-	return magic.Open(conn)
+	rd := core.NewTimeoutReaderSize(conn, core.ConnDeadline, core.BufferSize)
+	prod, err := magic.Open(rd)
+	if err != nil {
+		_ = rd.Close()
+	}
+	return prod, err
 }
 
 func apiStream(w http.ResponseWriter, r *http.Request) {

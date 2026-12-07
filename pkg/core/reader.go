@@ -12,6 +12,13 @@ type DeadlineReader interface {
 	SetReadDeadline(time.Time) error
 }
 
+// PeekReader supports inspecting and discarding buffered data.
+type PeekReader interface {
+	io.Reader
+	Peek(n int) ([]byte, error)
+	Discard(n int) (int, error)
+}
+
 // TimeoutReader refreshes the read deadline before each read operation.
 // Close and SetReadDeadline are forwarded to the underlying transport.
 type TimeoutReader struct {
