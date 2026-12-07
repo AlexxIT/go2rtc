@@ -1,14 +1,21 @@
 import {defineConfig} from 'vitepress';
 
 function replace_link(md) {
+    const publicPath = /^(?:\.{1,2}\/)*website\/public\//;
     md.core.ruler.after('inline', 'replace-link', function (state) {
         for (const block of state.tokens) {
+            if (block.type === 'html_block') {
+                block.content = block.content.replace(/(\bsrc=["'])(?:\.{1,2}\/)*website\/public\//g, '$1/');
+            }
             if (block.type === 'inline' && block.children) {
                 for (const token of block.children) {
                     const href = token.attrGet('href');
-                    if (href && href.indexOf('README.md') >= 0) {
-                        // token.attrJoin('style', 'color:red;');
-                        token.attrSet('href', href.replace('README.md', 'index.md'));
+                    if (href) {
+                        token.attrSet('href', href.replace(publicPath, '/').replace('README.md', 'index.md'));
+                    }
+                    const src = token.attrGet('src');
+                    if (src) {
+                        token.attrSet('src', src.replace(publicPath, '/'));
                     }
                 }
             }
@@ -187,6 +194,10 @@ export default defineConfig({
 
     srcDir: '..',
     srcExclude: ['examples/', 'pkg/', 'tests/'],
+
+    vite: {
+        publicDir: 'website/public',
+    },
 
     // cleanUrls: true,
     ignoreDeadLinks: true,

@@ -32,9 +32,6 @@ jobs:
       - name: Build docs
         run: npm run docs:build
 
-      - name: Copy docs into website
-        run: rsync -a --exclude '.vitepress/' --exclude 'README.md' website/ website/.vitepress/dist/
-
       - name: Build API reference
         run: |
           node --input-type=module <<'EOF'
