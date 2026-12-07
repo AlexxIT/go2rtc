@@ -2,10 +2,23 @@ name: Go tests
 
 on:
   push:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/go*'
+      - 'internal/**'
+      - 'pkg/**'
+      - '*go*'
+      - '!**/*.md'
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
