@@ -43,7 +43,7 @@
         const table = document.getElementById(tableID);
         table.innerText = 'loading...';
 
-        const r = typeof url === 'string' ? await fetch(url, {cache: 'no-cache'}) : url;
+        const r = typeof url === 'string' ? await fetch(new URL(url, location.href), {cache: 'no-cache'}) : url;
         if (!r.ok) {
             table.innerText = await r.text();
             return;
@@ -144,7 +144,7 @@
             ev.preventDefault();
 
             const params = new URLSearchParams(new FormData(ev.target));
-            const r = await fetch('api/homekit', {method: 'POST', body: params});
+            const r = await fetch(new URL('api/homekit', location.href), {method: 'POST', body: params});
             alert(r.ok ? 'OK' : 'ERROR: ' + await r.text());
 
             await reloadHomeKit();
@@ -154,7 +154,7 @@
             ev.preventDefault();
 
             const params = new URLSearchParams(new FormData(ev.target));
-            const r = await fetch('api/homekit?' + params.toString(), {method: 'DELETE'});
+            const r = await fetch(new URL('api/homekit?' + params.toString(), location.href), {method: 'DELETE'});
             alert(r.ok ? 'OK' : 'ERROR: ' + await r.text());
 
             await reloadHomeKit();
@@ -396,7 +396,7 @@
 
         document.getElementById('roborock-form').addEventListener('submit', async ev => {
             ev.preventDefault();
-            const r = await fetch('api/roborock', {method: 'POST', body: new FormData(ev.target)});
+            const r = await fetch(new URL('api/roborock', location.href), {method: 'POST', body: new FormData(ev.target)});
             await getSources('roborock-table', r);
         });
     </script>
@@ -436,7 +436,7 @@
         async function wyzeReload(ev) {
             if (ev) ev.target.nextElementSibling.style.display = 'grid';
 
-            const r = await fetch('api/wyze', {'cache': 'no-cache'});
+            const r = await fetch(new URL('api/wyze', location.href), {'cache': 'no-cache'});
             const data = await r.json();
             const users = document.getElementById('wyze-id');
             users.innerHTML = data.map(item => `<option value="${item}">${item}</option>`).join('');
@@ -451,7 +451,7 @@
             table.innerText = 'loading...';
 
             const params = new URLSearchParams(new FormData(ev.target));
-            const r = await fetch('api/wyze', {method: 'POST', body: params});
+            const r = await fetch(new URL('api/wyze', location.href), {method: 'POST', body: params});
 
             if (!r.ok) {
                 table.innerText = (await r.text()) || 'Unknown error';
@@ -512,7 +512,7 @@
             document.getElementById('xiaomi-captcha-form').style.display = 'none';
             document.getElementById('xiaomi-verify-form').style.display = 'none';
 
-            const r = await fetch('api/xiaomi', {'cache': 'no-cache'});
+            const r = await fetch(new URL('api/xiaomi', location.href), {'cache': 'no-cache'});
             const data = await r.json();
             const users = document.getElementById('xiaomi-id');
             users.innerHTML = data.map(item => `<option value="${item}">${item}</option>`).join('');
@@ -523,7 +523,7 @@
         async function xiaomiLogin(ev) {
             ev.preventDefault();
             const params = new URLSearchParams(new FormData(ev.target));
-            const r = await fetch('api/xiaomi', {method: 'POST', body: params});
+            const r = await fetch(new URL('api/xiaomi', location.href), {method: 'POST', body: params});
             if (r.status === 401) {
                 /** @type {{captcha: string, verify_email: string, verify_phone: string}} */
                 const data = await r.json();

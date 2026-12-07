@@ -61,7 +61,7 @@
 
 <script>
     document.getElementById('clean').addEventListener('click', async () => {
-        const r = await fetch('api/log', {method: 'DELETE'});
+        const r = await fetch(new URL('api/log', location.href), {method: 'DELETE'});
         if (r.ok) reload();
         alert(await r.text());
     });

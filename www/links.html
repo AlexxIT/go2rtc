@@ -75,7 +75,7 @@
         <h2>HomeKit server</h2>
     </div>
     <script>
-        fetch(`api/homekit?id=${src}`, {cache: 'no-cache'}).then(async (r) => {
+        fetch(new URL(`api/homekit?id=${src}`, location.href), {cache: 'no-cache'}).then(async (r) => {
             if (!r.ok) return;
 
             const div = document.querySelector('#homekit');
