@@ -95,12 +95,14 @@ func (s *Stream) RemoveProducer(prod core.Producer) {
 }
 
 func (s *Stream) stopProducers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if s.pending.Load() > 0 {
 		log.Trace().Msg("[streams] skip stop pending producer")
 		return
 	}
 
-	s.mu.Lock()
 producers:
 	for _, producer := range s.producers {
 		for _, track := range producer.receivers {
@@ -115,7 +117,6 @@ producers:
 		}
 		producer.stop()
 	}
-	s.mu.Unlock()
 }
 
 func (s *Stream) MarshalJSON() ([]byte, error) {
