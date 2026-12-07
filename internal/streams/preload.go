@@ -28,13 +28,6 @@ func AddPreload(name, rawQuery string) error {
 		return err
 	}
 
-	preloadsMu.Lock()
-	defer preloadsMu.Unlock()
-
-	if p := preloads[name]; p != nil {
-		p.stream.RemoveConsumer(p.Cons)
-	}
-
 	stream := Get(name)
 	if stream == nil {
 		return fmt.Errorf("streams: stream not found: %s", name)
@@ -45,17 +38,26 @@ func AddPreload(name, rawQuery string) error {
 		return err
 	}
 
+	// Keep camera I/O outside the global preload lock.
+	preloadsMu.Lock()
+	prev := preloads[name]
 	preloads[name] = &Preload{stream: stream, Cons: cons, Query: rawQuery}
+	preloadsMu.Unlock()
+
+	if prev != nil {
+		prev.stream.RemoveConsumer(prev.Cons)
+	}
 	return nil
 }
 
 func DelPreload(name string) error {
 	preloadsMu.Lock()
-	defer preloadsMu.Unlock()
+	p := preloads[name]
+	delete(preloads, name)
+	preloadsMu.Unlock()
 
-	if p := preloads[name]; p != nil {
+	if p != nil {
 		p.stream.RemoveConsumer(p.Cons)
-		delete(preloads, name)
 		return nil
 	}
 
