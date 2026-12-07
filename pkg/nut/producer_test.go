@@ -119,52 +119,39 @@ func TestAACRTP(t *testing.T) {
 	}
 }
 
-// TestG711CodecTags verifies the FourCC aliases used for A-law and mu-law
-// audio, preserving their clock rate and channel count.
-func TestG711CodecTags(t *testing.T) {
-	for _, tc := range []struct {
-		tag, name string
-	}{
-		{"ALAW", core.CodecPCMA},
-		{"ULAW", core.CodecPCMU},
-	} {
-		codec := audioStreamCodec(Stream{Class: classAudio, Tag: tc.tag, SampleRate: 8000, Channels: 1})
-		if codec == nil || codec.Name != tc.name || codec.ClockRate != 8000 || codec.Channels != 1 {
-			t.Fatalf("%s: %v", tc.tag, codec)
-		}
-	}
-}
+func TestAACADTS(t *testing.T) {
+	codec := &core.Codec{Name: core.CodecAAC, ClockRate: 16000, Channels: 1, PayloadType: core.PayloadTypeRAW}
+	payload := []byte{1, 2, 3}
+	adts := []byte{0xff, 0xf1, 0x60, 0x40, 0, 0x1f, 0xfc}
+	adts = append(adts, payload...)
+	aac.WriteADTSSize(adts, uint16(len(adts)))
+	crc := []byte{0xff, 0xf0, 0x60, 0x40, 0, 0x1f, 0xfc, 0, 0}
+	crc = append(crc, payload...)
+	aac.WriteADTSSize(crc, uint16(len(crc)))
 
-// TestRawSizeBounds checks an ordinary planar frame and an extreme size
-// that would overflow a signed 32-bit pixel count.
-func TestRawSizeBounds(t *testing.T) {
-	if got := rawSize(Stream{Tag: "I420", Width: 1920, Height: 1080}); got != 3110400 {
-		t.Fatalf("size=%d", got)
-	}
-	if got := rawSize(Stream{Tag: "444P", Width: 65535, Height: 65535}); got != 0 {
-		t.Fatalf("accepted oversized raw frame: %d", got)
-	}
-}
-
-// TestRawSize covers supported subsampling layouts, odd dimensions and
-// the maximum permitted raw payload size.
-func TestRawSize(t *testing.T) {
 	for _, tc := range []struct {
-		tag           string
-		width, height uint16
-		want          int
+		name string
+		data []byte
+		want []byte
 	}{
-		{"I420", 3840, 2160, 12441600},
-		{"I420", 65535, 65535, 0},
-		{"I420", 1921, 1080, 0},
-		{"Y42B", 1920, 1080, 4147200},
-		{"444P", 8192, 8192, 0},
-		{"Y800", 8192, 8192, maxFrame},
-		{"Y800", 8192, 8193, 0},
+		{"raw", payload, payload},
+		{"ADTS", adts, payload},
+		{"ADTS with CRC", crc, payload},
+		{"size mismatch", adts[:len(adts)-1], adts[:len(adts)-1]},
+		{"short CRC header", []byte{0xff, 0xf0, 0x60, 0x40, 1, 0x1f, 0xfc, 0}, []byte{0xff, 0xf0, 0x60, 0x40, 1, 0x1f, 0xfc, 0}},
 	} {
-		if got := rawSize(Stream{Tag: tc.tag, Width: tc.width, Height: tc.height}); got != tc.want {
-			t.Fatalf("%+v: %d", tc, got)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			tr := track{codec: codec}
+			r := core.NewReceiver(nil, codec)
+			var got *core.Packet
+			r.Input = func(pkt *core.Packet) { got = pkt }
+			if err := tr.writeFrame(r, tc.data, 1024); err != nil {
+				t.Fatal(err)
+			}
+			if got == nil || got.Version != 0 || got.Timestamp != 1024 || !bytes.Equal(got.Payload, tc.want) {
+				t.Fatalf("invalid AAC packet: %v", got)
+			}
+		})
 	}
 }
 

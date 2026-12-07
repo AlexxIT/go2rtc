@@ -4,11 +4,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
 	"github.com/stretchr/testify/require"
 )
+
+func TestUnmatchedRemoteTrack(t *testing.T) {
+	pc, err := pion.NewPeerConnection(pion.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	for _, mode := range []core.Mode{core.ModePassiveConsumer, core.ModePassiveProducer, core.ModeActiveProducer} {
+		c := &Conn{pc: pc, Mode: mode}
+		if media, codec := c.getMediaCodec(nil); media != nil || codec != nil {
+			t.Fatalf("mode %v: unexpected match", mode)
+		}
+	}
+}
 
 // Exercise the actual connection lifecycle and Pion NACK responder over local ICE.
 // The test receiver accepts a duplicate only so we can verify a requested repair

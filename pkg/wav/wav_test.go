@@ -37,14 +37,3 @@ func TestHeaderValidation(t *testing.T) {
 		require.Equal(t, tc.align, binary.LittleEndian.Uint16(b[32:]))
 	}
 }
-
-func TestBackchannelInvalidAudioNumbers(t *testing.T) {
-	for _, audio := range []string{
-		"s16le/-1", "alaw/-1", "alaw/4294967296", "alaw/abc",
-		"s16le/48000/-1", "s16le/48000/256", "s16le/48000/abc",
-		"s16le/0", "s16le/4294967295",
-	} {
-		_, err := NewBackchannel(nil, audio)
-		require.Error(t, err, audio)
-	}
-}

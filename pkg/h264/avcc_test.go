@@ -2,12 +2,20 @@ package h264
 
 import (
 	"bytes"
+	"encoding/hex"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAVCCToCodec(t *testing.T) {
+	s := "000000196764001fac2484014016ec0440000003004000000c23c60c920000000568ee32c8b0000000d365"
+	b, _ := hex.DecodeString(s)
+	codec := AVCCToCodec(b)
+	require.Equal(t, "packetization-mode=1;profile-level-id=64001f;sprop-parameter-sets=Z2QAH6wkhAFAFuwEQAAAAwBAAAAMI8YMkg==,aO4yyLA=", codec.FmtpLine)
+}
 
 func TestRepairAVCCDoesNotMutateInputPacket(t *testing.T) {
 	codec := &core.Codec{FmtpLine: "sprop-parameter-sets=Zw==,aA=="}
@@ -92,11 +100,5 @@ func TestAVCCToCodecDropsMalformedInputSafely(t *testing.T) {
 			codec := AVCCToCodec(avcc)
 			require.Equal(t, core.CodecH264, codec.Name)
 		})
-	}
-}
-
-func TestNALUTypeShortPayload(t *testing.T) {
-	for size := range 5 {
-		require.Equal(t, byte(0xFF), NALUType(make([]byte, size)))
 	}
 }

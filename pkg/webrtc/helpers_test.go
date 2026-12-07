@@ -3,7 +3,9 @@ package webrtc
 import (
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/ice/v4"
+	"github.com/pion/sdp/v3"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,4 +45,25 @@ func TestCandidateHostPriority(t *testing.T) {
 	}
 
 	require.Greater(t, CandidateHostPriority("udp", 1), CandidateHostPriority("tcp", 1))
+}
+
+func TestSendRecvFiltersNonMediaCodecs(t *testing.T) {
+	md := &sdp.MediaDescription{
+		MediaName: sdp.MediaName{Media: "audio", Formats: []string{"111", "126"}},
+		Attributes: []sdp.Attribute{
+			{Key: "sendrecv"},
+			{Key: "mid", Value: "0"},
+			{Key: "rtpmap", Value: "111 opus/48000/2"},
+			{Key: "rtpmap", Value: "126 telephone-event/8000"},
+		},
+	}
+	medias := UnmarshalMedias([]*sdp.MediaDescription{md})
+	if len(medias) != 2 {
+		t.Fatalf("got %d medias, want 2", len(medias))
+	}
+	for _, media := range medias {
+		if len(media.Codecs) != 1 || media.Codecs[0].Name != core.CodecOpus {
+			t.Fatalf("unexpected codecs: %v", media.Codecs)
+		}
+	}
 }

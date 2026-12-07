@@ -127,3 +127,15 @@ func TestGetTrackConcurrent(t *testing.T) {
 		}
 	}
 }
+
+func TestGetTrackRejectsUnsupportedCodec(t *testing.T) {
+	c := &Conn{Mode: core.ModePassiveConsumer}
+	codec := &core.Codec{Name: "TELEPHONE-EVENT", ClockRate: 8000, PayloadType: 126}
+	media := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}}
+	if MimeType(codec) != "" {
+		t.Fatal("unexpected MIME type")
+	}
+	if track, err := c.GetTrack(media, codec); err == nil || track != nil || len(c.Receivers) != 0 {
+		t.Fatalf("unsupported codec accepted: %v, %v", track, err)
+	}
+}

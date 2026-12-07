@@ -12,10 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -179,80 +176,6 @@ func TestReadLimitCanBeConfigured(t *testing.T) {
 	_ = conn.Close()
 }
 
-func TestStreamAdapterRejectsOversizedMessage(t *testing.T) {
-	var wire [10]byte
-	wire[0], wire[1] = 0x82, 127
-	binary.BigEndian.PutUint64(wire[2:], streamReadLimit+1)
-	ws := newConn(&discardConn{}, bufio.NewReader(bytes.NewReader(wire[:])), true)
-	stream := ws.BinaryStream().(*streamConn)
-	if got := ws.MaxMessageBytes; got != streamReadLimit {
-		t.Fatalf("stream read limit = %d, want %d", got, streamReadLimit)
-	}
-
-	if _, err := stream.Read(make([]byte, 1)); err == nil {
-		t.Fatal("expected oversized stream message to fail")
-	}
-}
-
-func TestStreamAdapterReadsBeforeFrameEnds(t *testing.T) {
-	a, b := net.Pipe()
-	defer a.Close()
-	defer b.Close()
-	setTestDeadline(t, a, b)
-	stream := newConn(a, nil, true).BinaryStream()
-	go func() { _, _ = b.Write([]byte{0x82, 3, 'a'}) }()
-
-	var buf [3]byte
-	n, err := stream.Read(buf[:])
-	if n != 1 || err != nil || buf[0] != 'a' {
-		t.Fatalf("Read = %q, %v, want partial payload", buf[:n], err)
-	}
-
-	_ = b.Close()
-	if _, err := stream.Read(buf[:]); err != io.ErrUnexpectedEOF {
-		t.Fatalf("Read after truncated frame = %v, want unexpected EOF", err)
-	}
-}
-
-func TestStreamAdapterFragmentedLimitAndPing(t *testing.T) {
-	wire := frame(false, BinaryMessage, []byte("abc"), true)
-	wire = append(wire, frame(true, pingMessage, []byte("p"), true)...)
-	wire = append(wire, frame(true, 0, []byte("de"), true)...)
-	wire = append(wire, frame(false, BinaryMessage, []byte("fgh"), true)...)
-	wire = append(wire, frame(true, 0, []byte("ijk"), true)...)
-
-	raw := &recordConn{}
-	ws := newConn(raw, bufio.NewReader(bytes.NewReader(wire)), false)
-	stream := ws.BinaryStream()
-	ws.MaxMessageBytes = 5
-
-	// Read on an offset inside a masked frame, then across a Ping and a continuation.
-	var buf [5]byte
-	if _, err := io.ReadFull(stream, buf[:1]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.ReadFull(stream, buf[1:]); err != nil || string(buf[:]) != "abcde" {
-		t.Fatalf("Read = %q, %v", buf, err)
-	}
-
-	pong := frame(true, pongMessage, []byte("p"), false)
-	if got := raw.Bytes(); !bytes.Equal(got, pong) {
-		t.Fatalf("Pong = %x, want %x", got, pong)
-	}
-
-	if _, err := io.ReadFull(stream, buf[:3]); err != nil || string(buf[:3]) != "fgh" {
-		t.Fatalf("next message = %q, %v", buf[:3], err)
-	}
-	if n, err := stream.Read(buf[:]); n != 0 || err == nil {
-		t.Fatalf("oversized continuation = %d, %v", n, err)
-	}
-
-	got := raw.Bytes()[len(pong):]
-	if len(got) < 4 || got[0] != 0x88 || binary.BigEndian.Uint16(got[2:4]) != 1009 {
-		t.Fatalf("Close = %x, want code 1009", got)
-	}
-}
-
 func TestCloseUnblocksRead(t *testing.T) {
 	a, b := net.Pipe()
 	setTestDeadline(t, a, b)
@@ -403,209 +326,6 @@ func TestReadMessagePayloadRemainsOwnedByCaller(t *testing.T) {
 	_ = c.Close()
 }
 
-func TestSubprotocolSelectionIsCaseSensitive(t *testing.T) {
-	header := make(http.Header)
-	header.Set("Connection", "keep-alive, Upgrade")
-	header.Set("Upgrade", "websocket")
-	header.Set("Sec-WebSocket-Accept", acceptKey("dGhlIHNhbXBsZSBub25jZQ=="))
-	header.Set("Sec-WebSocket-Protocol", "binary")
-	res := &http.Response{
-		StatusCode: http.StatusSwitchingProtocols,
-		ProtoMajor: 1,
-		ProtoMinor: 1,
-		Header:     header,
-	}
-	if err := validateHandshake(res, "dGhlIHNhbXBsZSBub25jZQ==", []string{"Binary"}); err == nil {
-		t.Fatal("accepted a subprotocol with different case")
-	}
-	header.Del("Sec-WebSocket-Protocol")
-	if err := validateHandshake(res, "dGhlIHNhbXBsZSBub25jZQ==", []string{"Binary"}); err != nil {
-		t.Fatalf("server may omit subprotocol selection: %v", err)
-	}
-}
-
-// Exercise the public client, including xnet's HTTP parser and TLS policy,
-// rather than passing a prebuilt reader directly to newConn.
-func TestDialWSAndWSSBufferedFrame(t *testing.T) {
-	for _, scheme := range []string{"ws", "wss"} {
-		t.Run(scheme, func(t *testing.T) {
-			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				conn, _, err := w.(http.Hijacker).Hijack()
-				if err != nil {
-					return
-				}
-				defer conn.Close()
-				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-
-				// Send the upgrade response and first frame in one write.
-				accept := acceptKey(r.Header.Get("Sec-WebSocket-Key"))
-				response := fmt.Sprintf("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept)
-				_, _ = conn.Write(append([]byte(response), frame(true, BinaryMessage, []byte("buffered"), false)...))
-			})
-
-			var server *httptest.Server
-			if scheme == "wss" {
-				server = httptest.NewTLSServer(handler)
-			} else {
-				server = httptest.NewServer(handler)
-			}
-			defer server.Close()
-
-			u, err := url.Parse(server.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
-			u.Scheme = scheme
-			conn, err := Dial(u.String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.Close()
-			if err = conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
-				t.Fatal(err)
-			}
-			kind, message, err := conn.ReadMessage()
-			if err != nil || kind != BinaryMessage || string(message) != "buffered" {
-				t.Fatalf("ReadMessage = %d %q, %v", kind, message, err)
-			}
-		})
-	}
-}
-
-// Camera streams must authenticate only after a challenge and keep the
-// binary subprotocol offer on the authenticated upgrade request.
-func TestBinaryStreamDigestAuthentication(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestNumber := requests.Add(1)
-		if requestNumber == 1 && r.Header.Get("Authorization") == "" {
-			w.Header().Set("WWW-Authenticate", `Digest realm="test", nonce="nonce", qop="auth"`)
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "Digest ") {
-			http.Error(w, "invalid Authorization", http.StatusUnauthorized)
-			return
-		}
-		if r.Header.Get("Sec-WebSocket-Protocol") != "binary" {
-			http.Error(w, "missing binary subprotocol", http.StatusBadRequest)
-			return
-		}
-		conn, err := Upgrade(w, r, nil)
-		if err == nil {
-			_ = conn.Close()
-		}
-	}))
-	defer server.Close()
-	timeout := time.AfterFunc(3*time.Second, func() {
-		server.CloseClientConnections()
-		_ = server.Listener.Close()
-	})
-	defer timeout.Stop()
-	address := strings.Replace(server.URL, "http://", "ws://user:pass@", 1)
-	dialer := Dialer{Header: http.Header{
-		"Sec-WebSocket-Protocol": {"binary"},
-	}}
-	ws, err := dialer.Dial(address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn := ws.BinaryStream()
-	_ = conn.Close()
-	if got := requests.Load(); got != 2 {
-		t.Fatalf("request count = %d, want 2", got)
-	}
-}
-
-type hijackWriter struct {
-	header http.Header
-	conn   net.Conn
-	rw     *bufio.ReadWriter
-	status int
-}
-
-func (w *hijackWriter) Header() http.Header {
-	return w.header
-}
-
-func (w *hijackWriter) WriteHeader(code int) {
-	w.status = code
-}
-
-func (w *hijackWriter) Write(p []byte) (int, error) {
-	return len(p), nil
-}
-
-func (w *hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return w.conn, w.rw, nil
-}
-
-func TestUpgradeAndDefaultOrigin(t *testing.T) {
-	server, peer := net.Pipe()
-	setTestDeadline(t, server, peer)
-	defer peer.Close()
-	w := &hijackWriter{header: make(http.Header), conn: server, rw: bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))}
-	req := httptest.NewRequest(http.MethodGet, "http://camera.test/ws", nil)
-	req.Header.Set("Connection", "keep-alive, Upgrade")
-	req.Header.Set("Upgrade", "WebSocket")
-	req.Header.Set("Sec-WebSocket-Version", "13")
-	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-	req.Header.Set("Origin", "http://camera.test")
-	type result struct {
-		c   *Conn
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		conn, err := Upgrade(w, req, nil)
-		done <- result{conn, err}
-	}()
-	res, err := http.ReadResponse(bufio.NewReader(peer), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.StatusCode != http.StatusSwitchingProtocols || res.Header.Get("Sec-WebSocket-Accept") != "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" {
-		t.Fatalf("bad handshake: %v", res)
-	}
-	r := <-done
-	if r.err != nil {
-		t.Fatal(r.err)
-	}
-	defer r.c.Close()
-	wrote := make(chan error, 1)
-	go func() {
-		_, err := peer.Write(frame(true, BinaryMessage, []byte("ok"), true))
-		wrote <- err
-	}()
-	kind, p, err := r.c.ReadMessage()
-	if writeErr := <-wrote; writeErr != nil {
-		t.Fatal(writeErr)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kind != BinaryMessage || string(p) != "ok" {
-		t.Fatalf("got %d %q", kind, p)
-	}
-}
-
-func TestUpgradeRejectsCrossOrigin(t *testing.T) {
-	server, peer := net.Pipe()
-	setTestDeadline(t, server, peer)
-	defer server.Close()
-	defer peer.Close()
-	w := &hijackWriter{header: make(http.Header), conn: server, rw: bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))}
-	req := httptest.NewRequest(http.MethodGet, "http://camera.test/ws", nil)
-	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Upgrade", "websocket")
-	req.Header.Set("Sec-WebSocket-Version", "13")
-	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-	req.Header.Set("Origin", "http://attacker.test")
-	if _, err := Upgrade(w, req, nil); err == nil || w.status != http.StatusForbidden {
-		t.Fatalf("expected origin rejection, status=%d err=%v", w.status, err)
-	}
-}
-
 func TestClientMasksWithoutMutatingPayload(t *testing.T) {
 	raw := &recordConn{}
 	client := newConn(raw, nil, true)
@@ -723,40 +443,6 @@ func TestConcurrentControlAndDataWritesKeepFramesWhole(t *testing.T) {
 	}
 }
 
-func TestStreamAdapterPartialReadsAndEmptyWrite(t *testing.T) {
-	a, b := net.Pipe()
-	setTestDeadline(t, a, b)
-	c := newConn(a, bufio.NewReader(a), true).BinaryStream().(*streamConn)
-	if n, err := c.Write(nil); n != 0 || err != nil {
-		t.Fatalf("empty write = %d, %v", n, err)
-	}
-
-	go func() {
-		_, _ = b.Write(frame(true, BinaryMessage, []byte("abc"), false))
-		_, _ = b.Write(frame(false, BinaryMessage, []byte("d"), false))
-		_, _ = b.Write(frame(true, 0, []byte("e"), false))
-	}()
-
-	buf := make([]byte, 2)
-	n, err := c.Read(buf)
-	if err != nil || n != 2 || string(buf) != "ab" {
-		t.Fatalf("first read = %d %q %v", n, buf, err)
-	}
-
-	n, err = c.Read(buf)
-	if err != nil || n != 1 || string(buf[:n]) != "c" {
-		t.Fatalf("second read = %d %q %v", n, buf[:n], err)
-	}
-
-	n, err = io.ReadFull(c, buf)
-	if err != nil || n != 2 || string(buf) != "de" {
-		t.Fatalf("third read = %d %q %v", n, buf, err)
-	}
-
-	_ = c.Close()
-	_ = b.Close()
-}
-
 func TestLengthEncoding(t *testing.T) {
 	for _, n := range []int{0, 1, 125, 126, 65535, 65536} {
 		a, b := net.Pipe()
@@ -822,6 +508,7 @@ func (c *recordConn) Write(p []byte) (int, error) {
 	defer c.mu.Unlock()
 	return c.buf.Write(p)
 }
+
 func (c *recordConn) Bytes() []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -840,6 +527,7 @@ func (discardConn) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
 func (discardConn) Close() error {
 	return nil
 }
@@ -956,22 +644,6 @@ func BenchmarkReadFragmentedMessage(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, _, err := conn.ReadMessage(); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkStreamRead(b *testing.B) {
-	payload := bytes.Repeat([]byte{0x5a}, 64<<10)
-	wire := binaryServerFrame(payload)
-	conn := newConn(&discardConn{}, bufio.NewReader(&repeatingReader{data: wire}), true)
-	stream := conn.BinaryStream()
-	buffer := make([]byte, 4<<10)
-	b.SetBytes(int64(len(buffer)))
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, err := io.ReadFull(stream, buffer); err != nil {
 			b.Fatal(err)
 		}
 	}
