@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bufio"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -102,5 +104,63 @@ func TestTimeoutReaderBlockedRead(t *testing.T) {
 		if !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("size %d: %v", size, err)
 		}
+	}
+}
+
+func TestNewBufferedReader(t *testing.T) {
+	rd := bufio.NewReader(strings.NewReader("abc"))
+	if got := NewBufferedReader(rd); got != rd {
+		t.Fatal("existing bufio.Reader was not reused")
+	}
+	if got := NewBufferedReader(strings.NewReader("abc")); got.Size() != 4096 {
+		t.Fatalf("default buffer size = %d", got.Size())
+	}
+
+	for _, size := range []int{4096, 64 << 10} {
+		src := &testDeadlineReader{Reader: strings.NewReader(strings.Repeat("x", size) + "y")}
+		r := NewTimeoutReaderSize(src, 0, size)
+		if _, err := r.Peek(4); err != nil {
+			t.Fatal(err)
+		}
+		rd := NewBufferedReaderSize(r, size)
+		if rd != r.Reader || NewBufferedReader(r) != rd {
+			t.Fatal("existing BufferedTimeoutReader buffer was not reused")
+		}
+		if rd.Buffered() != size || src.reads != 1 || len(src.deadlines) != 0 {
+			t.Fatal("buffered data or absolute deadline was changed")
+		}
+		// As in exec, enable rolling deadlines only after probing.
+		r.Timeout = time.Second
+		if _, err := rd.Discard(size - 1); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := rd.ReadByte(); err != nil || b != 'x' || src.reads != 1 || len(src.deadlines) != 0 {
+			t.Fatalf("buffered read: %q, %v", b, err)
+		}
+		if b, err := rd.ReadByte(); err != nil || b != 'y' || src.reads != 2 || len(src.deadlines) != 1 {
+			t.Fatalf("transport read: %q, %v", b, err)
+		}
+		if err := r.Close(); err != nil || !src.closed {
+			t.Fatalf("close not forwarded: %v", err)
+		}
+	}
+}
+
+func TestNewBufferedReaderSizeLarger(t *testing.T) {
+	src := &testDeadlineReader{Reader: strings.NewReader("abcdefghijklmnopqrstuvwxyz")}
+	r := NewTimeoutReaderSize(src, time.Second, 16)
+	if _, err := r.Peek(4); err != nil {
+		t.Fatal(err)
+	}
+	rd := NewBufferedReaderSize(r, 4096)
+	if rd.Size() != 4096 {
+		t.Fatalf("buffer size = %d", rd.Size())
+	}
+	b, err := io.ReadAll(rd)
+	if err != nil || string(b) != "abcdefghijklmnopqrstuvwxyz" {
+		t.Fatalf("read = %q, %v", b, err)
+	}
+	if len(src.deadlines) == 0 || len(src.deadlines) != src.reads {
+		t.Fatal("read deadlines were not preserved")
 	}
 }

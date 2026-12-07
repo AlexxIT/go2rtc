@@ -70,3 +70,19 @@ func NewTimeoutReaderSize(rd DeadlineReader, timeout time.Duration, size int) *B
 func (r *BufferedTimeoutReader) Read(b []byte) (int, error) {
 	return r.Reader.Read(b)
 }
+
+// NewBufferedReader is like bufio.NewReader but also reuses the buffer
+// of a BufferedTimeoutReader. The caller retains the original transport
+// for closing and setting deadlines.
+func NewBufferedReader(r io.Reader) *bufio.Reader {
+	return NewBufferedReaderSize(r, 4096)
+}
+
+// NewBufferedReaderSize is like bufio.NewReaderSize but also recognizes
+// BufferedTimeoutReader, preserving its buffered data and read timeouts.
+func NewBufferedReaderSize(r io.Reader, size int) *bufio.Reader {
+	if rd, ok := r.(*BufferedTimeoutReader); ok {
+		r = rd.Reader
+	}
+	return bufio.NewReaderSize(r, size)
+}

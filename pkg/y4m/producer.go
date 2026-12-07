@@ -10,7 +10,7 @@ import (
 )
 
 func Open(r io.Reader) (*Producer, error) {
-	rd := bufio.NewReaderSize(r, core.BufferSize)
+	rd := core.NewBufferedReaderSize(r, core.BufferSize)
 	b, err := rd.ReadBytes('\n')
 	if err != nil {
 		return nil, err

@@ -1,7 +1,6 @@
 package mpjpeg
 
 import (
-	"bufio"
 	"errors"
 	"io"
 
@@ -11,7 +10,6 @@ import (
 
 type Producer struct {
 	core.Connection
-	rd *bufio.Reader
 }
 
 func Open(rd io.Reader) (*Producer, error) {
@@ -42,7 +40,7 @@ func (c *Producer) Start() error {
 		return errors.New("mjpeg: no receivers")
 	}
 
-	rd := bufio.NewReader(c.Transport.(io.Reader))
+	rd := core.NewBufferedReader(c.Transport.(io.Reader))
 
 	mjpeg := c.Receivers[0]
 

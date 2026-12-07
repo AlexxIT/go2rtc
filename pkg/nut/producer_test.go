@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -166,3 +167,46 @@ func TestRawSize(t *testing.T) {
 		}
 	}
 }
+
+// TestProducerBufferedReader follows the same reader path as exec after
+// magic has inspected the NUT signature.
+func TestProducerBufferedReader(t *testing.T) {
+	b, err := os.ReadFile("testdata/multi.nut")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &testNUTTransport{Reader: bytes.NewReader(b)}
+	rd := core.NewTimeoutReaderSize(src, 0, core.BufferSize)
+	if b, err := rd.Peek(4); err != nil || string(b) != Signature {
+		t.Fatalf("signature: %q, %v", b, err)
+	}
+	p, err := Open(rd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop()
+	if p.demuxer.rd != rd.Reader {
+		t.Fatal("NUT allocated a second read buffer")
+	}
+	if p.Transport != rd {
+		t.Fatal("NUT lost the original transport")
+	}
+	if err = p.Start(); err != io.EOF || p.Recv == 0 {
+		t.Fatalf("stream read: %v, bytes=%d", err, p.Recv)
+	}
+	if err = p.Stop(); err != nil || !src.closed {
+		t.Fatalf("close not forwarded: %v", err)
+	}
+}
+
+type testNUTTransport struct {
+	*bytes.Reader
+	closed bool
+}
+
+func (r *testNUTTransport) Close() error {
+	r.closed = true
+	return nil
+}
+
+func (r *testNUTTransport) SetReadDeadline(time.Time) error { return nil }
