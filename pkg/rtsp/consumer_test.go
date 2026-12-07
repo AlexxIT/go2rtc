@@ -68,7 +68,7 @@ func TestPartialWriteClosesConn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, got := []byte{'$', 0, 0, 32}, b[:4]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{'$', 0, 0, 32}, b[:4]; !bytes.Equal(got, want) {
 		t.Fatalf("b[:4] = %x, want %x", got, want)
 	}
 
@@ -201,7 +201,7 @@ func TestPacketWriterSSRC(t *testing.T) {
 				if got := len(b); got != intHdr+rtpHdr+len(payload) {
 					t.Fatalf("len(b) = %v, want %v", got, intHdr+rtpHdr+len(payload))
 				}
-				if want, got := []byte{'$', 0, 0, byte(rtpHdr + len(payload))}, b[:intHdr]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				if want, got := []byte{'$', 0, 0, byte(rtpHdr + len(payload))}, b[:intHdr]; !bytes.Equal(got, want) {
 					t.Fatalf("b[:intHdr] = %x, want %x", got, want)
 				}
 				var got rtp.Packet

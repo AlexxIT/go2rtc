@@ -111,7 +111,7 @@ func TestServerReusesSessionForTracks(t *testing.T) {
 		if err := packet.Unmarshal(payload); err != nil {
 			t.Fatal(err)
 		}
-		if want, got := []byte{1, 2, 3}, packet.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		if want, got := []byte{1, 2, 3}, packet.Payload; !bytes.Equal(got, want) {
 			t.Fatalf("packet.Payload = %x, want %x", got, want)
 		}
 		<-sent

@@ -13,7 +13,7 @@ func TestAuthValidate(t *testing.T) {
 	if valid {
 		t.Fatalf("valid = true, want false")
 	}
-	if !(empty) {
+	if !empty {
 		t.Fatalf("empty = false, want true")
 	}
 
@@ -28,7 +28,7 @@ func TestAuthValidate(t *testing.T) {
 
 	req.Header.Set("Authorization", "Basic "+B64("admin", "secret"))
 	valid, _ = auth.Validate(req)
-	if !(valid) {
+	if !valid {
 		t.Fatalf("valid = false, want true")
 	}
 }

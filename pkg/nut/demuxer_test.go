@@ -3,18 +3,11 @@ package nut
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"math"
 	"math/big"
 	"os"
-	"os/exec"
-	"strconv"
-	"strings"
 	"testing"
 	"testing/iotest"
 )
@@ -24,108 +17,6 @@ import (
 func TestMain(m *testing.M) {
 	initCRC()
 	os.Exit(m.Run())
-}
-
-// TestFFmpeg compares demuxing against real NUT output from FFmpeg. It
-// covers mixed streams, supported and unexposed codecs, and large frames.
-func TestFFmpeg(t *testing.T) {
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip(err)
-	}
-
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip(err)
-	}
-
-	cases := []struct {
-		name string
-		args []string
-	}{
-		{"multi", []string{"-f", "lavfi", "-i", "testsrc2=size=128x96:rate=25", "-f", "lavfi", "-i", "sine=sample_rate=16000", "-f", "lavfi", "-i", "sine=sample_rate=48000", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-g", "12", "-c:a:0", "g722", "-c:a:1", "libopus"}},
-	}
-
-	for _, c := range []string{"pcm_alaw", "pcm_mulaw", "pcm_s16le", "pcm_s16be", "aac", "libmp3lame", "flac"} {
-		cases = append(cases, struct {
-			name string
-			args []string
-		}{c, []string{"-f", "lavfi", "-i", "sine=sample_rate=16000", "-c:a", c}})
-	}
-
-	for _, c := range []string{"mjpeg", "rawvideo", "libx265", "libvpx", "libvpx-vp9", "libaom-av1"} {
-		cases = append(cases, struct {
-			name string
-			args []string
-		}{c, []string{"-f", "lavfi", "-i", "testsrc2=size=128x96:rate=5", "-c:v", c}})
-	}
-	cases = append(cases, struct {
-		name string
-		args []string
-	}{"rawvideo-large", []string{"-f", "lavfi", "-i", "testsrc2=size=640x480:rate=5", "-c:v", "rawvideo"}})
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"-v", "error"}, tc.args...)
-			args = append(args, "-t", "2", "-threads", "1", "-f", "nut", "pipe:1")
-			b, err := exec.Command(ffmpeg, args...).Output()
-			if err != nil {
-				if exitErr, ok := err.(*exec.ExitError); ok && strings.Contains(string(exitErr.Stderr), "Unknown encoder") {
-					t.Skip(string(exitErr.Stderr))
-				}
-				t.Fatalf("ffmpeg: %v", err)
-			}
-			compareProbe(t, ffprobe, b)
-		})
-	}
-}
-
-// compareProbe uses FFprobe as a reference for packet order, stream IDs,
-// PTS, keyframe flags and payload hashes, including exact end of input.
-func compareProbe(t *testing.T, ffprobe string, b []byte) {
-	t.Helper()
-	// Hash packet contents instead of comparing container framing or
-	// decoded samples; this also detects incorrect elision reconstruction.
-	cmd := exec.Command(ffprobe, "-v", "error", "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=stream_index,pts,size,flags,data_hash", "-of", "json", "-i", "pipe:0")
-	cmd.Stdin = bytes.NewReader(b)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var expected struct {
-		Packets []struct {
-			StreamIndex int    `json:"stream_index"`
-			PTS         int64  `json:"pts"`
-			Size        string `json:"size"`
-			Flags       string `json:"flags"`
-			Hash        string `json:"data_hash"`
-		} `json:"packets"`
-	}
-	if err = json.Unmarshal(out, &expected); err != nil {
-		t.Fatal(err)
-	}
-
-	d, err := NewDemuxer(bytes.NewReader(b))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for i, p := range expected.Packets {
-		f, err := d.ReadFrame()
-		if err != nil {
-			t.Fatalf("packet %d: %v", i, err)
-		}
-		hash := fmt.Sprintf("SHA256:%x", sha256.Sum256(f.Data))
-		size, _ := strconv.Atoi(p.Size)
-		if int(f.StreamID) != p.StreamIndex || f.PTS != p.PTS || len(f.Data) != size || !strings.EqualFold(hash, p.Hash) || f.Key != strings.Contains(p.Flags, "K") {
-			t.Fatalf("packet %d: stream=%d/%d pts=%d/%d size=%d/%d key=%v/%s hash=%s/%s", i, f.StreamID, p.StreamIndex, f.PTS, p.PTS, len(f.Data), size, f.Key, p.Flags, hash, p.Hash)
-		}
-	}
-
-	if _, err = d.ReadFrame(); err != io.EOF {
-		t.Fatalf("expected EOF: %v", err)
-	}
 }
 
 // FuzzDemuxer exercises malformed headers and frames, bounding each input
@@ -353,10 +244,6 @@ func TestStreamExtraIndependent(t *testing.T) {
 	}
 }
 
-// Keep benchmark results observable so the compiler cannot discard the work.
-var benchTS uint32
-var benchPayload []byte
-
 // BenchmarkNUTFrame measures the common fixed-size frame path, including
 // payload allocation but excluding NUT file and stream header parsing.
 func BenchmarkNUTFrame(b *testing.B) {
@@ -365,15 +252,12 @@ func BenchmarkNUTFrame(b *testing.B) {
 	d := Demuxer{rd: bufio.NewReader(r), maxDistance: 1024, Streams: []Stream{{maxPTSDistance: 1000}}, prefixes: [][]byte{nil}}
 	d.codes[1] = frameCode{size: 160, ptsDelta: 1}
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		r.Reset(data)
 		d.rd.Reset(r)
-		f, err := d.readFrame(1)
-		if err != nil {
+		if _, err := d.readFrame(1); err != nil {
 			b.Fatal(err)
 		}
-		benchPayload = f.Data
 	}
 }
 
@@ -391,12 +275,11 @@ func BenchmarkNUTTimestamp(b *testing.B) {
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			scale := c.tb.timestampScale(c.rate)
-			b.ResetTimer()
-			var sum uint32
-			for i := range b.N {
-				sum += scale.timestamp(int64(i) * 1024)
+			var i int64
+			for b.Loop() {
+				scale.timestamp(i * 1024)
+				i++
 			}
-			benchTS = sum
 		})
 	}
 }

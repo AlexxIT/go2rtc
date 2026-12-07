@@ -43,6 +43,9 @@ func TestProducer(t *testing.T) {
 			counts := make([]int, len(tc.codecs))
 			timestamps := make([]uint32, len(tc.codecs))
 			for i, m := range p.Medias {
+				if m == nil || len(m.Codecs) != 1 || m.Codecs[0] == nil {
+					t.Fatalf("track %d: expected one codec, got %v", i, m)
+				}
 				c := m.Codecs[0]
 				if c.Name != tc.codecs[i] {
 					t.Fatalf("codec: %v", c)
@@ -107,12 +110,17 @@ func TestAACRTP(t *testing.T) {
 	tr := track{codec: codec}
 	r := core.NewReceiver(nil, codec)
 	var got *core.Packet
+	var count int
 	r.Input = aac.RTPPay(func(pkt *core.Packet) {
+		count++
 		got = pkt
 	})
 
 	if err := tr.writeFrame(r, []byte{1, 2, 3}, 0); err != nil {
 		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("packets = %d, want 1", count)
 	}
 	if got == nil || got.Version != 2 || !bytes.Equal(got.Payload, []byte{0, 16, 0, 24, 1, 2, 3}) {
 		t.Fatalf("invalid AAC RTP packet: %v", got)
@@ -144,9 +152,16 @@ func TestAACADTS(t *testing.T) {
 			tr := track{codec: codec}
 			r := core.NewReceiver(nil, codec)
 			var got *core.Packet
-			r.Input = func(pkt *core.Packet) { got = pkt }
+			var count int
+			r.Input = func(pkt *core.Packet) {
+				count++
+				got = pkt
+			}
 			if err := tr.writeFrame(r, tc.data, 1024); err != nil {
 				t.Fatal(err)
+			}
+			if count != 1 {
+				t.Fatalf("packets = %d, want 1", count)
 			}
 			if got == nil || got.Version != 0 || got.Timestamp != 1024 || !bytes.Equal(got.Payload, tc.want) {
 				t.Fatalf("invalid AAC packet: %v", got)

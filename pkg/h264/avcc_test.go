@@ -41,7 +41,7 @@ func TestRepairAVCCDoesNotMutateInputPacket(t *testing.T) {
 			})
 			repair(input)
 
-			if want, got := test.payload, input.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			if want, got := test.payload, input.Payload; !bytes.Equal(got, want) {
 				t.Fatalf("input.Payload = %x, want %x", got, want)
 			}
 			if got := output; got == nil {
@@ -50,10 +50,10 @@ func TestRepairAVCCDoesNotMutateInputPacket(t *testing.T) {
 			if want, got := input, output; got == want {
 				t.Fatalf("output = %v, want different from %v", got, want)
 			}
-			if want, got := input.Header, output.Header; !(reflect.DeepEqual(got, want)) {
+			if want, got := input.Header, output.Header; !reflect.DeepEqual(got, want) {
 				t.Fatalf("output.Header = %v, want %v", got, want)
 			}
-			if want, got := want, output.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			if got := output.Payload; !bytes.Equal(got, want) {
 				t.Fatalf("output.Payload = %x, want %x", got, want)
 			}
 		})
@@ -97,10 +97,10 @@ func TestAVCCHelpersStopAtMalformedNALU(t *testing.T) {
 	valid := JoinNALU([]byte{NALUTypePFrame})
 	malformed := append(bytes.Clone(valid), 0, 0, 0)
 
-	if want, got := [][]byte{valid}, SplitNALU(malformed); !(reflect.DeepEqual(got, want)) {
+	if want, got := [][]byte{valid}, SplitNALU(malformed); !reflect.DeepEqual(got, want) {
 		t.Fatalf("SplitNALU(malformed) = %v, want %v", got, want)
 	}
-	if want, got := []byte{NALUTypePFrame}, NALUTypes(malformed); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{NALUTypePFrame}, NALUTypes(malformed); !bytes.Equal(got, want) {
 		t.Fatalf("NALUTypes(malformed) = %x, want %x", got, want)
 	}
 }
@@ -114,11 +114,9 @@ func TestAVCCToCodecDropsMalformedInputSafely(t *testing.T) {
 		{0, 0, 0, 2, NALUTypeSPS}, // length exceeds payload
 		{0, 0, 0, 1, NALUTypeSPS}, // too short to contain profile fields
 	} {
-		{
-			codec := AVCCToCodec(avcc)
-			if got := codec.Name; got != core.CodecH264 {
-				t.Fatalf("codec.Name = %q, want %q", got, core.CodecH264)
-			}
+		codec := AVCCToCodec(avcc)
+		if got := codec.Name; got != core.CodecH264 {
+			t.Fatalf("codec.Name = %q, want %q", got, core.CodecH264)
 		}
 	}
 }

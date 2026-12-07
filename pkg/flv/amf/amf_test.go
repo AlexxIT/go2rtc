@@ -278,7 +278,7 @@ func TestNewReader(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if want, got := test.expect, v; !(reflect.DeepEqual(got, want)) {
+			if want, got := test.expect, v; !reflect.DeepEqual(got, want) {
 				t.Fatalf("v = %v, want %v", got, want)
 			}
 		})

@@ -7,7 +7,6 @@ import (
 	"math"
 	"net"
 	"net/textproto"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -126,7 +125,7 @@ func TestRequestKeyframe(t *testing.T) {
 
 	camera.waitClosed(t)
 	// the helper doesn't PLAY, and ends with TEARDOWN
-	if want, got := []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions(); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+	if want, got := []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions(); !slices.Equal(got, want) {
 		t.Fatalf("camera.sessions() = %v, want %v", got, want)
 	}
 
@@ -197,7 +196,7 @@ func TestGetTrackKeyframe(t *testing.T) {
 
 		if tc.helper {
 			camera.waitClosed(t)
-			if want, got := []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions()[main:]; !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+			if want, got := []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions()[main:]; !slices.Equal(got, want) {
 				t.Fatalf("camera.sessions()[main:] = %v, want %v", got, want)
 			}
 		} else {
@@ -291,8 +290,8 @@ func TestRequestKeyframeReadError(t *testing.T) {
 			t.Fatal("keyframe request did not return after read error")
 		}
 
-		if want, got := "RTSP keyframe: EOF", msg; !(reflect.DeepEqual(got, want)) {
-			t.Fatalf("msg = %v, want %v", got, want)
+		if want := "RTSP keyframe: EOF"; msg != want {
+			t.Fatalf("msg = %v, want %q", msg, want)
 		}
 		next := conn.keyframeNext.Load()
 		if got := next; got <= 0 {
@@ -324,10 +323,10 @@ func TestRequestKeyframeAfterRedirect(t *testing.T) {
 	conn.RequestKeyframe()
 
 	target.waitClosed(t)
-	if want, got := []string{MethodDescribe, MethodDescribe, MethodSetup, MethodTeardown}, target.sessions(); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+	if want, got := []string{MethodDescribe, MethodDescribe, MethodSetup, MethodTeardown}, target.sessions(); !slices.Equal(got, want) {
 		t.Fatalf("target.sessions() = %v, want %v", got, want)
 	}
-	if want, got := []string{MethodDescribe}, camera.sessions(); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+	if want, got := []string{MethodDescribe}, camera.sessions(); !slices.Equal(got, want) {
 		t.Fatalf("camera.sessions() = %v, want %v", got, want)
 	}
 }
@@ -372,8 +371,8 @@ func TestRequestKeyframeRTCP(t *testing.T) {
 			conn.RequestKeyframe()
 			_ = camera.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 			_, err := r.ReadByte()
-			if (err) == nil {
-				t.Fatalf("expected an error from err")
+			if err == nil {
+				t.Fatal("expected an error")
 			}
 			_ = camera.SetReadDeadline(time.Time{})
 
@@ -414,8 +413,8 @@ func TestRequestKeyframeRTCP(t *testing.T) {
 			conn.RequestKeyframe()
 			_ = camera.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 			_, err = r.ReadByte()
-			if (err) == nil {
-				t.Fatalf("expected an error from err")
+			if err == nil {
+				t.Fatal("expected an error")
 			}
 			_ = camera.SetReadDeadline(time.Time{})
 

@@ -79,7 +79,7 @@ func TestFinishAuth(t *testing.T) {
 			if got := c.passToken; got != "V1:pt" {
 				t.Fatalf("c.passToken = %q, want %q", got, "V1:pt")
 			}
-			if want, got := []byte("secret"), c.ssecurity; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			if want, got := []byte("secret"), c.ssecurity; !bytes.Equal(got, want) {
 				t.Fatalf("c.ssecurity = %x, want %x", got, want)
 			}
 			if got := c.cookies; got != "userId=42; cUserId=c42; serviceToken=st" {
@@ -111,8 +111,8 @@ func TestFinishAuthSkipOnce(t *testing.T) {
 	// The skipUrl endpoint redirects back to the same confirmation page.
 	err := c.finishAuth("https://account.xiaomi.com/fe/confirm?skipUrl=/skip", true)
 
-	if (err) == nil {
-		t.Fatalf("expected an error from err")
+	if err == nil {
+		t.Fatal("finishAuth succeeded unexpectedly")
 	}
 	if got := hits; got != 1 {
 		t.Fatalf("hits = %v, want %v", got, 1)
@@ -240,7 +240,7 @@ func TestLoginWithVerify(t *testing.T) {
 			if got := passToken; got != "V1:pt" {
 				t.Fatalf("passToken = %q, want %q", got, "V1:pt")
 			}
-			if want, got := []byte("secret"), c.ssecurity; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			if want, got := []byte("secret"), c.ssecurity; !bytes.Equal(got, want) {
 				t.Fatalf("c.ssecurity = %x, want %x", got, want)
 			}
 			if got := c.cookies; got != "userId=42; cUserId=c42; serviceToken=st" {
@@ -322,7 +322,7 @@ func TestLoginWithVerifyFallback(t *testing.T) {
 	if got := c.passToken; got != "V1:pt" {
 		t.Fatalf("c.passToken = %q, want %q", got, "V1:pt")
 	}
-	if want, got := []byte("secret"), c.ssecurity; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte("secret"), c.ssecurity; !bytes.Equal(got, want) {
 		t.Fatalf("c.ssecurity = %x, want %x", got, want)
 	}
 	if got := c.cookies; got != "userId=42; cUserId=c42; serviceToken=st" {

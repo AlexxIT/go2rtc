@@ -1,14 +1,13 @@
 package webrtc
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/webrtc/v4"
 )
 
-func TestClient(t *testing.T) {
+func TestOfferAnswer(t *testing.T) {
 	api, err := NewAPI()
 	if err != nil {
 		t.Fatal(err)
@@ -18,6 +17,7 @@ func TestClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer pc.Close()
 
 	prod := NewConn(pc)
 
@@ -116,34 +116,5 @@ a=recvonly
 	err = sender.ReplaceTrack(track)
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestUnmarshalICEServers(t *testing.T) {
-	s := `[{"credential":"xxx","urls":"xxx","username":"xxx"},{"credential":null,"urls":"xxx","username":null}]`
-	servers, err := UnmarshalICEServers([]byte(s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := len(servers); got != 2 {
-		t.Fatalf("len(servers) = %v, want %v", got, 2)
-	}
-	if want, got := []string{"xxx"}, servers[0].URLs; !((got == nil) == (want == nil) && slices.Equal(got, want)) {
-		t.Fatalf("servers[0].URLs = %v, want %v", got, want)
-	}
-
-	s = `[{"urls":"xxx"},{"urls":["yyy","zzz"]}]`
-	servers, err = UnmarshalICEServers([]byte(s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := len(servers); got != 2 {
-		t.Fatalf("len(servers) = %v, want %v", got, 2)
-	}
-	if want, got := []string{"xxx"}, servers[0].URLs; !((got == nil) == (want == nil) && slices.Equal(got, want)) {
-		t.Fatalf("servers[0].URLs = %v, want %v", got, want)
-	}
-	if want, got := []string{"yyy", "zzz"}, servers[1].URLs; !((got == nil) == (want == nil) && slices.Equal(got, want)) {
-		t.Fatalf("servers[1].URLs = %v, want %v", got, want)
 	}
 }

@@ -524,13 +524,13 @@ func TestSetupMediaUDP(t *testing.T) {
 	if got := len(client.udpConn); got != 2 {
 		t.Fatalf("len(client.udpConn) = %v, want %v", got, 2)
 	}
-	if want, got := []*net.UDPAddr{nil, nil}, client.udpAddr; !(reflect.DeepEqual(got, want)) {
+	if want, got := []*net.UDPAddr{nil, nil}, client.udpAddr; !reflect.DeepEqual(got, want) {
 		t.Fatalf("client.udpAddr = %v, want %v", got, want)
 	}
 
 	_, err = client.WriteToUDP([]byte{1}, ch)
-	if (err) == nil {
-		t.Fatalf("expected an error from err")
+	if err == nil {
+		t.Fatal("WriteToUDP succeeded without a destination")
 	}
 	client.Keyframe = KeyframePLI
 	client.keyframeSSRC.Store(1)
@@ -603,8 +603,8 @@ func TestSetupMediaUDP(t *testing.T) {
 	}
 
 	_, err = client.WriteToUDP([]byte{1}, 99)
-	if (err) == nil {
-		t.Fatalf("expected an error from err")
+	if err == nil {
+		t.Fatal("WriteToUDP accepted an invalid channel")
 	}
 }
 

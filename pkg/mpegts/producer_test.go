@@ -40,10 +40,10 @@ func TestProbeReplay(t *testing.T) {
 	if got := len(packets); got != 2 {
 		t.Fatalf("len(packets) = %v, want %v", got, 2)
 	}
-	if want, got := []byte{1, 2}, packets[0].Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{1, 2}, packets[0].Payload; !bytes.Equal(got, want) {
 		t.Fatalf("packets[0].Payload = %x, want %x", got, want)
 	}
-	if want, got := []byte{3, 4}, packets[1].Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{3, 4}, packets[1].Payload; !bytes.Equal(got, want) {
 		t.Fatalf("packets[1].Payload = %x, want %x", got, want)
 	}
 	if got := packets[0].Timestamp; got != uint32(0) {

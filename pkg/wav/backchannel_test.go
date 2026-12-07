@@ -11,8 +11,8 @@ func TestBackchannelInvalidAudioNumbers(t *testing.T) {
 		"s16le/0", "s16le/4294967295",
 	} {
 		_, err := NewBackchannel(nil, audio)
-		if (err) == nil {
-			t.Fatalf("expected an error from err; %v", audio)
+		if err == nil {
+			t.Fatalf("expected an error for %v", audio)
 		}
 	}
 }

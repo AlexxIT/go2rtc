@@ -11,9 +11,7 @@ func TestEmitNalusAVCCOverflow(t *testing.T) {
 	nals := make([]byte, 8)
 	binary.BigEndian.PutUint32(nals, 0xFFFFFFFE)
 
-	{
-		EmitNalus(nals, true, func(b []byte) {
-			t.Fatalf("unexpected emit for corrupt AVCC length: %x", b)
-		})
-	}
+	EmitNalus(nals, true, func(b []byte) {
+		t.Fatalf("unexpected emit for corrupt AVCC length: %x", b)
+	})
 }

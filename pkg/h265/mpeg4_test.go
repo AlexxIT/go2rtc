@@ -13,9 +13,7 @@ func TestDecodeConfigDropsMalformedInputSafely(t *testing.T) {
 		append(make([]byte, 23), 0, 1),
 		append(append(make([]byte, 23), 0, 0, 1, 0, 2), 0x40),
 	} {
-		{
-			DecodeConfig(conf)
-		}
+		DecodeConfig(conf)
 	}
 }
 
@@ -38,16 +36,16 @@ func TestEncodeDecodeConfig(t *testing.T) {
 	pps := []byte{0x44, 1}
 
 	profile, gotVPS, gotSPS, gotPPS := DecodeConfig(EncodeConfig(vps, sps, pps))
-	if want, got := sps[3:6], profile; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := sps[3:6], profile; !bytes.Equal(got, want) {
 		t.Fatalf("profile = %x, want %x", got, want)
 	}
-	if !(bytes.Equal(vps, gotVPS)) {
+	if !bytes.Equal(vps, gotVPS) {
 		t.Fatalf("bytes.Equal(vps, gotVPS) = false, want true")
 	}
-	if !(bytes.Equal(sps, gotSPS)) {
+	if !bytes.Equal(sps, gotSPS) {
 		t.Fatalf("bytes.Equal(sps, gotSPS) = false, want true")
 	}
-	if !(bytes.Equal(pps, gotPPS)) {
+	if !bytes.Equal(pps, gotPPS) {
 		t.Fatalf("bytes.Equal(pps, gotPPS) = false, want true")
 	}
 }

@@ -515,16 +515,11 @@ func (c *recordConn) Bytes() []byte {
 	return append([]byte(nil), c.buf.Bytes()...)
 }
 
-var benchmarkSink byte
-
 func (discardConn) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
 func (discardConn) Write(p []byte) (int, error) {
-	for _, v := range p {
-		benchmarkSink ^= v
-	}
 	return len(p), nil
 }
 
@@ -577,8 +572,7 @@ func BenchmarkWriteMessage(b *testing.B) {
 				}
 				b.SetBytes(int64(n))
 				b.ReportAllocs()
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
+				for b.Loop() {
 					if err := c.WriteMessage(BinaryMessage, p); err != nil {
 						b.Fatal(err)
 					}
@@ -622,8 +616,7 @@ func BenchmarkReadMessage(b *testing.B) {
 					conn := newConn(&discardConn{}, reader, clientSide)
 					b.SetBytes(int64(size))
 					b.ReportAllocs()
-					b.ResetTimer()
-					for i := 0; i < b.N; i++ {
+					for b.Loop() {
 						if _, _, err := conn.ReadMessage(); err != nil {
 							b.Fatal(err)
 						}
@@ -641,8 +634,7 @@ func BenchmarkReadFragmentedMessage(b *testing.B) {
 	conn := newConn(&discardConn{}, reader, true)
 	b.SetBytes(int64(len(payload)))
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, _, err := conn.ReadMessage(); err != nil {
 			b.Fatal(err)
 		}
@@ -670,11 +662,9 @@ func BenchmarkMasking(b *testing.B) {
 					key := [4]byte{0x13, 0x57, 0x9b, 0xdf}
 					b.SetBytes(int64(size))
 					b.ReportAllocs()
-					b.ResetTimer()
-					for i := 0; i < b.N; i++ {
+					for b.Loop() {
 						method.mask(dst, src, key)
 					}
-					benchmarkSink ^= dst[len(dst)-1]
 				})
 			}
 		}
@@ -710,11 +700,10 @@ func BenchmarkMaskedFrameWrites(b *testing.B) {
 				copy(header[headerSize:], mask)
 				headerSize += len(mask)
 				scratch := make([]byte, headerSize+chunkSize)
-				writer := new(countingWriter)
+				writer := io.Discard
 				b.SetBytes(int64(size + headerSize))
 				b.ReportAllocs()
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
+				for b.Loop() {
 					if combined {
 						copy(scratch, header[:headerSize])
 					} else if err := writeFull(writer, header[:headerSize]); err != nil {
@@ -739,7 +728,6 @@ func BenchmarkMaskedFrameWrites(b *testing.B) {
 						offset += n
 					}
 				}
-				benchmarkSink ^= byte(writer.writes)
 			})
 		}
 	}
@@ -776,8 +764,7 @@ func BenchmarkServerWriteNetwork(b *testing.B) {
 				binary.BigEndian.PutUint64(header[2:], uint64(len(payload)))
 				b.SetBytes(int64(len(header) + len(payload)))
 				b.ReportAllocs()
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
+				for b.Loop() {
 					if buffered {
 						buffers := net.Buffers{header, payload}
 						_, err = buffers.WriteTo(writer)
@@ -830,8 +817,7 @@ func BenchmarkWriteMessageNetwork(b *testing.B) {
 					}
 					b.SetBytes(int64(size))
 					b.ReportAllocs()
-					b.ResetTimer()
-					for i := 0; i < b.N; i++ {
+					for b.Loop() {
 						if err := conn.WriteMessage(BinaryMessage, payload); err != nil {
 							b.Fatal(err)
 						}
@@ -840,13 +826,6 @@ func BenchmarkWriteMessageNetwork(b *testing.B) {
 			}
 		}
 	}
-}
-
-type countingWriter struct{ writes int }
-
-func (w *countingWriter) Write(p []byte) (int, error) {
-	w.writes++
-	return len(p), nil
 }
 
 func benchmarkConnPair(secure bool) (net.Conn, net.Conn, error) {

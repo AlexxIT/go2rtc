@@ -324,6 +324,7 @@ a=fingerprint:sha-256 A2:93:53:50:E4:2F:C5:4E:DF:7C:70:99:5A:A7:39:50:1A:63:E5:B
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer pc.Close()
 
 	conn := NewConn(pc)
 	err = conn.SetOffer(offer)

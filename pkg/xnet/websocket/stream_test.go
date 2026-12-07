@@ -125,8 +125,7 @@ func BenchmarkStreamRead(b *testing.B) {
 	buffer := make([]byte, 4<<10)
 	b.SetBytes(int64(len(buffer)))
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := io.ReadFull(stream, buffer); err != nil {
 			b.Fatal(err)
 		}

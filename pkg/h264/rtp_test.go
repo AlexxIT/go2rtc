@@ -215,7 +215,7 @@ func TestRTPDepayFUA(t *testing.T) {
 				handler(packet)
 			}
 
-			if want, got := tt.want, got; !(reflect.DeepEqual(got, want)) {
+			if want, got := tt.want, got; !reflect.DeepEqual(got, want) {
 				t.Fatalf("got = %v, want %v", got, want)
 			}
 		})

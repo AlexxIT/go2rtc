@@ -40,11 +40,9 @@ func TestAVCCToCodecDropsMalformedInputSafely(t *testing.T) {
 		{0, 0, 0, 2, 0x40},       // truncated NAL
 		{0, 0, 0, 3, 0x40, 0x01}, // declared length exceeds payload
 	} {
-		{
-			codec := AVCCToCodec(avcc)
-			if got := codec.Name; got != core.CodecH265 {
-				t.Fatalf("codec.Name = %q, want %q", got, core.CodecH265)
-			}
+		codec := AVCCToCodec(avcc)
+		if got := codec.Name; got != core.CodecH265 {
+			t.Fatalf("codec.Name = %q, want %q", got, core.CodecH265)
 		}
 	}
 }
@@ -53,7 +51,7 @@ func TestTypesStopsAtMalformedNALU(t *testing.T) {
 	valid := h264.JoinNALU([]byte{NALUTypePFrame << 1, 1})
 	malformed := append(bytes.Clone(valid), 0, 0, 0)
 
-	if want, got := []byte{NALUTypePFrame}, Types(malformed); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{NALUTypePFrame}, Types(malformed); !bytes.Equal(got, want) {
 		t.Fatalf("Types(malformed) = %x, want %x", got, want)
 	}
 	if got := len(Types(nil)); got != 0 {
@@ -70,12 +68,10 @@ func TestSafariPayDropsMalformedAVCC(t *testing.T) {
 		pay := SafariPay(1200, func(*rtp.Packet) {
 			t.Fatal("forwarded malformed AVCC")
 		})
-		{
-			pay(&rtp.Packet{
-				Header:  rtp.Header{Version: h264.RTPPacketVersionAVC},
-				Payload: payload,
-			})
-		}
+		pay(&rtp.Packet{
+			Header:  rtp.Header{Version: h264.RTPPacketVersionAVC},
+			Payload: payload,
+		})
 	}
 }
 
@@ -93,10 +89,10 @@ func TestRepairAVCCPreservesKeyframeWithEmptyNAL(t *testing.T) {
 	})
 	repair(input)
 
-	if !(IsKeyframe(input.Payload)) {
+	if !IsKeyframe(input.Payload) {
 		t.Fatalf("IsKeyframe(input.Payload) = false, want true")
 	}
-	if want, got := original, input.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := original, input.Payload; !bytes.Equal(got, want) {
 		t.Fatalf("input.Payload = %x, want %x", got, want)
 	}
 	if got := output; got == nil {
@@ -105,10 +101,10 @@ func TestRepairAVCCPreservesKeyframeWithEmptyNAL(t *testing.T) {
 	if want, got := input, output; got == want {
 		t.Fatalf("output = %v, want different from %v", got, want)
 	}
-	if want, got := input.Header, output.Header; !(reflect.DeepEqual(got, want)) {
+	if want, got := input.Header, output.Header; !reflect.DeepEqual(got, want) {
 		t.Fatalf("output.Header = %v, want %v", got, want)
 	}
-	if want, got := h264.JoinNALU([]byte{0x40, 1}, idr), output.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := h264.JoinNALU([]byte{0x40, 1}, idr), output.Payload; !bytes.Equal(got, want) {
 		t.Fatalf("output.Payload = %x, want %x", got, want)
 	}
 }

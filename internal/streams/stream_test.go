@@ -7,8 +7,20 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
-func TestRecursion(t *testing.T) {
+// These tests mutate package state and must not run in parallel.
+func resetTestStreams(t *testing.T) {
+	t.Helper()
+	oldStreams, oldHandlers, oldRedirects := streams, handlers, redirects
+	t.Cleanup(func() {
+		streams, handlers, redirects = oldStreams, oldHandlers, oldRedirects
+	})
 	streams = map[string]*Stream{}
+	handlers = map[string]Handler{}
+	redirects = map[string]Redirect{}
+}
+
+func TestStreamAlias(t *testing.T) {
+	resetTestStreams(t)
 	HandleFunc("rtsp", func(url string) (core.Producer, error) { return nil, nil }) // bypass HasProducer
 
 	// create stream with some source
@@ -34,17 +46,16 @@ func TestRecursion(t *testing.T) {
 	if stream1 != stream2 {
 		t.Fatalf("different streams: %p and %p", stream1, stream2)
 	}
-	// check stream urls is same
-	if stream1.producers[0].url != stream2.producers[0].url {
-		t.Fatalf("source = %q, want %q", stream2.producers[0].url, stream1.producers[0].url)
+	if Get(query.Get("src")) != stream1 {
+		t.Fatal("alias does not resolve to the original stream")
 	}
 	if len(streams) != 2 {
 		t.Fatalf("len(streams) = %d, want 2", len(streams))
 	}
 }
 
-func TestTempate(t *testing.T) {
-	streams = map[string]*Stream{}
+func TestStreamTemplate(t *testing.T) {
+	resetTestStreams(t)
 	HandleFunc("rtsp", func(url string) (core.Producer, error) { return nil, nil })   // bypass HasProducer
 	HandleFunc("ffmpeg", func(url string) (core.Producer, error) { return nil, nil }) // bypass HasProducer
 

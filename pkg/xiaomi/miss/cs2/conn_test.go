@@ -90,7 +90,7 @@ func TestWorkerUnknownChannelUDP(t *testing.T) {
 
 		if i == 0 {
 			// First packet triggers the 1s keepalive PING.
-			if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !bytes.Equal(got, want) {
 				t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
 			}
 		}
@@ -109,7 +109,7 @@ func TestWorkerUnknownChannelUDP(t *testing.T) {
 
 	// Worker must still be alive after the unknown channels.
 	writeConn(t, conn, []byte{magic, msgPing, 0, 0})
-	if want, got := []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4); !bytes.Equal(got, want) {
 		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
 	}
 }
@@ -120,13 +120,13 @@ func TestWorkerUnknownChannelTCP(t *testing.T) {
 	writeConn(t, conn, drwFrame(3, 1, []byte("junk")))
 
 	// TCP worker sends a keepalive PING before dropping the packet.
-	if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !bytes.Equal(got, want) {
 		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
 	}
 
 	// No ACK must follow: the next message is the reply to our PING.
 	writeConn(t, conn, []byte{magic, msgPing, 0, 0})
-	if want, got := []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4); !bytes.Equal(got, want) {
 		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
 	}
 }
@@ -141,7 +141,7 @@ func TestWorkerKnownChannelUDP(t *testing.T) {
 
 	writeConn(t, conn, drwFrame(0, 0, body))
 
-	if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !bytes.Equal(got, want) {
 		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
 	}
 
@@ -154,7 +154,7 @@ func TestWorkerKnownChannelUDP(t *testing.T) {
 	}
 
 	got, ok := c.channels[0].Pop()
-	if !(ok) {
+	if !ok {
 		t.Fatalf("ok = false, want true")
 	}
 	if want, got := payload, got; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {

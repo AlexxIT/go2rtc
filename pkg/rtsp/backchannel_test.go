@@ -2,7 +2,6 @@ package rtsp
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -189,11 +188,11 @@ func TestBackchannelSeparateSession(t *testing.T) {
 	}
 
 	// main session is not interrupted
-	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(0); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(0); !slices.Equal(got, want) {
 		t.Fatalf("cam.methods(0) = %v, want %v", got, want)
 	}
 	// backchannel session only setups the backchannel media
-	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(1); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(1); !slices.Equal(got, want) {
 		t.Fatalf("cam.methods(1) = %v, want %v", got, want)
 	}
 
@@ -234,7 +233,7 @@ stop:
 		deadline := time.Now().Add(time.Second)
 		for !check() {
 			if !time.Now().Before(deadline) {
-				t.Fatalf("condition not met within %v; %v", time.Second, fmt.Sprint(cam.methods(1)))
+				t.Fatalf("condition not met within %v; %v", time.Second, cam.methods(1))
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -289,7 +288,7 @@ func TestBackchannelFallback(t *testing.T) {
 	if got := waitPlayed(t, cam); got != 2 {
 		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
 	}
-	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2); !slices.Equal(got, want) {
 		t.Fatalf("cam.methods(2) = %v, want %v", got, want)
 	}
 	if got := client.backchannel; got != nil {
@@ -299,13 +298,13 @@ func TestBackchannelFallback(t *testing.T) {
 	// failed backchannel session and old main session are closed
 	{
 		check := func() bool {
-			return fmt.Sprint(cam.methods(1)) == fmt.Sprint([]string{MethodDescribe, MethodSetup, MethodTeardown}) &&
-				fmt.Sprint(cam.methods(0)) == fmt.Sprint([]string{MethodDescribe, MethodSetup, MethodPlay, MethodTeardown})
+			return slices.Equal(cam.methods(1), []string{MethodDescribe, MethodSetup, MethodTeardown}) &&
+				slices.Equal(cam.methods(0), []string{MethodDescribe, MethodSetup, MethodPlay, MethodTeardown})
 		}
 		deadline := time.Now().Add(time.Second)
 		for !check() {
 			if !time.Now().Before(deadline) {
-				t.Fatalf("condition not met within %v; %s", time.Second, fmt.Sprintf("%v %v", cam.methods(0), cam.methods(1)))
+				t.Fatalf("condition not met within %v; %v %v", time.Second, cam.methods(0), cam.methods(1))
 			}
 			time.Sleep(10 * time.Millisecond)
 		}

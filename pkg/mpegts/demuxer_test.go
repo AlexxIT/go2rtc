@@ -16,7 +16,7 @@ func TestDemuxerReadsLatePMT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, got := []byte{StreamTypeH264}, pkt.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{StreamTypeH264}, pkt.Payload; !bytes.Equal(got, want) {
 		t.Fatalf("pkt.Payload = %x, want %x", got, want)
 	}
 
@@ -51,7 +51,7 @@ func TestDemuxerReadsLatePMT(t *testing.T) {
 	if got := pkt.PayloadType; got != byte(StreamTypePCMUTapo) {
 		t.Fatalf("pkt.PayloadType = %v, want %v", got, byte(StreamTypePCMUTapo))
 	}
-	if want, got := []byte{0x11, 0x22}, pkt.Payload[:2]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{0x11, 0x22}, pkt.Payload[:2]; !bytes.Equal(got, want) {
 		t.Fatalf("pkt.Payload[:2] = %x, want %x", got, want)
 	}
 }
@@ -65,7 +65,7 @@ func TestDemuxerReadsEveryPATProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, got := []byte{StreamTypeH264}, pkt.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{StreamTypeH264}, pkt.Payload; !bytes.Equal(got, want) {
 		t.Fatalf("pkt.Payload = %x, want %x", got, want)
 	}
 

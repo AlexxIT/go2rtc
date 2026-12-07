@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestName(t *testing.T) {
+func TestReadResponseMultilineHeader(t *testing.T) {
 	data := []byte(`RTSP/1.0 401 Unauthorized
 WWW-Authenticate: Digest realm="testrealm@host.com",
                         nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093",
@@ -26,7 +26,11 @@ WWW-Authenticate: Digest realm="testrealm@host.com",
 		t.Fatal(err)
 	}
 	if got := res.StatusCode; got != http.StatusUnauthorized {
-		t.Fatalf("res.StatusCode = %v, want %v", got, http.StatusUnauthorized)
+		t.Fatalf("status = %d, want %d", got, http.StatusUnauthorized)
+	}
+	const want = `Digest realm="testrealm@host.com", nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093",`
+	if got := res.Header.Get("WWW-Authenticate"); got != want {
+		t.Errorf("WWW-Authenticate = %q, want %q", got, want)
 	}
 }
 

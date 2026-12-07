@@ -16,22 +16,25 @@ func TestADTS(t *testing.T) {
 	}
 
 	codec := ADTSToCodec(src)
-	if got := codec.ClockRate; got != uint32(44100) {
-		t.Fatalf("codec.ClockRate = %v, want %v", got, uint32(44100))
+	if got := codec.ClockRate; got != 44100 {
+		t.Fatalf("codec.ClockRate = %v, want %v", got, 44100)
 	}
-	if got := codec.Channels; got != uint8(2) {
-		t.Fatalf("codec.Channels = %v, want %v", got, uint8(2))
+	if got := codec.Channels; got != 2 {
+		t.Fatalf("codec.Channels = %v, want %v", got, 2)
 	}
 
 	size := ReadADTSSize(src)
-	if got := size; got != uint16(16) {
-		t.Fatalf("size = %v, want %v", got, uint16(16))
+	if got := size; got != 16 {
+		t.Fatalf("size = %v, want %v", got, 16)
 	}
 
 	dst := CodecToADTS(codec)
+	if len(dst) != 7 {
+		t.Fatalf("ADTS header size = %d, want 7", len(dst))
+	}
 	WriteADTSSize(dst, size)
 
-	if want, got := src[:len(dst)], dst; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := src[:7], dst; !bytes.Equal(got, want) {
 		t.Fatalf("dst = %x, want %x", got, want)
 	}
 }

@@ -1,7 +1,6 @@
 package camera
 
 import (
-	"encoding/base64"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ func TestNilCharacter(t *testing.T) {
 	if got := err; got == nil {
 		t.Fatalf("err = %v, want non-nil", got)
 	}
-	if !(strings.Contains(err.Error(), "can't read value")) {
+	if !strings.Contains(err.Error(), "can't read value") {
 		t.Fatalf("strings.Contains(err.Error(), \"can't read value\") is false")
 	}
 }
@@ -40,7 +39,7 @@ func (test testTLV8) run(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want, got := test.expect, test.actual; !(reflect.DeepEqual(got, want)) {
+	if want, got := test.expect, test.actual; !reflect.DeepEqual(got, want) {
 		t.Fatalf("test.actual = %v, want %v", got, want)
 	}
 
@@ -50,13 +49,8 @@ func (test testTLV8) run(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a, _ := base64.StdEncoding.DecodeString(test.value)
-	b, _ := base64.StdEncoding.DecodeString(dst.Value.(string))
-	t.Logf("%x\n", a)
-	t.Logf("%x\n", b)
-
 	if !test.noequal {
-		if want, got := test.value, dst.Value; !(reflect.DeepEqual(got, want)) {
+		if want, got := test.value, dst.Value; !reflect.DeepEqual(got, want) {
 			t.Fatalf("dst.Value = %v, want %v", got, want)
 		}
 	}
@@ -66,7 +60,7 @@ func (test testTLV8) run(t *testing.T) {
 	if err := dst.ReadTLV8(again); err != nil {
 		t.Fatal(err)
 	}
-	if want, got := test.expect, again; !(reflect.DeepEqual(got, want)) {
+	if want, got := test.expect, again; !reflect.DeepEqual(got, want) {
 		t.Fatalf("again = %v, want %v", got, want)
 	}
 }

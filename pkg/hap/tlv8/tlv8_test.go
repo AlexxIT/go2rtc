@@ -40,7 +40,7 @@ func TestMarshal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want, got := src, dst; !(reflect.DeepEqual(got, want)) {
+	if want, got := src, dst; !reflect.DeepEqual(got, want) {
 		t.Fatalf("dst = %v, want %v", got, want)
 	}
 }
@@ -123,7 +123,7 @@ func TestInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want, got := []byte{1, 1, 1}, b; !((got == nil) == (want == nil) && bytespkg.Equal(got, want)) {
+	if want, got := []byte{1, 1, 1}, b; !bytespkg.Equal(got, want) {
 		t.Fatalf("b = %x, want %x", got, want)
 	}
 

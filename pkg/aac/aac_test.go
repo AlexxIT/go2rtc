@@ -20,15 +20,15 @@ func TestConfigToCodec(t *testing.T) {
 	if got := codec.Name; got != core.CodecAAC {
 		t.Fatalf("codec.Name = %q, want %q", got, core.CodecAAC)
 	}
-	if got := codec.ClockRate; got != uint32(24000) {
-		t.Fatalf("codec.ClockRate = %v, want %v", got, uint32(24000))
+	if got := codec.ClockRate; got != 24000 {
+		t.Fatalf("codec.ClockRate = %v, want %v", got, 24000)
 	}
-	if got := codec.Channels; got != uint8(1) {
-		t.Fatalf("codec.Channels = %v, want %v", got, uint8(1))
+	if got := codec.Channels; got != 1 {
+		t.Fatalf("codec.Channels = %v, want %v", got, 1)
 	}
 
 	dst := EncodeConfig(TypeAACELD, 24000, 1, true)
-	if want, got := src, dst; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := src, dst; !bytes.Equal(got, want) {
 		t.Fatalf("dst = %x, want %x", got, want)
 	}
 }

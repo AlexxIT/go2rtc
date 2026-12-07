@@ -215,11 +215,16 @@ func TestParseArgsAudio(t *testing.T) {
 }
 
 func TestParseArgsStreamName(t *testing.T) {
+	oldPort := rtsp.Port
+	t.Cleanup(func() { rtsp.Port = oldPort })
 	rtsp.Port = "8554"
 
 	// Home Assistant Nest creates names like "nest_enterprises%2Fproject%2Fdevices%2Fcamera"
 	for _, name := range []string{"test%2Fcamera", "test/camera"} {
-		_, _ = streams.New(name)
+		if _, err := streams.New(name); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { streams.Delete(name) })
 
 		args := parseArgs(name + "#audio=opus")
 		i := strings.Index(args.Input, "rtsp://")
@@ -461,7 +466,7 @@ func TestDrawText(t *testing.T) {
 	}
 }
 
-func TestVersion(t *testing.T) {
+func TestParseArgsVersion(t *testing.T) {
 	defer func(v string) { verAV = v }(verAV)
 	verAV = ffmpeg.Version61
 	tests := []struct {

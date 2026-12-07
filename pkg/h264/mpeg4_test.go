@@ -25,7 +25,7 @@ func TestDecodeConfig(t *testing.T) {
 	}
 
 	dst := EncodeConfig(sps, pps)
-	if want, got := src, dst; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := src, dst; !bytes.Equal(got, want) {
 		t.Fatalf("dst = %x, want %x", got, want)
 	}
 }

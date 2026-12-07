@@ -2,8 +2,8 @@ package rtmp
 
 import (
 	"bytes"
+	"errors"
 	"io"
-	"reflect"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -15,7 +15,7 @@ import (
 func TestEncodeFLVEmptyPayload(t *testing.T) {
 	b := make([]byte, 4+11)
 	encodeFLV(b, 9, 0x01020304, nil)
-	if want, got := []byte{0, 0, 0, 0, 9, 0, 0, 0, 0x02, 0x03, 0x04, 0x01, 0, 0, 0}, b; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{0, 0, 0, 0, 9, 0, 0, 0, 0x02, 0x03, 0x04, 0x01, 0, 0, 0}, b; !bytes.Equal(got, want) {
 		t.Fatalf("b = %x, want %x", got, want)
 	}
 }
@@ -23,7 +23,7 @@ func TestEncodeFLVEmptyPayload(t *testing.T) {
 func TestEncodeFLVPayload(t *testing.T) {
 	b := make([]byte, 4+11+2)
 	encodeFLV(b, 8, 0, []byte{0xaa, 0xbb})
-	if want, got := []byte{0, 0, 0, 0, 8, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0xaa, 0xbb}, b; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+	if want, got := []byte{0, 0, 0, 0, 8, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0xaa, 0xbb}, b; !bytes.Equal(got, want) {
 		t.Fatalf("b = %x, want %x", got, want)
 	}
 }
@@ -84,7 +84,7 @@ func TestEmptyMessages(t *testing.T) {
 		track.Input = func(*core.Packet) { packets++ }
 	}
 
-	if want, got := io.EOF, prod.Start(); !(reflect.DeepEqual(got, want)) {
+	if want, got := io.EOF, prod.Start(); !errors.Is(got, want) {
 		t.Fatalf("prod.Start() = %v, want %v", got, want)
 	}
 	if got := packets; got != 2 {
@@ -99,7 +99,7 @@ func TestOnlyEmptyMessages(t *testing.T) {
 		b = append(b, message(4, TypeAudio, uint32(i), nil)...)
 	}
 	_, err := flv.Open(newConn(b))
-	if want, got := io.EOF, err; !(reflect.DeepEqual(got, want)) {
+	if want, got := io.EOF, err; !errors.Is(got, want) {
 		t.Fatalf("err = %v, want %v", got, want)
 	}
 }

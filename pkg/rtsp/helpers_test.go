@@ -38,7 +38,7 @@ func TestURLParse(t *testing.T) {
 	}
 }
 
-func TestBugSDP1(t *testing.T) {
+func TestUnmarshalSDPDuplicateSessionName(t *testing.T) {
 	// https://github.com/AlexxIT/WebRTC/issues/417
 	s := `v=0
 o=- 91674849066 1 IN IP4 192.168.1.123
@@ -70,12 +70,33 @@ a=control:track1
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := medias; got == nil {
-		t.Fatalf("medias = %v, want non-nil", got)
+	want := []struct {
+		kind, id, codec string
+		rate            uint32
+		payload         byte
+	}{
+		{core.KindVideo, "track0", core.CodecH264, 90000, 96},
+		{core.KindAudio, "track1", core.CodecAAC, 8000, 97},
+	}
+	if len(medias) != len(want) {
+		t.Fatalf("media count = %d, want %d", len(medias), len(want))
+	}
+	for i, w := range want {
+		m := medias[i]
+		if m == nil || len(m.Codecs) != 1 || m.Codecs[0] == nil {
+			t.Fatalf("media %d: missing media or codec", i)
+		}
+		if m.Kind != w.kind || m.ID != w.id || m.Direction != core.DirectionRecvonly {
+			t.Errorf("media %d: kind=%q id=%q direction=%q, want %q %q recvonly", i, m.Kind, m.ID, m.Direction, w.kind, w.id)
+		}
+		c := m.Codecs[0]
+		if c.Name != w.codec || c.ClockRate != w.rate || c.PayloadType != w.payload {
+			t.Errorf("media %d: codec=%q rate=%d payload=%d, want %q %d %d", i, c.Name, c.ClockRate, c.PayloadType, w.codec, w.rate, w.payload)
+		}
 	}
 }
 
-func TestBugSDP2(t *testing.T) {
+func TestUnmarshalSDPMisplacedFmtp(t *testing.T) {
 	// https://github.com/AlexxIT/WebRTC/issues/419
 	s := `v=0
 o=- 1675628282 1675628283 IN IP4 192.168.1.123
@@ -95,18 +116,23 @@ a=fmtp:96 packetization-mode=1;profile-level-id=64001F;sprop-parameter-sets=Z0IA
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := medias; got == nil {
-		t.Fatalf("medias = %v, want non-nil", got)
+	if len(medias) != 2 {
+		t.Fatalf("media count = %d, want 2", len(medias))
 	}
-	if len(medias) == 0 || len(medias[0].Codecs) == 0 {
-		t.Fatal("missing media or codec")
+	if medias[0] == nil || len(medias[0].Codecs) != 1 || medias[0].Codecs[0] == nil {
+		t.Fatal("missing video codec")
 	}
-	if got := medias[0].Codecs[0].FmtpLine; got == "" {
-		t.Errorf("medias[0].Codecs[0].FmtpLine = %q, want different from %q", got, "")
+	codec := medias[0].Codecs[0]
+	if codec.Name != core.CodecH264 {
+		t.Errorf("codec = %q, want H264", codec.Name)
+	}
+	const want = "packetization-mode=1;profile-level-id=64001F;sprop-parameter-sets=Z0IAH5WoFAFuQA==,aM48gA=="
+	if codec.FmtpLine != want {
+		t.Errorf("fmtp = %q, want %q", codec.FmtpLine, want)
 	}
 }
 
-func TestBugSDP3(t *testing.T) {
+func TestUnmarshalSDPBackchannel(t *testing.T) {
 	s := `v=0
 o=- 1680614126554766 1 IN IP4 192.168.0.3
 s=Session streamed by "preview"
@@ -144,7 +170,7 @@ a=sendonly`
 	}
 }
 
-func TestBugSDP4(t *testing.T) {
+func TestUnmarshalSDPApplicationMedia(t *testing.T) {
 	s := `v=0
 o=- 14665860 31787219 1 IN IP4 10.0.0.94
 s=Session streamed by "MERCURY RTSP Server"
@@ -172,7 +198,7 @@ a=control:track3
 	}
 }
 
-func TestBugSDP5(t *testing.T) {
+func TestUnmarshalSDPMixedDirections(t *testing.T) {
 	s := `v=0
 o=CV-RTSPHandler 1123412 0 IN IP4 192.168.1.22
 s=Camera
@@ -207,7 +233,7 @@ a=control:trackID=2
 	}
 }
 
-func TestBugSDP6(t *testing.T) {
+func TestUnmarshalSDPONVIFMetadata(t *testing.T) {
 	// https://github.com/AlexxIT/go2rtc/issues/1278
 	s := `v=0
 o=- 3730506281693 1 IN IP4 172.20.0.215
@@ -253,7 +279,7 @@ a=control:track5
 	}
 }
 
-func TestBugSDP7(t *testing.T) {
+func TestUnmarshalSDPIncompleteConnection(t *testing.T) {
 	// https://github.com/AlexxIT/go2rtc/issues/1426
 	s := `v=0
 o=- 1001 1 IN

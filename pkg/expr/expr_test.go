@@ -1,7 +1,6 @@
 package expr
 
 import (
-	"reflect"
 	"testing"
 )
 
@@ -14,7 +13,7 @@ host
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, got := "user:pass@192.168.1.123", v; !(reflect.DeepEqual(got, want)) {
-		t.Fatalf("v = %v, want %v", got, want)
+	if got, ok := v.(string); !ok || got != "user:pass@192.168.1.123" {
+		t.Fatalf("host = %v, want user:pass@192.168.1.123", v)
 	}
 }

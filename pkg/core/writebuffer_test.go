@@ -4,51 +4,58 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
 func TestWriteBufferCloseUnblocksWriteTo(t *testing.T) {
-	wb := NewWriteBuffer(nil)
-	returned := make(chan struct{})
-	go func() {
-		_, _ = wb.WriteTo(&OnceBuffer{})
-		close(returned)
-	}()
+	synctest.Test(t, func(t *testing.T) {
+		wb := NewWriteBuffer(nil)
+		returned := make(chan struct{})
+		go func() {
+			_, _ = wb.WriteTo(&OnceBuffer{})
+			close(returned)
+		}()
 
-	select {
-	case <-returned:
-		t.Fatal("WriteTo returned before Close")
-	case <-time.After(50 * time.Millisecond):
-	}
+		synctest.Wait()
+		select {
+		case <-returned:
+			t.Fatal("WriteTo returned before Close")
+		default:
+		}
 
-	if err := wb.Close(); err != nil {
-		t.Fatal(err)
-	}
+		if err := wb.Close(); err != nil {
+			t.Fatal(err)
+		}
 
-	select {
-	case <-returned:
-	case <-time.After(time.Second):
-		t.Fatal("WriteTo did not unblock after Close")
-	}
+		synctest.Wait()
+		select {
+		case <-returned:
+		default:
+			t.Fatal("WriteTo did not unblock after Close")
+		}
+	})
 }
 
 func TestWriteBufferCloseBeforeWriteTo(t *testing.T) {
-	wb := NewWriteBuffer(nil)
-	if err := wb.Close(); err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		wb := NewWriteBuffer(nil)
+		if err := wb.Close(); err != nil {
+			t.Fatal(err)
+		}
 
-	returned := make(chan struct{})
-	go func() {
-		_, _ = wb.WriteTo(&OnceBuffer{})
-		close(returned)
-	}()
+		returned := make(chan struct{})
+		go func() {
+			_, _ = wb.WriteTo(&OnceBuffer{})
+			close(returned)
+		}()
 
-	select {
-	case <-returned:
-	case <-time.After(time.Second):
-		t.Fatal("WriteTo blocked after Close")
-	}
+		synctest.Wait()
+		select {
+		case <-returned:
+		default:
+			t.Fatal("WriteTo blocked after Close")
+		}
+	})
 }
 
 // recyclableWriter emulates a net/http response writer: after the handler
