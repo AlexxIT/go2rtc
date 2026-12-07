@@ -10,6 +10,8 @@ import (
 	"io"
 	"math"
 	"math/bits"
+
+	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
 const (
@@ -212,7 +214,7 @@ type Demuxer struct {
 // header and all stream headers. Track discovery does not require waiting
 // for a syncpoint or the first media frame.
 func NewDemuxer(r io.Reader) (*Demuxer, error) {
-	d := &Demuxer{rd: bufio.NewReader(r)}
+	d := &Demuxer{rd: core.NewBufferedReader(r)}
 
 	b := make([]byte, len(fileID))
 	if _, err := io.ReadFull(d.rd, b); err != nil {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
-	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -19,9 +18,9 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/y4m"
 )
 
-func Open(r io.Reader) (core.Producer, error) {
-	rd := core.NewReadBuffer(r)
-
+// Open selects a producer using buffered lookahead.
+// The reader must support at least 4096 bytes of lookahead.
+func Open(rd core.PeekReader) (core.Producer, error) {
 	b, err := rd.Peek(4)
 	if err != nil {
 		return nil, err
@@ -64,7 +63,7 @@ func Open(r io.Reader) (core.Producer, error) {
 	}
 
 	if i := bytes.Index(b, []byte{0xFF, 0xD8, 0xFF, 0xDB}); i > 0 {
-		_, _ = io.ReadFull(rd, make([]byte, i))
+		_, _ = rd.Discard(i)
 		return mjpeg.Open(rd)
 	}
 

@@ -66,7 +66,7 @@ func TestReadPacketSkipsEmptyTag(t *testing.T) {
 		b = append(b, TagVideo, 0, 0, 2, 0x01, 0x02, 0x03, 0x04, 0, 0, 0)
 		b = append(b, 0x17, 0x00)
 
-		c := &Producer{rd: core.NewReadBuffer(bytes.NewReader(b))}
+		c := &Producer{rd: bytes.NewReader(b)}
 		pkt, err := c.readPacket()
 		require.NoError(t, err)
 		require.Equal(t, uint8(TagVideo), pkt.PayloadType)
@@ -95,7 +95,7 @@ func TestStartSkipsEmptyVideoFrames(t *testing.T) {
 	track.Input = func(packet *core.Packet) {
 		packets = append(packets, packet)
 	}
-	prod := &Producer{rd: core.NewReadBuffer(bytes.NewReader(stream)), video: track}
+	prod := &Producer{rd: bytes.NewReader(stream), video: track}
 
 	require.ErrorIs(t, prod.Start(), io.EOF)
 	require.Len(t, packets, 1)
