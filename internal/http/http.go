@@ -89,21 +89,21 @@ func do(req *http.Request) (prod core.Producer, err error) {
 		}
 	}()
 
+	body := res.Body.(core.DeadlineReader)
+
 	switch {
 	case ct == "application/vnd.apple.mpegurl" || ext == "m3u8":
 		// Resolve relative playlist and segment URLs against the final URL after redirects.
-		return hls.OpenURL(res.Request.URL, res.Body)
+		return hls.OpenURL(res.Request.URL, core.NewTimeoutReader(body, core.ConnDeadline))
 	case ct == "image/jpeg":
 		return image.Open(res)
 	case ct == "multipart/x-mixed-replace":
-		return mpjpeg.Open(res.Body)
+		return mpjpeg.Open(core.NewTimeoutReader(body, core.ConnDeadline))
 	//https://www.iana.org/assignments/media-types/audio/basic
 	case ct == "audio/basic":
-		return pcm.Open(res.Body)
+		return pcm.Open(core.NewTimeoutReader(body, core.ConnDeadline))
 	}
 
-	// xnet response bodies expose read deadlines and preserve HTTP framing.
-	body := res.Body.(core.DeadlineReader)
 	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
 	return magic.Open(rd)
 }
