@@ -2,6 +2,10 @@ package core
 
 import "errors"
 
+// ProbeSize is the maximum probe size in bytes.
+// High-bitrate 4K MPEG-TS streams may require more than 1 MiB.
+const ProbeSize = 5 * 1024 * 1024 // 5 MiB
+
 // Probe buffers packets received during media discovery for later
 // playback in their original order.
 // The zero value is ready to use.
