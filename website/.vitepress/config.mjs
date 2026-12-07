@@ -1,5 +1,3 @@
-import {readFile, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
 import {defineConfig} from 'vitepress';
 
 function replaceLinks(md) {
@@ -33,6 +31,9 @@ export default defineConfig({
     cacheDir: 'cache',
     vite: {
         publicDir: 'website/public',
+        build: {
+            chunkSizeWarningLimit: 2000,
+        },
     },
 
     title: 'go2rtc',
@@ -51,9 +52,6 @@ export default defineConfig({
     ],
     sitemap: {
         hostname: 'https://go2rtc.org',
-        transformItems(items) {
-            return [...items, {url: '/api/'}];
-        },
     },
 
     themeConfig: {
@@ -191,6 +189,7 @@ export default defineConfig({
     },
 
     rewrites(id) {
+        if (id === 'website/api.md') return 'api/index.md';
         // change file names
         return id.replace('README.md', 'index.md');
     },
@@ -200,21 +199,6 @@ export default defineConfig({
             // change markdown links
             md.use(replaceLinks);
         }
-    },
-
-    async buildEnd({outDir}) {
-        const {getJsAsset, renderApiReference} = await import('@scalar/server-side-rendering');
-        const dir = join(outDir, 'api');
-        const content = await readFile(join(dir, 'openapi.yaml'), 'utf8');
-
-        const html = await renderApiReference({
-            pageTitle: 'API | go2rtc',
-            config: {content},
-            cdn: './scalar.js',
-        });
-
-        await writeFile(join(dir, 'index.html'), html);
-        await writeFile(join(dir, 'scalar.js'), getJsAsset());
     },
 
     ignoreDeadLinks: true,
