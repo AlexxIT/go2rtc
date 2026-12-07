@@ -120,3 +120,28 @@ func TestAVCCToCodecDropsMalformedInputSafely(t *testing.T) {
 		}
 	}
 }
+
+func FuzzAVCCToCodec(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(JoinNALU([]byte{NALUTypeSPS, 0x42, 0, 0x1e}, []byte{NALUTypePPS, 0}))
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff, NALUTypeSPS})
+	f.Add([]byte{0, 0, 0, 1, NALUTypeSPS})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		codec := AVCCToCodec(data)
+		if codec == nil || codec.Name != core.CodecH264 || codec.ClockRate != 90000 {
+			t.Fatalf("unexpected codec: %+v", codec)
+		}
+		nalus, types := SplitNALU(data), NALUTypes(data)
+		if len(nalus) != len(types) {
+			t.Fatalf("NALU count = %d, type count = %d", len(nalus), len(types))
+		}
+		for i, nalu := range nalus {
+			if len(nalu) > 4 && NALUType(nalu) != types[i] {
+				t.Fatalf("NALU %d: type = %d, want %d", i, types[i], NALUType(nalu))
+			}
+		}
+	})
+}

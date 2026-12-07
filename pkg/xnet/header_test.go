@@ -53,3 +53,28 @@ func TestContentLength(t *testing.T) {
 		})
 	}
 }
+
+func FuzzContentLength(f *testing.F) {
+	f.Add("4", "4", true)
+	f.Add("4", "5", true)
+	f.Add("-1", "", false)
+	f.Add("9223372036854775808", "", false)
+	f.Add(" 42 ", "", false)
+	f.Fuzz(func(t *testing.T, first, second string, duplicate bool) {
+		h := textproto.MIMEHeader{"Content-Length": {first}}
+		if duplicate {
+			h.Add("Content-Length", second)
+		}
+		const limit = 4096
+		n, err := ContentLength(h, limit)
+		if err != nil {
+			return
+		}
+		if n < 0 || n > limit {
+			t.Fatalf("accepted out-of-range Content-Length: %d", n)
+		}
+		if duplicate && textproto.TrimString(first) != textproto.TrimString(second) {
+			t.Fatalf("accepted conflicting lengths %q and %q", first, second)
+		}
+	})
+}

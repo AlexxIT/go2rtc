@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -124,4 +125,40 @@ func TestReadMultipartInvalid(t *testing.T) {
 			t.Errorf("ReadMultipart(%q) = %v, %q, %v; want nil, nil, error", data, h, b, err)
 		}
 	}
+}
+
+func FuzzReadMultipart(f *testing.F) {
+	f.Add([]byte("testnext"), uint16(4), false)
+	f.Add([]byte("\r\n--frame\r\n"), uint16(11), true)
+	f.Add([]byte("tes"), uint16(4), false)
+	f.Add([]byte{}, uint16(0), false)
+	f.Fuzz(func(t *testing.T, data []byte, declared uint16, duplicate bool) {
+		if len(data) > 4<<10 {
+			return
+		}
+		n := int(declared % 4097)
+		wire := "--frame\r\n"
+		if duplicate {
+			wire += "--frame\r\n"
+		}
+		wire += "Content-Length: " + strconv.Itoa(n) + "\r\n\r\n"
+		r := bufio.NewReader(io.MultiReader(strings.NewReader(wire), bytes.NewReader(data)))
+		h, got, err := ReadMultipart(r)
+		if n == 0 || n > len(data) {
+			if err == nil || h != nil || got != nil {
+				t.Fatalf("accepted invalid part of length %d with %d bytes", n, len(data))
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, data[:n]) {
+			t.Fatalf("part = %x, want %x", got, data[:n])
+		}
+		rest, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(rest, data[n:]) {
+			t.Fatalf("remaining data = %x, error = %v; want %x", rest, err, data[n:])
+		}
+	})
 }

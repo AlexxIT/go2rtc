@@ -220,3 +220,31 @@ func TestIsAUD(t *testing.T) {
 		})
 	}
 }
+
+func FuzzNormalizeAVCC(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{0, 0, 0, 2, 0x65, 0x88})
+	f.Add([]byte{0, 0, 0, 0, 0, 0, 0, 2, 0x42, 1})
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		for _, headerSize := range []int{1, 2} {
+			got := NormalizeAVCC(data, headerSize)
+			if !bytes.Equal(NormalizeAVCC(got, headerSize), got) {
+				t.Fatal("normalization is not idempotent")
+			}
+			for rest := got; len(rest) != 0; {
+				if len(rest) < 4 {
+					t.Fatalf("truncated NALU length: %x", rest)
+				}
+				n := binary.BigEndian.Uint32(rest)
+				if n < uint32(headerSize) || uint64(n) > uint64(len(rest)-4) {
+					t.Fatalf("invalid NALU size %d in %d bytes", n, len(rest))
+				}
+				rest = rest[4+int(n):]
+			}
+		}
+	})
+}

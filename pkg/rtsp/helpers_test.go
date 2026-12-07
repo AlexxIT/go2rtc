@@ -356,3 +356,29 @@ a=appversion:1.0
 		t.Errorf("medias[1].Codecs[0].Name = %q, want %q", got, core.CodecPCML)
 	}
 }
+
+func FuzzUnmarshalSDP(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte(sdpHeader + "\nm=video 0 RTP/AVP 96\na=rtpmap:96 H264/90000\na=control:track0\n"))
+	f.Add([]byte(sdpHeader + "\nm=audio 0 RTP/AVP 8\na=rtpmap:8 PCMA/8000\n"))
+	f.Add([]byte(sdpHeader + "\nm=video 0 RTP/AVP 96\ns=duplicate\nc=invalid\na=rtpmap:96 H264/\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 16<<10 {
+			return
+		}
+		medias, err := UnmarshalSDP(data)
+		if err != nil {
+			return
+		}
+		for _, media := range medias {
+			if media == nil {
+				t.Fatal("nil media")
+			}
+			for _, codec := range media.Codecs {
+				if codec == nil {
+					t.Fatal("nil codec")
+				}
+			}
+		}
+	})
+}

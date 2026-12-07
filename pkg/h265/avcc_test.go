@@ -119,3 +119,19 @@ func TestNALUTypeShortPayload(t *testing.T) {
 		t.Fatalf("NALUType(h264.JoinNALU([]byte{0, 1})) = %v, want %v", got, 0)
 	}
 }
+
+func FuzzAVCCToCodec(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(h264.JoinNALU([]byte{0x40, 1}, []byte{0x42, 1}, []byte{0x44, 1}))
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 0x42, 1})
+	f.Add([]byte{0, 0, 0, 1, 0x42})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		codec := AVCCToCodec(data)
+		if codec == nil || codec.Name != core.CodecH265 || codec.ClockRate != 90000 {
+			t.Fatalf("unexpected codec: %+v", codec)
+		}
+	})
+}

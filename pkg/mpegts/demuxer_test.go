@@ -215,3 +215,26 @@ func TestInvalidAACPacketDropped(t *testing.T) {
 		t.Fatal("invalid AAC PES retained")
 	}
 }
+
+func FuzzReadPacket(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(testPATPacket())
+	f.Add(append(testPATPacket(), testPMTPacket(testStream{pid: 0x100, streamType: StreamTypeH264})...))
+	f.Add(testTSPacket(0, true, []byte{0xff}))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		d := NewDemuxer()
+		r := bytes.NewReader(data)
+		for range 100 {
+			pkt, err := d.ReadPacket(r)
+			if err != nil {
+				return
+			}
+			if pkt == nil {
+				t.Fatal("ReadPacket returned nil without an error")
+			}
+		}
+	})
+}

@@ -205,3 +205,27 @@ func TestSlice2(t *testing.T) {
 		t.Fatalf("b2 = %x, want %x", got, want)
 	}
 }
+
+func FuzzUnmarshal(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{1, 1, 42, 2, 2, 1, 0, 5, 3, 'a', 'b', 'c'})
+	f.Add([]byte{2, 255, 1, 2})
+	f.Add([]byte{255, 0, 1, 1, 7})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 4<<10 {
+			return
+		}
+		var dst struct {
+			Byte   uint8   `tlv8:"1"`
+			Short  uint16  `tlv8:"2"`
+			Word   uint32  `tlv8:"3"`
+			Long   uint64  `tlv8:"4"`
+			Text   string  `tlv8:"5"`
+			Values []uint8 `tlv8:"6"`
+			Nested struct {
+				Value uint16 `tlv8:"1"`
+			} `tlv8:"7"`
+		}
+		_ = Unmarshal(data, &dst)
+	})
+}
