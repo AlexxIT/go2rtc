@@ -1,4 +1,4 @@
-package mpjpeg
+package xnet
 
 import (
 	"bufio"
@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNextContentLength(t *testing.T) {
+func TestReadMultipartContentLength(t *testing.T) {
 	tests := []struct {
 		name, headers, data string
 		body                []byte
@@ -26,7 +26,7 @@ func TestNextContentLength(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := bufio.NewReader(strings.NewReader("--frame\r\nContent-Type: image/jpeg\r\n" + tt.headers + "\r\n" + tt.data))
-			header, body, err := Next(r)
+			header, body, err := ReadMultipart(r)
 			if tt.err != "" {
 				require.ErrorContains(t, err, tt.err)
 				require.Nil(t, header)

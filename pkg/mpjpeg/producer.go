@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/pion/rtp"
 )
 
@@ -45,7 +46,7 @@ func (c *Producer) Start() error {
 	mjpeg := c.Receivers[0]
 
 	for {
-		_, body, err := Next(rd)
+		_, body, err := xnet.ReadMultipart(rd)
 		if err != nil {
 			return err
 		}

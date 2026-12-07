@@ -13,7 +13,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
-	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/pion/rtp"
 )
@@ -193,7 +192,7 @@ func (c *Producer) probe() error {
 }
 
 func (c *Producer) readPacket() (*rtp.Packet, string, error) {
-	header, body, err := mpjpeg.Next(c.reader)
+	header, body, err := xnet.ReadMultipart(c.reader)
 	if err != nil {
 		return nil, "", err
 	}

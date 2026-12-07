@@ -1,4 +1,4 @@
-package mpjpeg
+package xnet
 
 import (
 	"bufio"
@@ -7,14 +7,12 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
-
-	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 // Allow large, high-resolution JPEG frames while bounding each part's allocation.
 const maxPartSize = 32 << 20 // 32 MiB
 
-func Next(rd *bufio.Reader) (http.Header, []byte, error) {
+func ReadMultipart(rd *bufio.Reader) (http.Header, []byte, error) {
 	// RFC 2046 section 5.1.1 defines multipart boundaries. These camera streams
 	// also provide Content-Length for each part, which this reader uses for framing.
 	for {
@@ -47,7 +45,7 @@ func Next(rd *bufio.Reader) (http.Header, []byte, error) {
 		return nil, nil, err
 	}
 
-	size, err := xnet.ContentLength(header, maxPartSize)
+	size, err := ContentLength(header, maxPartSize)
 	if err != nil {
 		return nil, nil, err
 	}
