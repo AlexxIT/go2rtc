@@ -45,3 +45,37 @@ func TestTempate(t *testing.T) {
 	require.Equal(t, stream1, stream2)
 	require.Equal(t, "ffmpeg:rtsp://example.com#video=copy", stream1.producers[0].url)
 }
+
+type testProducer struct {
+	core.Connection
+}
+
+func (p *testProducer) Start() error { return nil }
+
+func TestHasAudio(t *testing.T) {
+	video := &core.Media{Kind: core.KindVideo, Direction: core.DirectionRecvonly}
+	audio := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly}
+	backchannel := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly}
+
+	newStream := func(medias ...*core.Media) *Stream {
+		prod := &testProducer{}
+		prod.Medias = medias
+		return &Stream{producers: []*Producer{
+			{url: "rtsp://example.com", conn: prod, state: stateMedias},
+			{url: "ffmpeg:camera1#audio=opus"},
+		}}
+	}
+
+	require.True(t, newStream(video, audio).HasAudio())
+	require.False(t, newStream(video).HasAudio())
+	require.False(t, newStream(video, backchannel).HasAudio())
+	// producer is not dialed yet
+	require.False(t, (&Stream{producers: []*Producer{{url: "rtsp://example.com"}}}).HasAudio())
+
+	// producer in the middle of the Dial or reconnect holds the lock, should skip it without waiting
+	stream := newStream(video, audio)
+	stream.producers[0].mu.Lock()
+	require.False(t, stream.HasAudio())
+	stream.producers[0].mu.Unlock()
+	require.True(t, stream.HasAudio())
+}
