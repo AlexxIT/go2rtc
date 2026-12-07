@@ -1,0 +1,365 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const waitTimeout = 15 * time.Second
+
+var ffmpegArgs = []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-y"}
+
+func must(t *scenario, err error) {
+	if err != nil {
+		t.fail(err)
+	}
+}
+func require(t *scenario, ok bool, format string, args ...any) {
+	if !ok {
+		t.failf(format, args...)
+	}
+}
+
+func eventually(t *scenario, timeout time.Duration, description string, fn func() bool) {
+	deadline := time.Now().Add(timeout)
+	for {
+		if fn() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.failf("timed out waiting for %s", description)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func run(t *scenario, dir, label, bin string, args ...string) []byte {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second
+	log, err := os.Create(filepath.Join(dir, label+".log"))
+	must(t, err)
+	defer log.Close()
+	fmt.Fprintln(log, cmd.Args)
+	cmd.Stderr = log
+	b, err := cmd.Output()
+	if err != nil {
+		detail, _ := os.ReadFile(log.Name())
+		t.failf("%s: %v (context: %v)\n%s", label, err, ctx.Err(), detail)
+	}
+	return b
+}
+
+func ffmpeg(t *scenario, dir, label string, args ...string) []byte {
+	return run(t, dir, label, "ffmpeg", append(append([]string{}, ffmpegArgs...), args...)...)
+}
+
+func makeFixture(t *scenario, dir string) {
+	ffmpeg(t, dir, "fixture", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=10", "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000", "-t", "12", "-c:v", "libx264", "-threads:v", "1", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "10", "-keyint_min", "10", "-sc_threshold", "0", "-bf", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "1", "-b:a", "96k", "fixture.mp4")
+}
+
+// Process is reaped exactly once; done publishes the exit status to all readers.
+type process struct {
+	cmd    *exec.Cmd
+	done   chan struct{}
+	err    error
+	log    string
+	cancel context.CancelFunc
+}
+
+func start(t *scenario, dir, label, bin string, timeout time.Duration, args ...string) *process {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second
+	path := filepath.Join(dir, label+".log")
+	log, err := os.Create(path)
+	if err != nil {
+		cancel()
+		t.fail(err)
+	}
+	fmt.Fprintln(log, cmd.Args)
+	cmd.Stdout = log
+	cmd.Stderr = log
+	if err = cmd.Start(); err != nil {
+		log.Close()
+		cancel()
+		t.fail(err)
+	}
+	p := &process{cmd: cmd, done: make(chan struct{}), log: path, cancel: cancel}
+	go func() { p.err = cmd.Wait(); _ = log.Close(); close(p.done); cancel() }()
+	t.cleanup(p.stop)
+	return p
+}
+func (p *process) running() bool {
+	select {
+	case <-p.done:
+		return false
+	default:
+		return true
+	}
+}
+func (p *process) stop() {
+	defer p.cancel()
+	if !p.running() {
+		return
+	}
+	_ = p.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-p.done:
+		return
+	case <-time.After(5 * time.Second):
+	}
+	_ = p.cmd.Process.Kill()
+	select {
+	case <-p.done:
+	case <-time.After(5 * time.Second):
+	}
+}
+func (p *process) alive(t *scenario) {
+	if !p.running() {
+		b, _ := os.ReadFile(p.log)
+		t.failf("process exited: %v\n%s", p.err, b)
+	}
+}
+func (p *process) success(t *scenario) {
+	select {
+	case <-p.done:
+		if p.err != nil {
+			b, _ := os.ReadFile(p.log)
+			t.failf("process failed: %v\n%s", p.err, b)
+		}
+	case <-time.After(50 * time.Second):
+		t.failf("process did not exit: %s", p.log)
+	}
+}
+
+func ports(t *scenario) []string {
+	var listeners []net.Listener
+	defer func() {
+		for _, l := range listeners {
+			_ = l.Close()
+		}
+	}()
+	var addrs []string
+	for i := 0; i < 3; i++ {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		must(t, err)
+		listeners = append(listeners, l)
+		addrs = append(addrs, l.Addr().String())
+	}
+	return addrs
+}
+
+type server struct {
+	dir, http, rtsp, rtmp string
+	proc                  *process
+}
+type streamInfo struct {
+	Producers []struct {
+		Medias []string `json:"medias"`
+	} `json:"producers"`
+	Consumers []json.RawMessage `json:"consumers"`
+}
+
+// All HTTP test traffic must go directly to the local test server.
+var localHTTPClient = &http.Client{Transport: &http.Transport{}}
+
+func request(method, address string, timeout time.Duration) (int, http.Header, []byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, address, nil)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	res, err := localHTTPClient.Do(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	return res.StatusCode, res.Header, b, err
+}
+func (s *server) api(endpoint string, pairs ...string) string {
+	q := url.Values{}
+	for i := 0; i < len(pairs); i += 2 {
+		q.Add(pairs[i], pairs[i+1])
+	}
+	return s.http + "/api/" + endpoint + "?" + q.Encode()
+}
+func (s *server) info(name string) (v streamInfo, err error) {
+	status, _, b, err := request("GET", s.api("streams", "src", name), 3*time.Second)
+	if err != nil {
+		return v, err
+	}
+	if status != 200 {
+		return v, fmt.Errorf("HTTP %d: %s", status, b)
+	}
+	err = json.Unmarshal(b, &v)
+	return
+}
+func (s *server) rtspInput(name string) []string {
+	return []string{"-rtsp_transport", "tcp", "-i", s.rtsp + "/" + name}
+}
+func (s *server) httpInput(endpoint, name string, pairs ...string) []string {
+	return []string{"-i", s.api(endpoint, append([]string{"src", name}, pairs...)...)}
+}
+
+type serverOptions struct {
+	configure    func(*server, map[string]any)
+	ready        func(*server) bool
+	args         []string
+	beforeConfig []string
+}
+
+func newServer(t *scenario, root, binary string) *server {
+	return newConfiguredServer(t, root, binary, serverOptions{})
+}
+
+func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *server {
+	dir := filepath.Join(root, t.name)
+	must(t, os.Mkdir(dir, 0755))
+	must(t, os.Link(filepath.Join(root, "fixture.mp4"), filepath.Join(dir, "fixture.mp4")))
+	addr := ports(t)
+	s := &server{dir: dir, http: "http://" + addr[0], rtsp: "rtsp://" + addr[1], rtmp: "rtmp://" + addr[2]}
+	loop := "ffmpeg -hide_banner -nostdin -loglevel error -stream_loop -1 -re -i fixture.mp4"
+	bad := "exec:ffmpeg -hide_banner -loglevel error -i missing-ci-input.mp4 -f mpegts -"
+	streams := map[string]any{
+		"base": "ffmpeg:fixture.mp4#video=copy#audio=copy", "rtsp_relay": s.rtsp + "/base#backchannel=0", "http_relay": s.api("stream.ts", "src", "base"),
+		"exec_ts": "exec:" + loop + " -c copy -f mpegts -", "exec_rtsp": "exec:" + loop + " -c copy -rtsp_transport tcp -f rtsp {output}#starttimeout=10#killsignal=15#killtimeout=2",
+		"resized": "ffmpeg:base#video=h264#width=80#height=60#audio=copy", "mjpeg": "ffmpeg:fixture.mp4#video=mjpeg#width=80#height=60", "raw": "ffmpeg:fixture.mp4#video=raw/yuv420p#width=80#height=60", "aac": "ffmpeg:fixture.mp4#audio=aac/16000", "pcma": "ffmpeg:fixture.mp4#audio=pcma",
+		"speaker":   "exec:ffmpeg -hide_banner -nostdin -loglevel error -y -f alaw -ar 8000 -ac 1 -i - -t 2 -c:a pcm_s16le backchannel.wav#backchannel=1#format=pcm#audio=alaw/8000",
+		"rtsp_push": nil, "rtmp_push": nil, "http_push": nil, "bad_exec": bad,
+		"slow_exec": "exec:sleep 60#starttimeout=1", "slow_rtsp": `exec:sh -c "sleep 60" {output}#starttimeout=1`,
+		"bad_rtsp": "exec:ffmpeg -hide_banner -loglevel error -i missing-ci-input.mp4 -f rtsp {output}#starttimeout=10", "fallback": []string{bad, "exec:" + loop + " -c copy -f mpegts -"},
+	}
+	config := map[string]any{"app": map[string]any{"modules": []string{"api", "ws", "http", "rtsp", "rtmp", "exec", "ffmpeg", "mjpeg", "mp4", "hls", "mpeg"}}, "api": map[string]string{"listen": addr[0]}, "rtsp": map[string]string{"listen": addr[1]}, "rtmp": map[string]string{"listen": addr[2]}, "log": map[string]string{"level": "debug", "ffmpeg": "error"}, "ffmpeg": map[string]string{"file": "-stream_loop -1 -re -i {input}", "finite": "-t 4"}, "streams": streams}
+	if opt.configure != nil {
+		opt.configure(s, config)
+	}
+	b, err := json.MarshalIndent(config, "", "  ")
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "go2rtc.json"), b, 0600))
+	s.proc = start(t, dir, "go2rtc", binary, 4*time.Minute, append(append(append([]string{}, opt.beforeConfig...), "-c", "go2rtc.json"), opt.args...)...)
+	t.cleanup(func() {
+		// Check after shutdown even if the scenario itself failed. Go2rtc can
+		// be killed deliberately, so its exit status alone is not sufficient.
+		s.proc.stop()
+		require(t, !s.proc.running(), "go2rtc failed to exit: %s", s.proc.log)
+		b, err := os.ReadFile(s.proc.log)
+		must(t, err)
+		require(t, !bytes.Contains(b, []byte("WARNING: DATA RACE")), "race detector report in %s", s.proc.log)
+		if !s.proc.running() {
+			if e, ok := s.proc.err.(*exec.ExitError); ok {
+				require(t, e.ExitCode() != 66, "race detector exit status 66: %s", s.proc.log)
+			}
+		}
+	})
+	// Registered after process cleanup: runs first, while server is still alive.
+	t.cleanup(func() {
+		defer func() {
+			s.proc.stop()
+			for _, pid := range s.workPIDs() {
+				id, _, err := readPID(pid)
+				if err == nil && pidState(id) != "gone" && pidState(id) != "unknown" {
+					cwd, e := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+					if e == nil && cwd == s.dir {
+						if p, e := os.FindProcess(pid); e == nil {
+							_ = p.Kill()
+						}
+					}
+				}
+			}
+			eventually(t, 5*time.Second, "failure cleanup to remove remaining processes", func() bool { return len(s.workPIDs()) == 0 })
+		}()
+		if t.failed {
+			return
+		}
+		s.proc.alive(t)
+		deadline := time.Now().Add(waitTimeout)
+		for {
+			children, pids := s.children(t), s.workPIDs()
+			if len(children) == 0 && len(pids) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.failf("source processes did not exit: children=%v, cwd pids=%v", children, pids)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	eventually(t, waitTimeout, "go2rtc listeners and streams", func() bool {
+		s.proc.alive(t)
+		if opt.ready != nil {
+			return opt.ready(s)
+		}
+		status, _, body, err := request("GET", s.api("streams"), time.Second)
+		if err != nil || status != 200 {
+			return false
+		}
+		var names map[string]json.RawMessage
+		if json.Unmarshal(body, &names) != nil || len(names) != len(config["streams"].(map[string]any)) {
+			return false
+		}
+		for name := range config["streams"].(map[string]any) {
+			if _, ok := names[name]; !ok {
+				return false
+			}
+		}
+		for _, a := range addr[1:] {
+			c, err := net.DialTimeout("tcp", a, time.Second)
+			if err != nil {
+				return false
+			}
+			c.Close()
+		}
+		status, _, body, err = request("GET", s.api("stream.ts", "src", "__missing"), time.Second)
+		return err == nil && status == 404 && strings.TrimSpace(string(body)) == "stream not found"
+	})
+	return s
+}
+func (s *server) children(t *scenario) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, "ps", "-o", "pid=,stat=,args=", "--ppid", strconv.Itoa(s.proc.cmd.Process.Pid)).Output()
+	if err != nil {
+		e, ok := err.(*exec.ExitError)
+		if !ok || e.ExitCode() != 1 || ctx.Err() != nil {
+			t.failf("ps: %v", err)
+		}
+	}
+	return strings.FieldsFunc(strings.TrimSpace(string(b)), func(r rune) bool { return r == '\n' })
+}
+func (s *server) workPIDs() []int {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		panic(fmt.Errorf("read /proc: %w", err))
+	}
+	var pids []int
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == s.proc.cmd.Process.Pid {
+			continue
+		}
+		cwd, err := os.Readlink(filepath.Join("/proc", e.Name(), "cwd"))
+		if err == nil && cwd == s.dir {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}

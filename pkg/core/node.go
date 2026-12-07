@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/pion/rtp"
@@ -27,9 +28,10 @@ type Node struct {
 	Input  HandlerFunc
 	Output HandlerFunc
 
-	id     uint32
-	childs []*Node
-	parent *Node
+	id       uint32
+	childs   []*Node
+	parent   *Node
+	keyframe func()
 
 	mu sync.Mutex
 }
@@ -44,30 +46,44 @@ func (n *Node) AppendChild(child *Node) {
 	n.childs = append(n.childs, child)
 	n.mu.Unlock()
 
+	child.mu.Lock()
 	child.parent = n
+	child.mu.Unlock()
 }
 
 func (n *Node) RemoveChild(child *Node) {
 	n.mu.Lock()
 	for i, ch := range n.childs {
 		if ch == child {
-			n.childs = append(n.childs[:i], n.childs[i+1:]...)
+			// Preserve the slice used by concurrent readers.
+			n.childs = slices.Delete(slices.Clone(n.childs), i, i+1)
 			break
 		}
 	}
 	n.mu.Unlock()
 }
 
+// children returns a snapshot. Existing elements must not be modified.
+func (n *Node) children() []*Node {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.childs
+}
+
 func (n *Node) Close() {
-	if parent := n.parent; parent != nil {
+	n.mu.Lock()
+	parent, childs := n.parent, n.childs
+	n.mu.Unlock()
+
+	if parent != nil {
 		parent.RemoveChild(n)
 
-		if len(parent.childs) == 0 {
+		if len(parent.children()) == 0 {
 			parent.Close()
 		}
 	} else {
-		for _, childs := range n.childs {
-			childs.Close()
+		for _, child := range childs {
+			child.Close()
 		}
 	}
 }
@@ -83,6 +99,32 @@ func MoveNode(dst, src *Node) {
 	dst.mu.Unlock()
 
 	for _, child := range childs {
+		child.mu.Lock()
 		child.parent = dst
+		child.mu.Unlock()
+	}
+}
+
+// OnKeyframe sets the handler that asks the source of this node for a keyframe.
+// The handler is called from RequestKeyframe and must not block.
+func (n *Node) OnKeyframe(handler func()) {
+	n.mu.Lock()
+	n.keyframe = handler
+	n.mu.Unlock()
+}
+
+// RequestKeyframe calls the keyframe handler of this node or of the nearest
+// parent that has one. Without a handler it does nothing.
+func (n *Node) RequestKeyframe() {
+	for n != nil {
+		n.mu.Lock()
+		handler, parent := n.keyframe, n.parent
+		n.mu.Unlock()
+
+		if handler != nil {
+			go handler()
+			return
+		}
+		n = parent
 	}
 }

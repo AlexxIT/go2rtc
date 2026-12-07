@@ -13,7 +13,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
-	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/pion/rtp"
 )
 
@@ -32,7 +32,7 @@ func Dial(url string) (*Producer, error) {
 
 	req.URL.Scheme = "httpx"
 
-	res, err := tcp.Do(req)
+	res, err := xnet.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -50,6 +50,7 @@ func Dial(url string) (*Producer, error) {
 
 	b, err := buf.Peek(2)
 	if err != nil {
+		_ = res.Body.Close()
 		return nil, err
 	}
 
@@ -75,6 +76,7 @@ func Dial(url string) (*Producer, error) {
 		rd: core.NewReadBuffer(rd),
 	}
 	if err = prod.probe(); err != nil {
+		_ = res.Body.Close()
 		return nil, err
 	}
 	return prod, nil
@@ -206,10 +208,10 @@ func (c *Producer) probe() error {
 // GetTimestamp - return timestamp in seconds
 func GetTimestamp(header http.Header) float64 {
 	if s := header.Get("X-Timestamp"); s != "" {
-		if f, _ := strconv.ParseFloat(s, 32); f != 0 {
+		if f, _ := strconv.ParseFloat(s, 64); f != 0 {
 			return f
 		}
 	}
 
-	return float64(time.Duration(time.Now().UnixNano()) / time.Second)
+	return float64(time.Now().UnixNano()) / float64(time.Second)
 }

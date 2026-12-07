@@ -1,6 +1,6 @@
 <h1 align="center">
   <a href="https://github.com/AlexxIT/go2rtc">
-    <img src="./website/images/logo.gif" alt="go2rtc - GitHub">
+    <img src="./website/public/images/logo.gif" alt="go2rtc - GitHub">
   </a>
 </h1>
 <p align="center">
@@ -90,23 +90,48 @@ Ultimate camera streaming application with support for dozens formats and protoc
 
 Download binary for your OS from [latest release](https://github.com/AlexxIT/go2rtc/releases/):
 
-| name                                                                                                            | description                                                                                                                               |
-|-----------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
-| [go2rtc_win64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win64.zip)                 | Windows 10+ 64-bit                                                                                                                        |
-| [go2rtc_win32.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win32.zip)                 | Windows 10+ 32-bit                                                                                                                        |
-| [go2rtc_win_arm64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win_arm64.zip)         | Windows ARM 64-bit                                                                                                                        |
-| [go2rtc_linux_amd64](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_amd64)             | Linux 64-bit                                                                                                                              |
-| [go2rtc_linux_i386](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_i386)               | Linux 32-bit                                                                                                                              |
-| [go2rtc_linux_arm64](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm64)             | Linux ARM 64-bit (ex. Raspberry 64-bit OS)                                                                                                |
-| [go2rtc_linux_arm](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm)                 | Linux ARM 32-bit (ex. Raspberry 32-bit OS)                                                                                                |
-| [go2rtc_linux_armv6](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_armv6)             | Linux ARMv6 (for old Raspberry 1 and Zero)                                                                                                |
-| [go2rtc_linux_mipsel](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_mipsel)           | Linux MIPS (ex. [Xiaomi Gateway 3](https://github.com/AlexxIT/XiaomiGateway3), [Wyze cameras](https://github.com/gtxaspec/wz_mini_hacks)) |
-| [go2rtc_mac_amd64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_mac_amd64.zip)         | macOS 11+ Intel 64-bit                                                                                                                    |
-| [go2rtc_mac_arm64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_mac_arm64.zip)         | macOS ARM 64-bit                                                                                                                          |
-| [go2rtc_freebsd_amd64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_amd64.zip) | FreeBSD 64-bit                                                                                                                            |
-| [go2rtc_freebsd_arm64.zip](https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_arm64.zip) | FreeBSD ARM 64-bit                                                                                                                        |
+| name                                                                                | description                                   |
+|-------------------------------------------------------------------------------------|-----------------------------------------------|
+| [go2rtc_win64.zip][win64-zip]                                                       | Windows 10+ 64-bit                            |
+| [go2rtc_win32.zip][win32-zip]                                                       | Windows 10+ 32-bit                            |
+| [go2rtc_win_arm64.zip][win-arm64-zip]                                               | Windows ARM 64-bit                            |
+| [go2rtc_linux_amd64.tar.gz][linux-amd64-tar], [go2rtc_linux_amd64][linux-amd64]     | Linux 64-bit                                  |
+| [go2rtc_linux_386.tar.gz][linux-386-tar], [go2rtc_linux_i386][linux-i386]           | Linux 32-bit                                  |
+| [go2rtc_linux_arm64.tar.gz][linux-arm64-tar], [go2rtc_linux_arm64][linux-arm64]     | Linux ARM 64-bit (ex. Raspberry 64-bit OS)    |
+| [go2rtc_linux_arm.tar.gz][linux-arm-tar], [go2rtc_linux_arm][linux-arm]             | Linux ARM 32-bit (ex. Raspberry 32-bit OS)    |
+| [go2rtc_linux_armv6.tar.gz][linux-armv6-tar], [go2rtc_linux_armv6][linux-armv6]     | Linux ARMv6 (for old Raspberry 1 and Zero)    |
+| [go2rtc_linux_mipsle.tar.gz][linux-mipsle-tar], [go2rtc_linux_mipsel][linux-mipsel] | Linux MIPS (ex. [Wyze cameras][wyze-cameras]) |
+| [go2rtc_linux_riscv64.tar.gz][linux-riscv64-tar]                                    | Linux RISC-V 64-bit                           |
+| [go2rtc_darwin_amd64.tar.gz][darwin-amd64-tar]                                      | macOS 12+ Intel 64-bit                        |
+| [go2rtc_darwin_arm64.tar.gz][darwin-arm64-tar]                                      | macOS ARM 64-bit                              |
+| [go2rtc_freebsd_amd64.tar.gz][freebsd-amd64-tar]                                    | FreeBSD 64-bit                                |
+| [go2rtc_freebsd_arm64.tar.gz][freebsd-arm64-tar]                                    | FreeBSD ARM 64-bit                            |
+| [go2rtc_freebsd_riscv64.tar.gz][freebsd-riscv64-tar]                                | FreeBSD RISC-V 64-bit                         |
 
-Don't forget to fix the rights `chmod +x go2rtc_xxx_xxx` on Linux and Mac.
+[win64-zip]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win64.zip
+[win32-zip]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win32.zip
+[win-arm64-zip]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win_arm64.zip
+[linux-amd64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_amd64.tar.gz
+[linux-amd64]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_amd64
+[linux-386-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_386.tar.gz
+[linux-i386]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_i386
+[linux-arm64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm64.tar.gz
+[linux-arm64]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm64
+[linux-arm-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm.tar.gz
+[linux-arm]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_arm
+[linux-armv6-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_armv6.tar.gz
+[linux-armv6]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_armv6
+[linux-mipsle-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_mipsle.tar.gz
+[linux-mipsel]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_mipsel
+[linux-riscv64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_linux_riscv64.tar.gz
+[darwin-amd64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_darwin_amd64.tar.gz
+[darwin-arm64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_darwin_arm64.tar.gz
+[freebsd-amd64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_amd64.tar.gz
+[freebsd-arm64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_arm64.tar.gz
+[freebsd-riscv64-tar]: https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_freebsd_riscv64.tar.gz
+[wyze-cameras]: https://github.com/gtxaspec/wz_mini_hacks
+
+Linux binaries without an archive are compressed with [UPX](https://upx.github.io/). The `.tar.gz` versions preserve executable permissions when extracted.
 
 PS. The application is compiled with the latest versions of the Go language for maximum speed and security. Therefore, the [minimum OS versions](https://go.dev/wiki/MinimumRequirements) depend on the Go language.
 
@@ -144,7 +169,7 @@ This is the `go2rtc.yaml` file in [YAML-format](https://en.wikipedia.org/wiki/YA
 The configuration can be changed in the [WebUI](www/README.md) at `http://localhost:1984`.
 The editor provides syntax highlighting and checking.
 
-![go2rtc webui config](website/images/webui-config.png)
+![go2rtc webui config](website/public/images/webui-config.png)
 
 The simplest config looks like this:
 
@@ -311,7 +336,7 @@ You can preload any stream on go2rtc start. This is useful for cameras that take
 [WebUI](www/README.md) provides detailed information about all active connections, including IP-addresses, formats, protocols, number of packets and bytes transferred. 
 Via the [HTTP API](internal/api/README.md) in [`json`](https://en.wikipedia.org/wiki/JSON) or [`dot`](https://en.wikipedia.org/wiki/DOT_(graph_description_language)) format on an interactive connection map.
 
-![go2rtc webui net](website/images/webui-net.png)
+![go2rtc webui net](website/public/images/webui-net.png)
 
 ## Codecs
 
@@ -494,28 +519,31 @@ PS. Additionally, WebRTC will try to use the 8555 UDP port to transmit encrypted
 
 ## Projects using go2rtc
 
-- [Home Assistant](https://www.home-assistant.io/) [2024.11+](https://www.home-assistant.io/integrations/go2rtc/) - top open-source smart home project
-- [Frigate](https://frigate.video/) [0.12+](https://docs.frigate.video/guides/configuring_go2rtc/) - open-source NVR built around real-time AI object detection
-- [camera.ui](https://www.cameraui.com/) - The modern, local-first platform for professional video surveillance.
-- [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) - custom card for Home Assistant
-- [OpenIPC](https://github.com/OpenIPC/firmware/tree/master/general/package/go2rtc) - alternative IP camera firmware from an open community
+- [Home Assistant](https://www.home-assistant.io/) [2024.11+](https://www.home-assistant.io/integrations/go2rtc/) - open-source home automation platform
+- [Frigate](https://frigate.video/) [0.12+](https://docs.frigate.video/guides/configuring_go2rtc/) - open-source NVR with real-time AI object detection
+- [camera.ui](https://www.cameraui.com/) - local-first video surveillance platform
+- [OpenIPC](https://github.com/OpenIPC/firmware/tree/master/general/package/go2rtc) - open-source IP camera firmware
+- [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) - custom camera card for Home Assistant
 - [wz_mini_hacks](https://github.com/gtxaspec/wz_mini_hacks) - custom firmware for Wyze cameras
-- [EufyP2PStream](https://github.com/oischinger/eufyp2pstream) - a small project that provides a video/audio stream from Eufy cameras that don't directly support RTSP
-- [ioBroker.euSec](https://github.com/bropat/ioBroker.eusec) - [ioBroker](https://www.iobroker.net/) adapter for controlling Eufy security devices
-- [MMM-go2rtc](https://github.com/Anonym-tsk/MMM-go2rtc) - MagicMirror² module
 - [ring-mqtt](https://github.com/tsightler/ring-mqtt) - Ring-to-MQTT bridge
-- [lightNVR](https://github.com/opensensor/lightNVR)
+- [lightNVR](https://github.com/opensensor/lightNVR) - lightweight open-source NVR
+- [ioBroker.euSec](https://github.com/iobroker-community-adapters/ioBroker.eusec) - [ioBroker](https://www.iobroker.net/) adapter for Eufy security devices
+- [EufyP2PStream](https://github.com/oischinger/eufyp2pstream) - P2P streaming from Eufy cameras
+- [MMM-go2rtc](https://github.com/Anonym-tsk/MMM-go2rtc) - camera streaming module for MagicMirror²
 
-**Distributions**
+**Packages and distributions**
 
-- [Alpine Linux](https://pkgs.alpinelinux.org/packages?name=go2rtc)
-- [Arch User Repository](https://linux-packages.com/aur/package/go2rtc)
-- [Gentoo](https://github.com/inode64/inode64-overlay/tree/main/media-video/go2rtc)
-- [NixOS](https://search.nixos.org/packages?query=go2rtc)
-- [Proxmox Helper Scripts](https://github.com/community-scripts/ProxmoxVE/)
-- [QNAP](https://www.myqnap.org/product/go2rtc/)
-- [Synology NAS](https://synocommunity.com/package/go2rtc)
-- [Unraid](https://unraid.net/community/apps?q=go2rtc)
+- [Alpine Linux](https://pkgs.alpinelinux.org/packages?name=go2rtc) - community package
+- [Arch Linux](https://aur.archlinux.org/packages/go2rtc) - AUR package
+- [Entware](https://github.com/Entware/entware-go/tree/master/go2rtc) - package for embedded devices
+- [Gentoo](https://gpo.zugaina.org/media-video/go2rtc) - Portage overlay package
+- [NixOS](https://search.nixos.org/packages?query=go2rtc) - Nixpkgs package
+- [OpenWrt](https://github.com/openwrt/packages/tree/master/multimedia/go2rtc) - router firmware package
+- [Proxmox VE](https://community-scripts.org/scripts/go2rtc) - community LXC installer
+- [QNAP](https://www.myqnap.org/product/go2rtc/) - MyQNAP package
+- [Synology NAS](https://synocommunity.com/package/go2rtc) - SynoCommunity package
+- [Unraid](https://ca.unraid.net/apps/go2rtc-1tfnm200v6egoc) - community Docker template
+- [Xlings](https://index.xlings.org/packages/go2rtc/) - cross-platform package
 
 ## Camera experience
 

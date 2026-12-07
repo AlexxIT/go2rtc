@@ -1,0 +1,48 @@
+name: App tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Build go2rtc
+        run: go build -o "$RUNNER_TEMP/go2rtc" .
+
+      - name: Build app runner
+        run: go build -o "$RUNNER_TEMP/go2rtc-test" ./tests
+
+      - name: Run app tests
+        timeout-minutes: 12
+        run: |
+          "$RUNNER_TEMP/go2rtc-test" -bin "$RUNNER_TEMP/go2rtc" -artifacts "$RUNNER_TEMP/reports"
+
+      - name: Upload reports and recordings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: ignore
+          retention-days: 7

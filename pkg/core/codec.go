@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -138,22 +139,32 @@ func UnmarshalCodec(md *sdp.MediaDescription, payloadType string) *Codec {
 	c := &Codec{PayloadType: byte(Atoi(payloadType))}
 
 	for _, attr := range md.Attributes {
+		pt, value, ok := strings.Cut(attr.Value, " ")
+		if !ok || pt != payloadType {
+			continue
+		}
+
 		switch {
-		case c.Name == "" && attr.Key == "rtpmap" && strings.HasPrefix(attr.Value, payloadType):
-			i := strings.IndexByte(attr.Value, ' ')
-			ss := strings.Split(attr.Value[i+1:], "/")
+		case c.Name == "" && attr.Key == "rtpmap":
+			ss := strings.Split(value, "/")
+			if len(ss) < 2 || len(ss) > 3 || ss[0] == "" {
+				continue
+			}
+
+			// fix tailing space: `a=rtpmap:96 H264/90000 `
+			rate, err := strconv.ParseUint(strings.TrimRightFunc(ss[1], unicode.IsSpace), 10, 32)
+			if err != nil || rate == 0 {
+				continue
+			}
 
 			c.Name = strings.ToUpper(ss[0])
-			// fix tailing space: `a=rtpmap:96 H264/90000 `
-			c.ClockRate = uint32(Atoi(strings.TrimRightFunc(ss[1], unicode.IsSpace)))
+			c.ClockRate = uint32(rate)
 
 			if len(ss) == 3 && ss[2] == "2" {
 				c.Channels = 2
 			}
-		case c.FmtpLine == "" && attr.Key == "fmtp" && strings.HasPrefix(attr.Value, payloadType):
-			if i := strings.IndexByte(attr.Value, ' '); i > 0 {
-				c.FmtpLine = attr.Value[i+1:]
-			}
+		case c.FmtpLine == "" && attr.Key == "fmtp":
+			c.FmtpLine = value
 		}
 	}
 
@@ -273,11 +284,19 @@ func ParseCodecString(s string) *Codec {
 		return nil
 	}
 
-	if len(ss) >= 2 {
-		codec.ClockRate = uint32(Atoi(ss[1]))
+	if len(ss) >= 2 && ss[1] != "" {
+		rate, err := strconv.Atoi(ss[1])
+		if err != nil || rate < 0 || uint64(rate) > 0xFFFFFFFF {
+			return nil
+		}
+		codec.ClockRate = uint32(rate)
 	}
-	if len(ss) >= 3 {
-		codec.Channels = uint8(Atoi(ss[2]))
+	if len(ss) >= 3 && ss[2] != "" {
+		channels, err := strconv.Atoi(ss[2])
+		if err != nil || channels < 0 || channels > 255 {
+			return nil
+		}
+		codec.Channels = uint8(channels)
 	}
 
 	return &codec

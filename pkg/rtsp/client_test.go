@@ -1,44 +1,67 @@
 package rtsp
 
 import (
+	"bufio"
 	"net"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/stretchr/testify/require"
 )
 
+func TestDialInsecureTLS(t *testing.T) {
+	s := httptest.NewTLSServer(nil)
+	defer s.Close()
+
+	uri := strings.Replace(s.URL, "https://", "rtspx://", 1) + "/stream"
+	client := NewClient(uri)
+	require.NoError(t, client.Dial())
+	defer client.Close()
+
+	require.Equal(t, strings.Replace(uri, "rtspx://", "rtsps://", 1), client.URL.String())
+	require.Equal(t, uri, client.uri)
+}
+
 func TestTimeout(t *testing.T) {
-	Timeout = time.Millisecond
+	t.Parallel()
 
-	ln, err := net.Listen("tcp", "localhost:0")
-	require.Nil(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
 
-	client := NewClient("rtsp://" + ln.Addr().String() + "/stream")
-	client.Backchannel = true
-
-	err = client.Dial()
-	require.Nil(t, err)
-
-	err = client.Describe()
-	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+		started := time.Now()
+		_, err := readResponse(conn, bufio.NewReader(conn))
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+		require.Equal(t, core.ConnDeadline, time.Since(started))
+	})
 }
 
 func TestMissedControl(t *testing.T) {
-	Timeout = time.Millisecond
-
 	ln, err := net.Listen("tcp", "localhost:0")
 	require.Nil(t, err)
+	defer ln.Close()
 
 	go func() {
 		conn, err := ln.Accept()
-		require.Nil(t, err)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
 
 		b := make([]byte, 8192)
 		for {
 			n, err := conn.Read(b)
-			require.Nil(t, err)
+			if err != nil {
+				// the client conn is closed after the test ended (ex. by GC),
+				// failing here would panic in a later test
+				return
+			}
 
 			req := string(b[:n])
 
@@ -73,6 +96,9 @@ Session: 1
 
 `))
 
+			case "TEAR":
+				return // client.Close()
+
 			default:
 				t.Fail()
 			}
@@ -84,6 +110,7 @@ Session: 1
 
 	err = client.Dial()
 	require.Nil(t, err)
+	defer client.Close()
 
 	err = client.Describe()
 	require.Nil(t, err)

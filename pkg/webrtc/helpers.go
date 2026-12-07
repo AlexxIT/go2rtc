@@ -13,7 +13,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/ice/v4"
 	"github.com/pion/sdp/v3"
-	"github.com/pion/stun/v3"
+	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -29,6 +29,10 @@ func UnmarshalMedias(descriptions []*sdp.MediaDescription) (medias []*core.Media
 			}
 
 			media := core.UnmarshalMedia(md)
+
+			// Filter both directions before cloning a sendrecv media.
+			media.Codecs = SkipNonMediaCodecs(media.Codecs)
+
 			switch media.Direction {
 			case core.DirectionSendRecv:
 				media.Direction = core.DirectionRecvonly
@@ -46,9 +50,6 @@ func UnmarshalMedias(descriptions []*sdp.MediaDescription) (medias []*core.Media
 			case "":
 				continue
 			}
-
-			// skip non-media codecs to avoid confusing users in info and logs
-			media.Codecs = SkipNonMediaCodecs(media.Codecs)
 
 			medias = append(medias, media)
 		}
@@ -186,7 +187,7 @@ func LookupIP(address string) (string, error) {
 
 // GetPublicIP example from https://github.com/pion/stun
 func GetPublicIP(address string) (net.IP, error) {
-	conn, err := net.Dial("udp", address)
+	conn, err := net.DialTimeout("udp", address, 3*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +272,7 @@ func MimeType(codec *core.Codec) string {
 	case core.CodecG722:
 		return webrtc.MimeTypeG722
 	}
-	panic("not implemented")
+	return ""
 }
 
 func CandidateICE(network, host, port string, priority uint32) string {
@@ -290,23 +291,27 @@ func CandidateICE(network, host, port string, priority uint32) string {
 	return s
 }
 
-// Priority = type << 24 + local << 8 + component
+// ICE candidate priority (RFC 8445, Section 5.1.2.1):
+// priority = (typePreference << 24) + (localPreference << 8) + (256 - componentID)
+// We always use component ID 1 (RTP), so the lowest byte is 0xFF.
 // https://www.rfc-editor.org/rfc/rfc8445#section-5.1.2.1
 
-const PriorityHostUDP uint32 = 0x001F_FFFF |
-	126<<24 | // udp host
-	7<<21 // udp
-const PriorityHostTCPPassive uint32 = 0x001F_FFFF |
-	99<<24 | // tcp host
-	4<<21 // tcp passive
+// PriorityHostUDP uses a low local preference to keep manual candidates
+// below automatically gathered candidates in Pion ICE v4.4.10+.
+const PriorityHostUDP uint32 = 126<<24 | 0x0000_FFFF
 
-// CandidateHostPriority (lower indexes has a higher priority)
+// PriorityHostTCPPassive applies the same policy to passive TCP candidates.
+const PriorityHostTCPPassive uint32 = 99<<24 | 4<<21 | 0x0000_FFFF
+
+// CandidateHostPriority (lower indexes have a higher priority).
 func CandidateHostPriority(network string, index int) uint32 {
+	// Change the local preference, not the component (always RTP).
+	offset := uint32(index) << 8
 	switch network {
 	case "udp":
-		return PriorityHostUDP - uint32(index)
+		return PriorityHostUDP - offset
 	case "tcp":
-		return PriorityHostTCPPassive - uint32(index)
+		return PriorityHostTCPPassive - offset
 	}
 	return 0
 }

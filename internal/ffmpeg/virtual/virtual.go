@@ -2,6 +2,7 @@ package virtual
 
 import (
 	"net/url"
+	"strings"
 )
 
 func GetInput(src string) string {
@@ -67,12 +68,22 @@ func GetInputTTS(src string) string {
 		return ""
 	}
 
-	input := `-re -f lavfi -i "flite=text='` + query.Get("text") + `'`
+	text := query.Get("text")
+	if text == "" || strings.ContainsAny(text, "'\"\\\x00") {
+		return ""
+	}
+
+	// Escape the option separator at FFmpeg's second parsing level.
+	text = strings.ReplaceAll(text, ":", `\:`)
+	input := `-re -f lavfi -i "flite=text='` + text + `'`
 
 	// ffmpeg -f lavfi -i flite=list_voices=1
-	// awb, kal, kal16, rms, slt
-	if voice := query.Get("voice"); voice != "" {
-		input += ":voice" + voice
+	switch voice := query.Get("voice"); voice {
+	case "":
+	case "awb", "kal", "kal16", "rms", "slt":
+		input += ":voice=" + voice
+	default:
+		return ""
 	}
 
 	return input + `"`

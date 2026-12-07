@@ -30,7 +30,7 @@ func PCMtoPCMA(pcm int16) byte {
 	var alaw byte
 
 	if pcm < 0 {
-		pcm = -pcm
+		pcm = -max(pcm, -32767)
 		alaw = 0x80
 	}
 

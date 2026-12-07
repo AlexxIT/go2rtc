@@ -24,7 +24,7 @@ func TestPCMAtoPCM(t *testing.T) {
 }
 
 func TestPCMtoPCMU(t *testing.T) {
-	for pcm := int16(-32768); pcm < 32767; pcm++ {
+	for pcm := int16(-32767); pcm < 32767; pcm++ {
 		pcmu1 := LinearToMuLawSample(pcm)
 		pcmu2 := v2.PCMtoPCMU(pcm)
 		require.Equal(t, pcmu1, pcmu2)
@@ -32,7 +32,7 @@ func TestPCMtoPCMU(t *testing.T) {
 }
 
 func TestPCMtoPCMA(t *testing.T) {
-	for pcm := int16(-32768); pcm < 32767; pcm++ {
+	for pcm := int16(-32767); pcm < 32767; pcm++ {
 		pcma1 := LinearToALawSample(pcm)
 		pcma2 := v2.PCMtoPCMA(pcm)
 		require.Equal(t, pcma1, pcma2)

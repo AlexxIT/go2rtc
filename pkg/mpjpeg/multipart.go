@@ -6,11 +6,17 @@ import (
 	"io"
 	"net/http"
 	"net/textproto"
-	"strconv"
 	"strings"
+
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
+// Allow large, high-resolution JPEG frames while bounding each part's allocation.
+const maxPartSize = 32 << 20 // 32 MiB
+
 func Next(rd *bufio.Reader) (http.Header, []byte, error) {
+	// RFC 2046 section 5.1.1 defines multipart boundaries. These camera streams
+	// also provide Content-Length for each part, which this reader uses for framing.
 	for {
 		// search next boundary and skip empty lines
 		s, err := rd.ReadString('\n')
@@ -41,17 +47,15 @@ func Next(rd *bufio.Reader) (http.Header, []byte, error) {
 		return nil, nil, err
 	}
 
-	s := header.Get("Content-Length")
-	if s == "" {
-		return nil, nil, errors.New("multipart: no content length")
-	}
-
-	size, err := strconv.Atoi(s)
+	size, err := xnet.ContentLength(header, maxPartSize)
 	if err != nil {
 		return nil, nil, err
 	}
+	if size <= 0 {
+		return nil, nil, errors.New("empty part")
+	}
 
-	buf := make([]byte, size)
+	buf := make([]byte, int(size))
 	if _, err = io.ReadFull(rd, buf); err != nil {
 		return nil, nil, err
 	}

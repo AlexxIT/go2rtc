@@ -12,13 +12,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/AlexxIT/go2rtc/pkg/tcp/websocket"
-
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 )
 
-var Timeout = time.Second * 5
+// maxRedirects is the number of 301/302 redirects followed in a row,
+// the same limit as net/http uses
+const maxRedirects = 10
 
 func NewClient(uri string) *Conn {
 	return &Conn{
@@ -39,13 +41,18 @@ func (c *Conn) Dial() (err error) {
 
 	switch c.Transport {
 	case "", "tcp", "udp":
-		var timeout time.Duration
-		if c.Timeout != 0 {
-			timeout = time.Second * time.Duration(c.Timeout)
-		} else {
+		timeout := c.Timeout
+		if timeout == 0 {
 			timeout = core.ConnDialTimeout
+		} else if timeout < 0 {
+			timeout = 0
 		}
-		conn, err = tcp.Dial(c.URL, timeout)
+		conn, err = xnet.Dial(c.URL, timeout)
+
+		// The insecure scheme controls TLS verification, not the RTSP request URI.
+		if err == nil && c.URL.Scheme == "rtspx" {
+			c.URL.Scheme = "rtsps"
+		}
 
 		if c.Transport != "udp" {
 			c.Protocol = "rtsp+tcp"
@@ -53,7 +60,19 @@ func (c *Conn) Dial() (err error) {
 			c.Protocol = "rtsp+udp"
 		}
 	default:
-		conn, err = websocket.Dial(c.Transport)
+		// Axis cameras require the binary WebSocket subprotocol.
+		// https://github.com/AlexxIT/go2rtc/issues/415
+		dialer := websocket.Dialer{
+			Header:  http.Header{"Sec-WebSocket-Protocol": {"binary"}},
+			Timeout: time.Second * c.Timeout,
+		}
+		ws, err := dialer.Dial(c.Transport)
+		if err != nil {
+			return err
+		}
+
+		// RTSP and interleaved RTP use a continuous byte stream.
+		conn = ws.BinaryStream()
 		c.Protocol = "ws"
 	}
 	if err != nil {
@@ -68,8 +87,11 @@ func (c *Conn) Dial() (err error) {
 	c.reader = bufio.NewReaderSize(conn, core.BufferSize)
 	c.session = ""
 	c.sequence = 0
-	c.state = StateConn
+	c.state.Store(StateConn)
 
+	for _, conn := range c.udpConn {
+		_ = conn.Close()
+	}
 	c.udpConn = nil
 	c.udpAddr = nil
 
@@ -95,9 +117,16 @@ func (c *Conn) Do(req *tcp.Request) (*tcp.Response, error) {
 
 	switch res.StatusCode {
 	case http.StatusOK:
+		c.redirects = 0
 		return res, nil
 
 	case http.StatusMovedPermanently, http.StatusFound:
+		if c.redirects >= maxRedirects {
+			c.redirects = 0
+			return nil, errors.New("rtsp: too many redirects")
+		}
+		c.redirects++
+
 		rawURL := res.Header.Get("Location")
 
 		var u *url.URL
@@ -106,8 +135,18 @@ func (c *Conn) Do(req *tcp.Request) (*tcp.Response, error) {
 		}
 
 		if u.User == nil {
-			u.User = c.auth.UserInfo() // restore auth if we don't have it in the new URL
+			origin, err := url.Parse(c.uri)
+			if err != nil {
+				return nil, err
+			}
+
+			// Restore credentials only for the same origin.
+			if u.Host == origin.Host && strings.HasPrefix(u.Scheme, origin.Scheme) {
+				u.User = c.auth.UserInfo()
+			}
 		}
+
+		req.Header.Del("Authorization")
 
 		c.uri = u.String() // so auth will be saved on reconnect
 
@@ -167,10 +206,6 @@ func (c *Conn) Describe() error {
 		Header: map[string][]string{
 			"Accept": {"application/sdp"},
 		},
-	}
-
-	if c.Backchannel {
-		req.Header.Set("Require", "www.onvif.org/ver20/backchannel")
 	}
 
 	if c.UserAgent != "" {
@@ -252,15 +287,28 @@ func (c *Conn) Record() (err error) {
 }
 
 func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
+	rawURL := media.ID // control
+	if !strings.Contains(rawURL, "://") {
+		rawURL = c.URL.String()
+		// prefix check for https://github.com/AlexxIT/go2rtc/issues/1236
+		if !strings.HasSuffix(rawURL, "/") && !strings.HasPrefix(media.ID, "/") {
+			rawURL += "/"
+		}
+		rawURL += media.ID
+	}
+	trackURL, err := urlParse(rawURL)
+	if err != nil {
+		return 0, err
+	}
+
 	var transport string
+	var conn1, conn2 *net.UDPConn
 
 	if c.Transport == "udp" {
-		conn1, conn2, err := ListenUDPPair()
+		conn1, conn2, err = ListenUDPPair()
 		if err != nil {
 			return 0, err
 		}
-
-		c.udpConn = append(c.udpConn, conn1, conn2)
 
 		port := conn1.LocalAddr().(*net.UDPAddr).Port
 		transport = fmt.Sprintf("RTP/AVP;unicast;client_port=%d-%d", port, port+1)
@@ -282,20 +330,6 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 		return 0, fmt.Errorf("wrong media: %v", media)
 	}
 
-	rawURL := media.ID // control
-	if !strings.Contains(rawURL, "://") {
-		rawURL = c.URL.String()
-		// prefix check for https://github.com/AlexxIT/go2rtc/issues/1236
-		if !strings.HasSuffix(rawURL, "/") && !strings.HasPrefix(media.ID, "/") {
-			rawURL += "/"
-		}
-		rawURL += media.ID
-	}
-	trackURL, err := urlParse(rawURL)
-	if err != nil {
-		return 0, err
-	}
-
 	req := &tcp.Request{
 		Method: MethodSetup,
 		URL:    trackURL,
@@ -306,9 +340,14 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 
 	res, err := c.Do(req)
 	if err != nil {
+		if conn1 != nil {
+			_ = conn1.Close()
+			_ = conn2.Close()
+		}
+
 		// some Dahua/Amcrest cameras fail here because two simultaneous
 		// backchannel connections
-		if c.Backchannel {
+		if c.Backchannel && media.Direction != core.DirectionSendonly {
 			c.Backchannel = false
 			if err = c.Reconnect(); err != nil {
 				return 0, err
@@ -338,7 +377,8 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 	transport = res.Header.Get("Transport")
 
 	if c.Transport == "udp" {
-		channel := byte(len(c.udpConn) - 2)
+		channel := byte(len(c.udpConn))
+		var addr1, addr2 *net.UDPAddr
 
 		// Dahua:   RTP/AVP/UDP;unicast;client_port=49292-49293;server_port=43670-43671;ssrc=7CB694B4
 		// OpenIPC: RTP/AVP/UDP;unicast;client_port=59612-59613
@@ -348,21 +388,21 @@ func (c *Conn) SetupMedia(media *core.Media) (byte, error) {
 			port2 := core.Atoi(s2)
 			// TODO: more smart handling empty server ports
 			if port1 > 0 && port2 > 0 {
-				remoteIP := c.conn.RemoteAddr().(*net.TCPAddr).IP
-				c.udpAddr = append(c.udpAddr,
-					&net.UDPAddr{IP: remoteIP, Port: port1},
-					&net.UDPAddr{IP: remoteIP, Port: port2},
-				)
+				remote := c.conn.RemoteAddr().(*net.TCPAddr)
+				addr1 = &net.UDPAddr{IP: remote.IP, Port: port1, Zone: remote.Zone}
+				addr2 = &net.UDPAddr{IP: remote.IP, Port: port2, Zone: remote.Zone}
 
 				go func() {
-					// Try to open a hole in the NAT router (to allow incoming UDP packets)
-					// by send a UDP packet for RTP and RTCP to the remote RTSP server.
+					// Try to open a hole in the NAT router (to allow incoming UDP packets).
 					// https://github.com/FFmpeg/FFmpeg/blob/aa91ae25b88e195e6af4248e0ab30605735ca1cd/libavformat/rtpdec.c#L416-L438
-					_, _ = c.WriteToUDP([]byte{0x80, 0x00, 0x00, 0x00}, channel)
-					_, _ = c.WriteToUDP([]byte{0x80, 0xC8, 0x00, 0x01}, channel+1)
+					_, _ = conn1.WriteToUDP([]byte{0x80, 0x00, 0x00, 0x00}, addr1)
+					_, _ = conn2.WriteToUDP([]byte{0x80, 0xC8, 0x00, 0x01}, addr2)
 				}()
 			}
 		}
+
+		c.udpConn = append(c.udpConn, conn1, conn2)
+		c.udpAddr = append(c.udpAddr, addr1, addr2)
 
 		return channel, nil
 	} else {
@@ -398,9 +438,6 @@ func (c *Conn) Close() error {
 	if c.mode == core.ModeActiveProducer {
 		_ = c.Teardown()
 	}
-	if c.OnClose != nil {
-		_ = c.OnClose()
-	}
 	for _, conn := range c.udpConn {
 		_ = conn.Close()
 	}
@@ -408,7 +445,15 @@ func (c *Conn) Close() error {
 }
 
 func (c *Conn) WriteToUDP(b []byte, channel byte) (int, error) {
+	if !c.hasUDPPeer(channel) {
+		return 0, fmt.Errorf("rtsp: no UDP peer for channel %d", channel)
+	}
 	return c.udpConn[channel].WriteToUDP(b, c.udpAddr[channel])
+}
+
+func (c *Conn) hasUDPPeer(channel byte) bool {
+	return int(channel) < len(c.udpConn) && c.udpConn[channel] != nil &&
+		int(channel) < len(c.udpAddr) && c.udpAddr[channel] != nil
 }
 
 const listenUDPAttemps = 10
