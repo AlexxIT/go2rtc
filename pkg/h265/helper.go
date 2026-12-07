@@ -74,5 +74,7 @@ func GetParameterSet(fmtp string) (vps, sps, pps []byte) {
 	s = core.Between(fmtp, "sprop-pps=", ";")
 	pps, _ = base64.StdEncoding.DecodeString(s)
 
-	return
+	// some cameras put an Annex B start code before each parameter set
+	// https://github.com/AlexxIT/go2rtc/issues/2729
+	return core.TrimStartCode(vps), core.TrimStartCode(sps), core.TrimStartCode(pps)
 }
