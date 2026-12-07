@@ -1,10 +1,10 @@
 {
   "devDependencies": {
-    "@scalar/server-side-rendering": "0.1.65",
-    "@types/node": "^25.2.0",
+    "@scalar/server-side-rendering": "0.1.81",
+    "@types/node": "^24.19.4",
     "eslint": "8.57.1",
     "eslint-plugin-html": "^8.1.4",
-    "vitepress": "^2.0.0-alpha.16"
+    "vitepress": "2.0.0-alpha.21"
   },
   "scripts": {
     "docs:dev": "vitepress dev website --host",
