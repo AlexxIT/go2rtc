@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestMiddlewareAuth(t *testing.T) {
@@ -45,7 +43,9 @@ func TestMiddlewareAuth(t *testing.T) {
 			} else {
 				handler.ServeHTTP(w, r)
 			}
-			require.Equal(t, tt.status, w.Code)
+			if w.Code != tt.status {
+				t.Fatalf("status = %d, want %d", w.Code, tt.status)
+			}
 		})
 	}
 }

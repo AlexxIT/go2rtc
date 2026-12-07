@@ -4,21 +4,25 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestGetInput(t *testing.T) {
 	s := GetInput("video")
-	require.Equal(t, "-re -f lavfi -i testsrc=decimals=2:size=1920x1080", s)
+	if got, want := s, "-re -f lavfi -i testsrc=decimals=2:size=1920x1080"; got != want {
+		t.Fatalf("input = %q, want %q", got, want)
+	}
 
 	s = GetInput("video=testsrc2&size=4K")
-	require.Equal(t, "-re -f lavfi -i testsrc2=size=3840x2160", s)
+	if got, want := s, "-re -f lavfi -i testsrc2=size=3840x2160"; got != want {
+		t.Fatalf("input = %q, want %q", got, want)
+	}
 }
 
 func TestGetInputTTS(t *testing.T) {
 	s := GetInputTTS("text=hello world&voice=slt")
-	require.Equal(t, `-re -f lavfi -i "flite=text='hello world':voice=slt"`, s)
+	if got, want := s, `-re -f lavfi -i "flite=text='hello world':voice=slt"`; got != want {
+		t.Fatalf("input = %q, want %q", got, want)
+	}
 }
 
 func TestTTSVoiceValidation(t *testing.T) {

@@ -3,8 +3,6 @@ package webrtc
 import (
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestCrealitySDP(t *testing.T) {
@@ -37,6 +35,10 @@ a=candidate:2 1 TCP 1015021823 172.22.233.10 0 typ host tcptype active
 a=candidate:3 1 TCP 1010827519 172.22.233.10 60677 typ host tcptype passive
 `
 	sdp, err := fixCrealitySDP(sdp)
-	require.Nil(t, err)
-	require.False(t, strings.Contains(sdp, "x-google-max-bitrate"))
+	if err != nil {
+		t.Fatalf("fixCrealitySDP: %v", err)
+	}
+	if strings.Contains(sdp, "x-google-max-bitrate") {
+		t.Fatalf("SDP still contains x-google-max-bitrate: %s", sdp)
+	}
 }

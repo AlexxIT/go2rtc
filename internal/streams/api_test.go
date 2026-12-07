@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
 func TestApiSchemes(t *testing.T) {
@@ -22,18 +22,28 @@ func TestApiSchemes(t *testing.T) {
 
 		apiSchemes(w, req)
 
-		require.Equal(t, http.StatusOK, w.Code)
-		require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+		if got := w.Header().Get("Content-Type"); got != "application/json" {
+			t.Fatalf("Content-Type = %q, want application/json", got)
+		}
 
 		var schemes []string
 		err := json.Unmarshal(w.Body.Bytes(), &schemes)
-		require.NoError(t, err)
-		require.NotEmpty(t, schemes)
+		if err != nil {
+			t.Fatalf("decode schemes: %v", err)
+		}
+		if len(schemes) == 0 {
+			t.Fatalf("no schemes returned")
+		}
 
 		// Check that our test schemes are in the response
-		require.Contains(t, schemes, "rtsp")
-		require.Contains(t, schemes, "rtmp")
-		require.Contains(t, schemes, "http")
+		for _, scheme := range []string{"rtsp", "rtmp", "http"} {
+			if !slices.Contains(schemes, scheme) {
+				t.Fatalf("schemes = %v, missing %q", schemes, scheme)
+			}
+		}
 	})
 }
 
@@ -47,11 +57,15 @@ func TestApiSchemesNoDuplicates(t *testing.T) {
 
 	apiSchemes(w, req)
 
-	require.Equal(t, http.StatusOK, w.Code)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
 
 	var schemes []string
 	err := json.Unmarshal(w.Body.Bytes(), &schemes)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatalf("decode schemes: %v", err)
+	}
 
 	// Count occurrences of "duplicate"
 	count := 0
@@ -62,5 +76,7 @@ func TestApiSchemesNoDuplicates(t *testing.T) {
 	}
 
 	// Should only appear once
-	require.Equal(t, 1, count, "scheme 'duplicate' should appear exactly once")
+	if count != 1 {
+		t.Fatalf("scheme duplicate appears %d times, want 1", count)
+	}
 }

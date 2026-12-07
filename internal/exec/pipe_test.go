@@ -6,19 +6,21 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
-	"github.com/stretchr/testify/require"
 )
 
 func TestPipeProbeTimeout(t *testing.T) {
 	t.Parallel()
 
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	source := fmt.Sprintf(
 		`exec:"%s" -test.run=^TestPipeHelperProcess$ -- sleep#starttimeout=1#timeout=100ms`,
@@ -29,19 +31,33 @@ func TestPipeProbeTimeout(t *testing.T) {
 	prod, err := execHandle(source)
 	elapsed := time.Since(ts)
 
-	require.Nil(t, prod)
-	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
-	require.ErrorContains(t, err, "exec: timeout")
-	require.ErrorContains(t, err, "startup stalled")
-	require.GreaterOrEqual(t, elapsed, time.Second)
-	require.Less(t, elapsed, 10*time.Second)
+	if prod != nil {
+		t.Fatalf("producer = %v, want nil", prod)
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("error = %v, want %v", err, os.ErrDeadlineExceeded)
+	}
+	if err == nil || !strings.Contains(err.Error(), "exec: timeout") {
+		t.Fatalf("error = %v, want substring %q", err, "exec: timeout")
+	}
+	if err == nil || !strings.Contains(err.Error(), "startup stalled") {
+		t.Fatalf("error = %v, want substring %q", err, "startup stalled")
+	}
+	if got := elapsed; got < time.Second {
+		t.Fatalf("elapsed = %v, want >= %v", got, time.Second)
+	}
+	if got := elapsed; got >= 10*time.Second {
+		t.Fatalf("elapsed = %v, want < %v", got, 10*time.Second)
+	}
 }
 
 func TestPipeProbeError(t *testing.T) {
 	t.Parallel()
 
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	source := fmt.Sprintf(
 		`exec:"%s" -test.run=^TestPipeHelperProcess$ -- garbage#starttimeout=10`,
@@ -50,15 +66,21 @@ func TestPipeProbeError(t *testing.T) {
 
 	prod, err := execHandle(source)
 
-	require.Nil(t, prod)
-	require.ErrorContains(t, err, "exec/pipe:")
+	if prod != nil {
+		t.Fatalf("producer = %v, want nil", prod)
+	}
+	if err == nil || !strings.Contains(err.Error(), "exec/pipe:") {
+		t.Fatalf("error = %v, want substring %q", err, "exec/pipe:")
+	}
 }
 
 func TestPipeProducerEOF(t *testing.T) {
 	t.Parallel()
 
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// A process may close stdout but continue running. Start must reap it
 	// before returning to streams, even if Stop has not been called yet.
@@ -68,12 +90,16 @@ func TestPipeProducerEOF(t *testing.T) {
 
 			source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- eof#starttimeout=%s`, exe, timeout)
 			prod, err := execHandle(source)
-			require.NoError(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 			p := prod.(*pipeProducer)
 			defer p.Stop()
 
 			err = p.Start()
-			require.ErrorIs(t, err, io.EOF)
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("error = %v, want %v", err, io.EOF)
+			}
 			select {
 			case <-p.process.Done():
 			default:
@@ -87,36 +113,54 @@ func TestPipeProducerExitError(t *testing.T) {
 	t.Parallel()
 
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- exit-error#starttimeout=5`, exe)
 	prod, err := execHandle(source)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer prod.Stop()
 
 	// The child's final diagnostic output must be available after EOF.
 	err = prod.Start()
-	require.ErrorContains(t, err, "pipe test failure")
+	if err == nil || !strings.Contains(err.Error(), "pipe test failure") {
+		t.Fatalf("error = %v, want substring %q", err, "pipe test failure")
+	}
 }
 
 func TestPipeProducerStop(t *testing.T) {
 	t.Parallel()
 
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- mjpeg#starttimeout=1#timeout=-1`, exe)
 	prod, err := execHandle(source)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := prod.(*pipeProducer)
 	defer p.Stop()
 
 	// The wrapper must preserve metadata and JSON output of the demuxer.
-	require.Equal(t, fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- mjpeg`, exe), prod.(core.Info).GetSource())
+	if got, want := prod.(core.Info).GetSource(), fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- mjpeg`, exe); got != want {
+		t.Fatalf("source = %q, want %q", got, want)
+	}
 	b, err := json.Marshal(prod)
-	require.NoError(t, err)
-	require.Contains(t, string(b), `"protocol":"pipe"`)
-	require.Contains(t, string(b), `"format_name":"mjpeg"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"protocol":"pipe"`) {
+		t.Fatalf("JSON = %s, missing %q", string(b), `"protocol":"pipe"`)
+	}
+	if !strings.Contains(string(b), `"format_name":"mjpeg"`) {
+		t.Fatalf("JSON = %s, missing %q", string(b), `"format_name":"mjpeg"`)
+	}
 
 	done := make(chan error, 1)
 	go func() { done <- p.Start() }()
@@ -129,7 +173,9 @@ func TestPipeProducerStop(t *testing.T) {
 	case <-time.After(1200 * time.Millisecond):
 	}
 
-	require.NoError(t, p.Stop())
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-p.process.Done():
 	default:
@@ -151,11 +197,15 @@ func TestPipeProducerReadTimeout(t *testing.T) {
 	t.Parallel()
 
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- delayed#starttimeout=10#timeout=250ms`, exe)
 	prod, err := execHandle(source)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := prod.(*pipeProducer)
 	defer p.Stop()
 
@@ -166,8 +216,12 @@ func TestPipeProducerReadTimeout(t *testing.T) {
 
 	select {
 	case err = <-done:
-		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
-		require.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("error = %v, want %v", err, os.ErrDeadlineExceeded)
+		}
+		if got := time.Since(started); got < 250*time.Millisecond {
+			t.Fatalf("elapsed = %v, want >= %v", got, 250*time.Millisecond)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("read timeout did not stop the producer")
 	}
