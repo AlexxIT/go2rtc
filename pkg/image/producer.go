@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -13,20 +14,26 @@ import (
 
 type Producer struct {
 	core.Connection
-
-	res    *http.Response
+	rd     *core.TimeoutReader
 	req    *http.Request
 	cancel context.CancelFunc
 }
 
 func Open(res *http.Response) (*Producer, error) {
+	rd, err := openBody(res)
+	if err != nil {
+		return nil, err
+	}
+
 	ctx, cancel := context.WithCancel(res.Request.Context())
+
 	return &Producer{
 		Connection: core.Connection{
 			ID:         core.NewID(),
 			FormatName: "image",
 			Protocol:   "http",
 			RemoteAddr: res.Request.URL.Host,
+			Transport:  rd,
 			Medias: []*core.Media{
 				{
 					Kind:      core.KindVideo,
@@ -41,7 +48,7 @@ func Open(res *http.Response) (*Producer, error) {
 				},
 			},
 		},
-		res:    res,
+		rd:     rd,
 		req:    res.Request.WithContext(ctx),
 		cancel: cancel,
 	}, nil
@@ -50,24 +57,20 @@ func Open(res *http.Response) (*Producer, error) {
 func (c *Producer) Start() error {
 	defer c.cancel()
 
-	// Reuse the initial response as the first frame.
-	res := c.res
-	for {
-		if res.StatusCode != http.StatusOK {
-			_ = res.Body.Close()
-			return errors.New("wrong status: " + res.Status)
-		}
+	rd := c.rd
 
-		body, err := io.ReadAll(res.Body)
-		_ = res.Body.Close()
+	for {
+		payload, err := io.ReadAll(rd)
+		_ = rd.Close()
 		if err != nil {
 			return err
 		}
 
-		c.Recv += len(body)
+		c.Recv += len(payload)
+
 		pkt := &rtp.Packet{
 			Header:  rtp.Header{Timestamp: core.Now90000()},
-			Payload: body,
+			Payload: payload,
 		}
 		c.Receivers[0].WriteRTP(pkt)
 
@@ -75,16 +78,33 @@ func (c *Producer) Start() error {
 			return nil
 		}
 
-		if res, err = xnet.Do(c.req); err != nil {
+		res, err := xnet.Do(c.req)
+		if err != nil {
+			return err
+		}
+
+		if rd, err = openBody(res); err != nil {
 			return err
 		}
 	}
 }
 
 func (c *Producer) Stop() error {
-	// Cancel subsequent requests and close the initial response, whose
-	// request was sent before the producer's context was created.
 	c.cancel()
-	_ = c.res.Body.Close()
-	return c.Connection.Stop()
+
+	err := c.Connection.Stop()
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+func openBody(res *http.Response) (*core.TimeoutReader, error) {
+	if res.StatusCode != http.StatusOK {
+		_ = res.Body.Close()
+		return nil, errors.New(res.Status)
+	}
+
+	body := res.Body.(core.DeadlineReader)
+	return core.NewTimeoutReader(body, core.ConnDeadline), nil
 }
