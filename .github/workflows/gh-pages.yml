@@ -29,27 +29,8 @@ jobs:
       - name: Install dependencies
         run: npm install --no-package-lock
 
-      - name: Build docs
+      - name: Build website
         run: npm run docs:build
-
-      - name: Build API reference
-        run: |
-          node --input-type=module <<'EOF'
-          import {readFile, writeFile} from 'node:fs/promises';
-          import {getJsAsset, renderApiReference} from '@scalar/server-side-rendering';
-
-          const dir = 'website/.vitepress/dist/api';
-          const content = await readFile(`${dir}/openapi.yaml`, 'utf8');
-
-          const html = await renderApiReference({
-              pageTitle: 'API | go2rtc',
-              config: {content},
-              cdn: './scalar.js',
-          });
-
-          await writeFile(`${dir}/index.html`, html);
-          await writeFile(`${dir}/scalar.js`, getJsAsset());
-          EOF
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

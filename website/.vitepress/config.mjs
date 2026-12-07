@@ -1,3 +1,5 @@
+import {readFile, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import {defineConfig} from 'vitepress';
 
 function replace_link(md) {
@@ -196,6 +198,21 @@ export default defineConfig({
             // change markdown links
             md.use(replace_link);
         }
+    },
+
+    async buildEnd({outDir}) {
+        const {getJsAsset, renderApiReference} = await import('@scalar/server-side-rendering');
+        const dir = join(outDir, 'api');
+        const content = await readFile(join(dir, 'openapi.yaml'), 'utf8');
+
+        const html = await renderApiReference({
+            pageTitle: 'API | go2rtc',
+            config: {content},
+            cdn: './scalar.js',
+        });
+
+        await writeFile(join(dir, 'index.html'), html);
+        await writeFile(join(dir, 'scalar.js'), getJsAsset());
     },
 
     // cleanUrls: true,
