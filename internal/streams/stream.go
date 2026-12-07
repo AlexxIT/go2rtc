@@ -2,6 +2,7 @@ package streams
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -101,6 +102,7 @@ func (s *Stream) stopProducers() {
 	}
 
 	s.mu.Lock()
+	var dropped []*Producer
 producers:
 	for _, producer := range s.producers {
 		for _, track := range producer.receivers {
@@ -113,7 +115,22 @@ producers:
 				continue producers
 			}
 		}
-		producer.stop()
+		// Play removes an internal producer by its conn, which stop clears,
+		// so drop it here or it stays in the list forever.
+		if producer.stop() {
+			dropped = append(dropped, producer)
+		}
+	}
+	if dropped != nil {
+		// Build a new slice instead of shifting the old one, so a loop that
+		// already holds the old slice does not see its entries move.
+		kept := make([]*Producer, 0, len(s.producers)-len(dropped))
+		for _, producer := range s.producers {
+			if !slices.Contains(dropped, producer) {
+				kept = append(kept, producer)
+			}
+		}
+		s.producers = kept
 	}
 	s.mu.Unlock()
 }
