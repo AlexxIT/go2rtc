@@ -2,7 +2,6 @@
   "devDependencies": {
     "@scalar/api-reference": "1.87.0",
     "@scalar/server-side-rendering": "0.1.81",
-    "@types/node": "^24.19.4",
     "eslint": "8.57.1",
     "eslint-plugin-html": "^8.1.4",
     "vitepress": "2.0.0-alpha.21",
@@ -47,9 +46,6 @@
         ],
         "env": {
           "node": true
-        },
-        "globals": {
-          "globalThis": "readonly"
         },
         "parserOptions": {
           "ecmaVersion": 2022,
