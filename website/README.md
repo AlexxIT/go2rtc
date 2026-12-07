@@ -22,4 +22,4 @@ make website_build
 make website_preview
 ```
 
-The complete site, including the generated API reference, is written to `website/.vitepress/dist/`.
+The complete site, including the generated API reference, is written to `website/dist/`.

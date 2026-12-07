@@ -28,7 +28,9 @@ function replaceLinks(md) {
 
 export default defineConfig({
     srcDir: '..',
-    srcExclude: ['examples/', 'pkg/', 'tests/'],
+    srcExclude: ['examples/', 'pkg/', 'tests/', 'website/cache/'],
+    outDir: 'dist',
+    cacheDir: 'cache',
     vite: {
         publicDir: 'website/public',
     },
