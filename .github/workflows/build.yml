@@ -3,9 +3,18 @@ name: Build and Push
 on:
   push:
     branches:
-      - 'master'
+      - master
     tags:
       - 'v*'
+    paths:
+      - '.github/workflows/build.yml'
+      - 'docker/**'
+      - 'internal/**'
+      - 'pkg/**'
+      - 'www/**'
+      - '*go*'
+      - 'Makefile'
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +31,7 @@ jobs:
   build-binaries:
     name: Build binaries
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -136,6 +146,7 @@ jobs:
       packages: write
 
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
