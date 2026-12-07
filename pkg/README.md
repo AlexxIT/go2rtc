@@ -100,7 +100,7 @@ Some formats and protocols go2rtc supports exclusively. They have no equivalent 
 - [`main.go`](../main.go)
 - [`README.md`](../README.md)
 - [`internal/README.md`](../internal/README.md)
-- [`website/.vitepress/config.js`](../website/.vitepress/config.js)
+- [`website/.vitepress/config.mjs`](../website/.vitepress/config.mjs)
 - [`website/public/api/openapi.yaml`](../website/public/api/openapi.yaml)
 - [`www/schema.json`](../www/schema.json)
 

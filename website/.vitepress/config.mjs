@@ -25,6 +25,12 @@ function replace_link(md) {
 }
 
 export default defineConfig({
+    srcDir: '..',
+    srcExclude: ['examples/', 'pkg/', 'tests/'],
+    vite: {
+        publicDir: 'website/public',
+    },
+
     title: 'go2rtc',
     description: 'Ultimate camera streaming application',
     head: [
@@ -190,13 +196,6 @@ export default defineConfig({
             // change markdown links
             md.use(replace_link);
         }
-    },
-
-    srcDir: '..',
-    srcExclude: ['examples/', 'pkg/', 'tests/'],
-
-    vite: {
-        publicDir: 'website/public',
     },
 
     // cleanUrls: true,
