@@ -106,7 +106,7 @@ Some formats and protocols go2rtc supports exclusively. They have no equivalent 
 [`v4l2`]: v4l2/README.md
 [`webrtc`]: webrtc/README.md
 [`webtorrent`]: webtorrent/README.md
-[`wyoming`]: wyze/README.md
+[`wyoming`]: wyoming/README.md
 [`wyze`]: wyze/README.md
 [`xiaomi`]: xiaomi/README.md
 [`yandex`]: yandex/README.md

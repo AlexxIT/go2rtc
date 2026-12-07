@@ -1,6 +1,6 @@
 <h1 align="center">
   <a href="https://github.com/AlexxIT/go2rtc">
-    <img src="./website/images/logo.gif" alt="go2rtc - GitHub">
+    <img src="./website/public/images/logo.gif" alt="go2rtc - GitHub">
   </a>
 </h1>
 <p align="center">
@@ -169,7 +169,7 @@ This is the `go2rtc.yaml` file in [YAML-format](https://en.wikipedia.org/wiki/YA
 The configuration can be changed in the [WebUI](www/README.md) at `http://localhost:1984`.
 The editor provides syntax highlighting and checking.
 
-![go2rtc webui config](website/images/webui-config.png)
+![go2rtc webui config](website/public/images/webui-config.png)
 
 The simplest config looks like this:
 
@@ -336,7 +336,7 @@ You can preload any stream on go2rtc start. This is useful for cameras that take
 [WebUI](www/README.md) provides detailed information about all active connections, including IP-addresses, formats, protocols, number of packets and bytes transferred. 
 Via the [HTTP API](internal/api/README.md) in [`json`](https://en.wikipedia.org/wiki/JSON) or [`dot`](https://en.wikipedia.org/wiki/DOT_(graph_description_language)) format on an interactive connection map.
 
-![go2rtc webui net](website/images/webui-net.png)
+![go2rtc webui net](website/public/images/webui-net.png)
 
 ## Codecs
 

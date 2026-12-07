@@ -1,5 +1,4 @@
-# Simple workflow for deploying static content to GitHub Pages
-name: Deploy static content to Pages
+name: Deploy website
 
 on:
   workflow_dispatch:
@@ -27,32 +26,10 @@ jobs:
           package-manager-cache: false
 
       - name: Install dependencies
-        run: npm install --no-package-lock
+        run: make npm_install
 
-      - name: Build docs
-        run: npm run docs:build
-
-      - name: Copy docs into website
-        run: rsync -a --exclude '.vitepress/' --exclude 'README.md' website/ website/.vitepress/dist/
-
-      - name: Build API reference
-        run: |
-          node --input-type=module <<'EOF'
-          import {readFile, writeFile} from 'node:fs/promises';
-          import {getJsAsset, renderApiReference} from '@scalar/server-side-rendering';
-
-          const dir = 'website/.vitepress/dist/api';
-          const content = await readFile(`${dir}/openapi.yaml`, 'utf8');
-
-          const html = await renderApiReference({
-              pageTitle: 'API | go2rtc',
-              config: {content},
-              cdn: './scalar.js',
-          });
-
-          await writeFile(`${dir}/index.html`, html);
-          await writeFile(`${dir}/scalar.js`, getJsAsset());
-          EOF
+      - name: Build website
+        run: make website_build
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
@@ -60,7 +37,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: website/.vitepress/dist
+          path: website/dist
 
   deploy:
     environment:

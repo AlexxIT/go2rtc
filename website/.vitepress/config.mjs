@@ -1,14 +1,23 @@
+import {readFile, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import {defineConfig} from 'vitepress';
 
-function replace_link(md) {
+function replaceLinks(md) {
+    const publicPath = /^(?:\.{1,2}\/)*website\/public\//;
     md.core.ruler.after('inline', 'replace-link', function (state) {
         for (const block of state.tokens) {
+            if (block.type === 'html_block') {
+                block.content = block.content.replace(/(\bsrc=["'])(?:\.{1,2}\/)*website\/public\//g, '$1/');
+            }
             if (block.type === 'inline' && block.children) {
                 for (const token of block.children) {
                     const href = token.attrGet('href');
-                    if (href && href.indexOf('README.md') >= 0) {
-                        // token.attrJoin('style', 'color:red;');
-                        token.attrSet('href', href.replace('README.md', 'index.md'));
+                    if (href) {
+                        token.attrSet('href', href.replace(publicPath, '/').replace('README.md', 'index.md'));
+                    }
+                    const src = token.attrGet('src');
+                    if (src) {
+                        token.attrSet('src', src.replace(publicPath, '/'));
                     }
                 }
             }
@@ -18,6 +27,14 @@ function replace_link(md) {
 }
 
 export default defineConfig({
+    srcDir: '..',
+    srcExclude: ['examples/', 'pkg/', 'tests/', 'website/cache/'],
+    outDir: 'dist',
+    cacheDir: 'cache',
+    vite: {
+        publicDir: 'website/public',
+    },
+
     title: 'go2rtc',
     description: 'Ultimate camera streaming application',
     head: [
@@ -181,13 +198,24 @@ export default defineConfig({
     markdown: {
         config: (md) => {
             // change markdown links
-            md.use(replace_link);
+            md.use(replaceLinks);
         }
     },
 
-    srcDir: '..',
-    srcExclude: ['examples/', 'pkg/', 'tests/'],
+    async buildEnd({outDir}) {
+        const {getJsAsset, renderApiReference} = await import('@scalar/server-side-rendering');
+        const dir = join(outDir, 'api');
+        const content = await readFile(join(dir, 'openapi.yaml'), 'utf8');
 
-    // cleanUrls: true,
+        const html = await renderApiReference({
+            pageTitle: 'API | go2rtc',
+            config: {content},
+            cdn: './scalar.js',
+        });
+
+        await writeFile(join(dir, 'index.html'), html);
+        await writeFile(join(dir, 'scalar.js'), getJsAsset());
+    },
+
     ignoreDeadLinks: true,
 });

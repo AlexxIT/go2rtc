@@ -1,9 +1,25 @@
-# WebSite
+# Website
 
-These are the sources of the [go2rtc.org](https://go2rtc.org/) website. It's content published on GitHub Pages and is a mirror of [alexxit.github.io/go2rtc/](http://alexxit.github.io/go2rtc/).
+The [go2rtc.org](https://go2rtc.org/) website is built with [VitePress](https://github.com/vuejs/vitepress) and published on GitHub Pages.
 
-The site contains:
+- Documentation is generated from `README.md` files in the repository root and module directories.
+- `.vitepress/config.mjs` contains the site configuration and the build hook for the [Scalar](https://github.com/scalar/scalar) API reference.
+- `public/` contains static files, including the OpenAPI specification, images, icons and the WebTorrent page. These are served from the site root.
 
-- Project's documentation, which is compiled via [vitepress](https://github.com/vuejs/vitepress) from `README.md` files located in the root of the repository, as well as in the `internal` folder.
-- Project's API in OpenAPI format, and the [Redoc](https://github.com/Redocly/redoc) viewer
-- Project's assets (logo).
+## Development
+
+Run from the repository root (Node.js 24):
+
+```sh
+make npm_install
+make website_dev
+```
+
+## Build and preview
+
+```sh
+make website_build
+make website_preview
+```
+
+The complete site, including the generated API reference, is written to `website/dist/`.

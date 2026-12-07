@@ -6,6 +6,7 @@ PLATFORM_TARGETS := \
 	build_freebsd_amd64 build_freebsd_arm64 build_freebsd_riscv64
 
 .PHONY: build build_all build_release run test vet update test_race_windows $(PLATFORM_TARGETS)
+.PHONY: npm_install website_dev website_build website_preview www_lint www_lint_fix www_test
 .NOTPARALLEL: build_all build_release
 
 build:
@@ -85,3 +86,24 @@ build_release: build_all
 	zip -9 --move go2rtc_win64.zip go2rtc_windows_amd64.exe
 	zip -9 --move go2rtc_win32.zip go2rtc_windows_386.exe
 	zip -9 --move go2rtc_win_arm64.zip go2rtc_windows_arm64.exe
+
+npm_install:
+	npm install --no-package-lock
+
+website_dev:
+	npx --no-install vitepress dev website --host
+
+website_build:
+	npx --no-install vitepress build website
+
+website_preview: website_build
+	npx --no-install vitepress preview website --host
+
+www_lint:
+	npx --no-install eslint www --ext .js,.html,.mjs
+
+www_lint_fix:
+	npx --no-install eslint www --ext .js,.html,.mjs --fix
+
+www_test:
+	node --test www/video-rtc.test.mjs
