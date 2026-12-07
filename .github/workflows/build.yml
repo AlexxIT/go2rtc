@@ -3,9 +3,18 @@ name: Build and Push
 on:
   push:
     branches:
-      - 'master'
+      - master
     tags:
       - 'v*'
+    paths:
+      - '.github/workflows/build.yml'
+      - 'docker/**'
+      - 'internal/**'
+      - 'pkg/**'
+      - 'www/**'
+      - '*go*'
+      - 'Makefile'
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
