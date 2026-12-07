@@ -6,7 +6,9 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/aac"
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 func Init() {
@@ -53,7 +55,9 @@ func inputMpegTS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, err := mpegts.Open(r.Body)
+	body := xnet.NewRequestBody(w, r)
+	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
+	client, err := mpegts.Open(rd)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -127,7 +127,9 @@ func apiStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, err := magic.Open(r.Body)
+	body := xnet.NewRequestBody(w, r)
+	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
+	client, err := magic.Open(rd)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
