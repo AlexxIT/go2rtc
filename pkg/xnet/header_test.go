@@ -2,9 +2,8 @@ package xnet
 
 import (
 	"net/textproto"
+	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestContentLength(t *testing.T) {
@@ -39,12 +38,43 @@ func TestContentLength(t *testing.T) {
 
 			got, err := ContentLength(header, tt.maxSize)
 			if tt.wantErr != "" {
-				require.ErrorContains(t, err, tt.wantErr)
+				if err, want := err, tt.wantErr; err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %v, want %v", err, want)
+				}
 				return
 			}
 
-			require.NoError(t, err)
-			require.Equal(t, tt.want, got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want, got := tt.want, got; got != want {
+				t.Fatalf("got = %v, want %v", got, want)
+			}
 		})
 	}
+}
+
+func FuzzContentLength(f *testing.F) {
+	f.Add("4", "4", true)
+	f.Add("4", "5", true)
+	f.Add("-1", "", false)
+	f.Add("9223372036854775808", "", false)
+	f.Add(" 42 ", "", false)
+	f.Fuzz(func(t *testing.T, first, second string, duplicate bool) {
+		h := textproto.MIMEHeader{"Content-Length": {first}}
+		if duplicate {
+			h.Add("Content-Length", second)
+		}
+		const limit = 4096
+		n, err := ContentLength(h, limit)
+		if err != nil {
+			return
+		}
+		if n < 0 || n > limit {
+			t.Fatalf("accepted out-of-range Content-Length: %d", n)
+		}
+		if duplicate && textproto.TrimString(first) != textproto.TrimString(second) {
+			t.Fatalf("accepted conflicting lengths %q and %q", first, second)
+		}
+	})
 }

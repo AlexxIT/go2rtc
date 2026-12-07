@@ -8,7 +8,6 @@ import (
 
 	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 func TestFiltersIPFilter(t *testing.T) {
@@ -32,7 +31,9 @@ func TestFiltersIPFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, tt.filters.IPFilter(net.ParseIP(tt.ip)))
+			if want, got := tt.want, tt.filters.IPFilter(net.ParseIP(tt.ip)); got != want {
+				t.Fatalf("tt.filters.IPFilter(net.ParseIP(tt.ip)) = %v, want %v", got, want)
+			}
 		})
 	}
 }
@@ -55,15 +56,23 @@ func TestFiltersInterfaceFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, tt.filters.InterfaceFilter(tt.iface))
+			if want, got := tt.want, tt.filters.InterfaceFilter(tt.iface); got != want {
+				t.Fatalf("tt.filters.InterfaceFilter(tt.iface) = %v, want %v", got, want)
+			}
 		})
 	}
 }
 
 func TestFiltersIncludeLoopback(t *testing.T) {
-	require.False(t, (*Filters)(nil).IncludeLoopback())
-	require.False(t, (&Filters{}).IncludeLoopback())
-	require.True(t, (&Filters{Loopback: true}).IncludeLoopback())
+	if (*Filters)(nil).IncludeLoopback() {
+		t.Fatalf("(*Filters)(nil).IncludeLoopback() = true, want false")
+	}
+	if (&Filters{}).IncludeLoopback() {
+		t.Fatalf("(&Filters{}).IncludeLoopback() = true, want false")
+	}
+	if !((&Filters{Loopback: true}).IncludeLoopback()) {
+		t.Fatalf("(&Filters{Loopback: true}).IncludeLoopback() = false, want true")
+	}
 }
 
 func TestFiltersNetwork(t *testing.T) {
@@ -91,8 +100,12 @@ func TestFiltersNetwork(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.udp, tt.filters.Network("udp"))
-			require.Equal(t, tt.tcp, tt.filters.Network("tcp"))
+			if want, got := tt.udp, tt.filters.Network("udp"); got != want {
+				t.Fatalf("tt.filters.Network(\"udp\") = %q, want %q", got, want)
+			}
+			if want, got := tt.tcp, tt.filters.Network("tcp"); got != want {
+				t.Fatalf("tt.filters.Network(\"tcp\") = %q, want %q", got, want)
+			}
 		})
 	}
 }
@@ -101,7 +114,9 @@ func testLoopbackInterface(t *testing.T, ip string) string {
 	t.Helper()
 
 	ifaces, err := net.Interfaces()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	target := net.ParseIP(ip)
 
@@ -112,7 +127,9 @@ func testLoopbackInterface(t *testing.T, ip string) string {
 		}
 
 		addrs, err := iface.Addrs()
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		for _, addr := range addrs {
 			if parseNetAddr(addr).Equal(target) {
@@ -129,10 +146,14 @@ func startTestSTUNServer(t *testing.T, network, host, mappedIP string) string {
 	t.Helper()
 
 	addr, err := net.ResolveUDPAddr(network, net.JoinHostPort(host, "0"))
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	conn, err := net.ListenUDP(network, addr)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	t.Cleanup(func() {
 		_ = conn.Close()
@@ -173,7 +194,9 @@ func startTestTURNServer(t *testing.T) (string, *atomic.Int32) {
 	t.Helper()
 
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	t.Cleanup(func() {
 		_ = ln.Close()
@@ -221,12 +244,16 @@ func gatherTestCandidates(
 	t.Helper()
 
 	api, err := NewServerAPI("", "", filters)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	pc, err := api.NewPeerConnection(webrtc.Configuration{
 		ICEServers: servers,
 	})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	defer pc.Close()
 
@@ -242,11 +269,17 @@ func gatherTestCandidates(
 	})
 
 	_, err = pc.CreateDataChannel("test", nil)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	offer, err := pc.CreateOffer(nil)
-	require.NoError(t, err)
-	require.NoError(t, pc.SetLocalDescription(offer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
 
 	select {
 	case <-done:
@@ -297,9 +330,15 @@ func TestICEGatheringDefaultFilters(t *testing.T) {
 
 			srflx := candidatesByType(candidates, webrtc.ICECandidateTypeSrflx)
 
-			require.Len(t, srflx, 1)
-			require.Equal(t, mappedIP, srflx[0].Address)
-			require.Equal(t, "0.0.0.0", srflx[0].RelatedAddress)
+			if got := len(srflx); got != 1 {
+				t.Fatalf("len(srflx) = %v, want %v", got, 1)
+			}
+			if got := srflx[0].Address; got != mappedIP {
+				t.Fatalf("srflx[0].Address = %q, want %q", got, mappedIP)
+			}
+			if got := srflx[0].RelatedAddress; got != "0.0.0.0" {
+				t.Fatalf("srflx[0].RelatedAddress = %q, want %q", got, "0.0.0.0")
+			}
 		})
 	}
 }
@@ -316,16 +355,24 @@ func TestICEGatheringFilters(t *testing.T) {
 	// Use a name that does not belong to any local interface.
 	missingIface := "go2rtc-test-nonexistent"
 	ifaces, err := net.Interfaces()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, itf := range ifaces {
-		require.NotEqual(t, missingIface, itf.Name)
+		if want, got := missingIface, itf.Name; got == want {
+			t.Fatalf("itf.Name = %q, want different from %q", got, want)
+		}
 
 		addrs, err := itf.Addrs()
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		for _, addr := range addrs {
-			require.False(t, parseNetAddr(addr).Equal(net.ParseIP(missingIP)))
+			if parseNetAddr(addr).Equal(net.ParseIP(missingIP)) {
+				t.Fatalf("parseNetAddr(addr).Equal(net.ParseIP(missingIP)) = true, want false")
+			}
 		}
 	}
 
@@ -434,28 +481,46 @@ func TestICEGatheringFilters(t *testing.T) {
 			srflx := candidatesByType(candidates, webrtc.ICECandidateTypeSrflx)
 
 			if !tt.want {
-				require.Empty(t, host)
-				require.Empty(t, srflx)
+				if got := len(host); got != 0 {
+					t.Fatalf("len(host) = %v, want %v", got, 0)
+				}
+				if got := len(srflx); got != 0 {
+					t.Fatalf("len(srflx) = %v, want %v", got, 0)
+				}
 				return
 			}
 
-			require.NotEmpty(t, host)
+			if got := len(host); got == 0 {
+				t.Fatalf("len(host) = %v, want nonzero, not %v", got, 0)
+			}
 
 			if tt.ips != nil {
 				for _, candidate := range host {
-					require.Equal(t, localIP, candidate.Address)
+					if got := candidate.Address; got != localIP {
+						t.Fatalf("candidate.Address = %q, want %q", got, localIP)
+					}
 				}
 
-				require.Len(t, srflx, 1)
+				if got := len(srflx); got != 1 {
+					t.Fatalf("len(srflx) = %v, want %v", got, 1)
+				}
 			}
 
-			require.NotEmpty(t, srflx)
+			if got := len(srflx); got == 0 {
+				t.Fatalf("len(srflx) = %v, want nonzero, not %v", got, 0)
+			}
 
 			for _, candidate := range srflx {
-				require.Equal(t, mappedIP, candidate.Address)
+				if got := candidate.Address; got != mappedIP {
+					t.Fatalf("candidate.Address = %q, want %q", got, mappedIP)
+				}
 				// Pion ICE v4.4.10 hides related addresses by default.
-				require.Equal(t, "0.0.0.0", candidate.RelatedAddress)
-				require.EqualValues(t, 9, candidate.RelatedPort)
+				if got := candidate.RelatedAddress; got != "0.0.0.0" {
+					t.Fatalf("candidate.RelatedAddress = %q, want %q", got, "0.0.0.0")
+				}
+				if got := candidate.RelatedPort; got != 9 {
+					t.Fatalf("candidate.RelatedPort = %v, want %v", got, 9)
+				}
 			}
 		})
 	}
@@ -489,13 +554,25 @@ func TestICEGatheringLoopback(t *testing.T) {
 			srflx := candidatesByType(candidates, webrtc.ICECandidateTypeSrflx)
 
 			if loopback {
-				require.NotEmpty(t, host)
-				require.Len(t, srflx, 1)
-				require.Equal(t, "0.0.0.0", srflx[0].RelatedAddress)
-				require.EqualValues(t, 9, srflx[0].RelatedPort)
+				if got := len(host); got == 0 {
+					t.Fatalf("len(host) = %v, want nonzero, not %v", got, 0)
+				}
+				if got := len(srflx); got != 1 {
+					t.Fatalf("len(srflx) = %v, want %v", got, 1)
+				}
+				if got := srflx[0].RelatedAddress; got != "0.0.0.0" {
+					t.Fatalf("srflx[0].RelatedAddress = %q, want %q", got, "0.0.0.0")
+				}
+				if got := srflx[0].RelatedPort; got != 9 {
+					t.Fatalf("srflx[0].RelatedPort = %v, want %v", got, 9)
+				}
 			} else {
-				require.Empty(t, host)
-				require.Empty(t, srflx)
+				if got := len(host); got != 0 {
+					t.Fatalf("len(host) = %v, want %v", got, 0)
+				}
+				if got := len(srflx); got != 0 {
+					t.Fatalf("len(srflx) = %v, want %v", got, 0)
+				}
 			}
 		})
 	}
@@ -582,7 +659,9 @@ func TestICEGatheringTURN(t *testing.T) {
 				Credential: "pass",
 			})
 
-			require.Equal(t, tt.want, dials.Load())
+			if want, got := tt.want, dials.Load(); got != want {
+				t.Fatalf("dials.Load() = %v, want %v", got, want)
+			}
 		})
 	}
 }
@@ -687,13 +766,21 @@ func TestICEGatheringIPv6(t *testing.T) {
 			srflx := candidatesByType(candidates, webrtc.ICECandidateTypeSrflx)
 
 			if tt.related == "" {
-				require.Empty(t, srflx)
+				if got := len(srflx); got != 0 {
+					t.Fatalf("len(srflx) = %v, want %v", got, 0)
+				}
 				return
 			}
 
-			require.Len(t, srflx, 1)
-			require.Equal(t, mappedIP, srflx[0].Address)
-			require.Equal(t, tt.related, srflx[0].RelatedAddress)
+			if got := len(srflx); got != 1 {
+				t.Fatalf("len(srflx) = %v, want %v", got, 1)
+			}
+			if got := srflx[0].Address; got != mappedIP {
+				t.Fatalf("srflx[0].Address = %q, want %q", got, mappedIP)
+			}
+			if want, got := tt.related, srflx[0].RelatedAddress; got != want {
+				t.Fatalf("srflx[0].RelatedAddress = %q, want %q", got, want)
+			}
 		})
 	}
 }

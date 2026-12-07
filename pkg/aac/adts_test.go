@@ -3,8 +3,41 @@ package aac
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"testing"
 )
+
+func TestADTS(t *testing.T) {
+	// FFmpeg MPEG-TS AAC (one packet)
+	s := "fff15080021ffc210049900219002380fff15080021ffc212049900219002380" //...
+	src, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	codec := ADTSToCodec(src)
+	if got := codec.ClockRate; got != 44100 {
+		t.Fatalf("codec.ClockRate = %v, want %v", got, 44100)
+	}
+	if got := codec.Channels; got != 2 {
+		t.Fatalf("codec.Channels = %v, want %v", got, 2)
+	}
+
+	size := ReadADTSSize(src)
+	if got := size; got != 16 {
+		t.Fatalf("size = %v, want %v", got, 16)
+	}
+
+	dst := CodecToADTS(codec)
+	if len(dst) != 7 {
+		t.Fatalf("ADTS header size = %d, want 7", len(dst))
+	}
+	WriteADTSSize(dst, size)
+
+	if want, got := src[:7], dst; !bytes.Equal(got, want) {
+		t.Fatalf("dst = %x, want %x", got, want)
+	}
+}
 
 func TestADTSFrameLengths(t *testing.T) {
 	frame := []byte{0xff, 0xf1, 0x50, 0x80, 0, 0x1f, 0xfc, 1, 2}

@@ -1,5 +1,3 @@
-//go:build !race
-
 package mjpeg
 
 import (
@@ -9,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 func makeJPEG(t *testing.T, w, h int) []byte {
@@ -21,39 +18,55 @@ func makeJPEG(t *testing.T, w, h int) []byte {
 	)
 
 	var buf bytes.Buffer
-	require.NoError(t, jpeg.Encode(&buf, img, nil))
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		t.Fatal(err)
+	}
 	return buf.Bytes()
 }
 
+type transcodeCase struct {
+	name         string
+	w, h         int
+	wantW, wantH int
+}
+
 func TestTranscode(t *testing.T) {
-	for _, tt := range []struct {
-		name         string
-		w, h         int
-		wantW, wantH int
-	}{
-		{"standard", 1920, 1080, 1920, 1080},
-		{"unaligned_width_1", 641, 480, 641, 480},
-		{"unaligned_width_2", 642, 480, 642, 480},
-		{"unaligned_width_3", 643, 480, 643, 480},
-		{"unaligned_height", 640, 481, 640, 481},
-		{"unaligned_both", 641, 483, 641, 483},
+	// Use small images and thin strips for the size limits. The same crop
+	// paths are exercised without processing millions of pixels under -race.
+	testTranscode(t, []transcodeCase{
+		{"standard", 16, 16, 16, 16},
+		{"unaligned_width_1", 17, 16, 17, 16},
+		{"unaligned_width_2", 18, 16, 18, 16},
+		{"unaligned_width_3", 19, 16, 19, 16},
+		{"unaligned_height", 16, 17, 16, 17},
+		{"unaligned_both", 17, 19, 17, 19},
 		{"small", 3, 5, 3, 5},
-		{"max_size", 2040, 2040, 2040, 2040},
-		{"over_max_width", 2041, 480, 2040, 480},
-		{"over_max_height", 640, 2041, 640, 2040},
-		{"large", 2560, 1440, 2040, 1440},
-		{"large_both", 2560, 2160, 2040, 2040},
-	} {
+		{"max_width", 2040, 16, 2040, 16},
+		{"max_height", 16, 2040, 16, 2040},
+		{"over_max_width", 2041, 16, 2040, 16},
+		{"over_max_height", 16, 2041, 16, 2040},
+		{"large", 2560, 16, 2040, 16},
+	})
+}
+
+func testTranscode(t *testing.T, tests []transcodeCase) {
+	t.Helper()
+	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			b := makeJPEG(t, tt.w, tt.h)
 
 			b, err := Transcode(b)
-			require.NoError(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			img, err := jpeg.Decode(bytes.NewReader(b))
-			require.NoError(t, err)
-			require.Equal(t, image.Pt(tt.wantW, tt.wantH),
-				img.Bounds().Size())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want, got := image.Pt(tt.wantW, tt.wantH), img.Bounds().Size(); got != want {
+				t.Fatalf("img.Bounds().Size() = %v, want %v", got, want)
+			}
 		})
 	}
 }
@@ -66,31 +79,48 @@ func TestTranscodeInvalid(t *testing.T) {
 		{0xFF, 0xD8},
 	} {
 		_, err := Transcode(b)
-		require.Error(t, err)
+		if err == nil {
+			t.Fatal("expected an error")
+		}
 	}
 }
 
+type rtpPayCase struct {
+	name         string
+	w, h         int
+	wantW, wantH uint8
+}
+
 func TestRTPPay(t *testing.T) {
-	for _, tt := range []struct {
-		name         string
-		w, h         int
-		wantW, wantH uint8
-	}{
-		{"standard", 640, 480, 80, 60},
-		{"unaligned_width", 647, 480, 80, 60},
-		{"unaligned_height", 640, 487, 80, 60},
-		{"unaligned_both", 647, 487, 80, 60},
-		{"next_block", 648, 488, 81, 61},
-		{"max_size", 2040, 2040, 255, 255},
-		{"large", 2560, 1440, 255, 180},
-	} {
+	testRTPPay(t, []rtpPayCase{
+		{"standard", 16, 16, 2, 2},
+		{"unaligned_width", 23, 16, 2, 2},
+		{"unaligned_height", 16, 23, 2, 2},
+		{"unaligned_both", 23, 23, 2, 2},
+		{"next_block", 24, 24, 3, 3},
+		{"max_width", 2040, 16, 255, 2},
+		{"max_height", 16, 2040, 2, 255},
+		{"large_width", 2560, 16, 255, 2},
+		{"large_height", 16, 2560, 2, 255},
+	})
+}
+
+func testRTPPay(t *testing.T, tests []rtpPayCase) {
+	t.Helper()
+	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			n := 0
 
 			handler := RTPPay(func(packet *rtp.Packet) {
-				require.GreaterOrEqual(t, len(packet.Payload), 8)
-				require.Equal(t, tt.wantW, packet.Payload[6])
-				require.Equal(t, tt.wantH, packet.Payload[7])
+				if got := len(packet.Payload); got < 8 {
+					t.Fatalf("len(packet.Payload) = %v, want >= %v", got, 8)
+				}
+				if want, got := tt.wantW, packet.Payload[6]; got != want {
+					t.Fatalf("packet.Payload[6] = %v, want %v", got, want)
+				}
+				if want, got := tt.wantH, packet.Payload[7]; got != want {
+					t.Fatalf("packet.Payload[7] = %v, want %v", got, want)
+				}
 				n++
 			})
 
@@ -98,7 +128,9 @@ func TestRTPPay(t *testing.T) {
 				Payload: makeJPEG(t, tt.w, tt.h),
 			})
 
-			require.Positive(t, n)
+			if got := n; got <= 0 {
+				t.Fatalf("n = %v, want > %v", got, 0)
+			}
 		})
 	}
 }
@@ -129,12 +161,20 @@ func TestRTPDepaySize(t *testing.T) {
 			},
 		})
 
-		require.NotEmpty(t, payload)
+		if got := len(payload); got == 0 {
+			t.Fatalf("len(payload) = %v, want nonzero, not %v", got, 0)
+		}
 
 		conf, err := jpeg.DecodeConfig(bytes.NewReader(payload))
-		require.NoError(t, err)
-		require.Equal(t, tt.wantW, conf.Width)
-		require.Equal(t, tt.wantH, conf.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want, got := tt.wantW, conf.Width; got != want {
+			t.Fatalf("conf.Width = %v, want %v", got, want)
+		}
+		if want, got := tt.wantH, conf.Height; got != want {
+			t.Fatalf("conf.Height = %v, want %v", got, want)
+		}
 	}
 }
 
@@ -194,7 +234,9 @@ func TestRTPDepayEOI(t *testing.T) {
 			want := MakeHeaders(nil, 1, 640, 480, lqt, cqt)
 			want = append(want, tt.want...)
 
-			require.Equal(t, want, payload)
+			if got := payload; !bytes.Equal(got, want) {
+				t.Fatalf("payload = %x, want %x", got, want)
+			}
 		})
 	}
 }

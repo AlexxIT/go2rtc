@@ -3,8 +3,6 @@ package tcp
 import (
 	"net/url"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestAuthValidate(t *testing.T) {
@@ -12,15 +10,25 @@ func TestAuthValidate(t *testing.T) {
 
 	req := &Request{Header: map[string][]string{}}
 	valid, empty := auth.Validate(req)
-	require.False(t, valid)
-	require.True(t, empty)
+	if valid {
+		t.Fatalf("valid = true, want false")
+	}
+	if !empty {
+		t.Fatalf("empty = false, want true")
+	}
 
 	req.Header.Set("Authorization", "Basic "+B64("admin", "wrong"))
 	valid, empty = auth.Validate(req)
-	require.False(t, valid)
-	require.False(t, empty)
+	if valid {
+		t.Fatalf("valid = true, want false")
+	}
+	if empty {
+		t.Fatalf("empty = true, want false")
+	}
 
 	req.Header.Set("Authorization", "Basic "+B64("admin", "secret"))
 	valid, _ = auth.Validate(req)
-	require.True(t, valid)
+	if !valid {
+		t.Fatalf("valid = false, want true")
+	}
 }

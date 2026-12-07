@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -9,7 +10,6 @@ import (
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 // nackPeer is a go2rtc server connection (production API, production
@@ -29,9 +29,13 @@ func newNackPeer(t *testing.T) *nackPeer {
 	t.Helper()
 
 	api, err := NewServerAPI("", "", &Filters{Loopback: true, Networks: []string{"udp4"}})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	pc, err := api.NewPeerConnection(pion.Configuration{})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	conn := NewConn(pc)
 	t.Cleanup(func() { _ = conn.Close() })
 
@@ -42,7 +46,9 @@ func newNackPeer(t *testing.T) *nackPeer {
 	// they can be counted.
 	settings.DisableSRTPReplayProtection(true)
 	remote, err := pion.NewAPI(pion.WithSettingEngine(settings)).NewPeerConnection(pion.Configuration{})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = remote.Close() })
 
 	p := &nackPeer{remote: remote, received: map[uint16]int{}, bytes: map[uint16]int{}}
@@ -67,25 +73,50 @@ func newNackPeer(t *testing.T) *nackPeer {
 
 	p.track = NewTrack("video")
 	_, err = pc.AddTrack(p.track)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, err = pc.CreateDataChannel("test", nil)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	offer, err := pc.CreateOffer(nil)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gathered := pion.GatheringCompletePromise(pc)
-	require.NoError(t, pc.SetLocalDescription(offer))
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
 	<-gathered
-	require.NoError(t, remote.SetRemoteDescription(*pc.LocalDescription()))
+	if err := remote.SetRemoteDescription(*pc.LocalDescription()); err != nil {
+		t.Fatal(err)
+	}
 	answer, err := remote.CreateAnswer(nil)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gathered = pion.GatheringCompletePromise(remote)
-	require.NoError(t, remote.SetLocalDescription(answer))
+	if err := remote.SetLocalDescription(answer); err != nil {
+		t.Fatal(err)
+	}
 	<-gathered
-	require.NoError(t, pc.SetRemoteDescription(*remote.LocalDescription()))
-	require.Eventually(t, func() bool {
-		return pc.ConnectionState() == pion.PeerConnectionStateConnected
-	}, 5*time.Second, 10*time.Millisecond)
+	if err := pc.SetRemoteDescription(*remote.LocalDescription()); err != nil {
+		t.Fatal(err)
+	}
+	{
+		check := func() bool {
+			return pc.ConnectionState() == pion.PeerConnectionStateConnected
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for !check() {
+			if !time.Now().Before(deadline) {
+				t.Fatalf("condition not met within %v", 5*time.Second)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 
 	return p
 }
@@ -98,19 +129,30 @@ func (p *nackPeer) send(t *testing.T, count, payloadSize int) []uint16 {
 	payload := make([]byte, payloadSize)
 	payload[0] = 0x65
 	for i := 0; i < count; i++ {
-		require.NoError(t, p.track.WriteRTP(96, &rtp.Packet{
+		if err := p.track.WriteRTP(96, &rtp.Packet{
 			Header:  rtp.Header{Version: 2, Timestamp: uint32(i) * 3000},
 			Payload: payload,
-		}))
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if i%16 == 15 {
 			time.Sleep(4 * time.Millisecond)
 		}
 	}
-	require.Eventually(t, func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return len(p.received) >= count*95/100
-	}, 3*time.Second, 10*time.Millisecond, "receiver did not get the original packets")
+	{
+		check := func() bool {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return len(p.received) >= count*95/100
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for !check() {
+			if !time.Now().Before(deadline) {
+				t.Fatalf("condition not met within %v; %v", 3*time.Second, "receiver did not get the original packets")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -128,9 +170,11 @@ func (p *nackPeer) nack(t *testing.T, seqs []uint16) {
 	p.mu.Lock()
 	ssrc := p.ssrc
 	p.mu.Unlock()
-	require.NoError(t, p.remote.WriteRTCP([]rtcp.Packet{&rtcp.TransportLayerNack{
+	if err := p.remote.WriteRTCP([]rtcp.Packet{&rtcp.TransportLayerNack{
 		SenderSSRC: 1, MediaSSRC: ssrc, Nacks: rtcp.NackPairsFromSequenceNumbers(seqs),
-	}}))
+	}}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // resent returns retransmitted packets and bytes (every reception beyond the first).
@@ -173,8 +217,12 @@ func TestNackFloodIsBudgeted(t *testing.T) {
 	// Budget: one window worth of own sending (capped at nackMaxResendBytesPerSec/2)
 	// while the originals are inside the window, the floor afterwards.
 	budget := sentBytes + 2*nackMinResendBytesPerWindow
-	require.LessOrEqual(t, resentBytes, budget*12/10, "retransmissions exceed the resend budget")
-	require.Positive(t, resentPackets, "flood test must still see some retransmissions")
+	if got, want := resentBytes, budget*12/10; got > want {
+		t.Fatalf("resentBytes = %v, want <= %v; %v", got, want, "retransmissions exceed the resend budget")
+	}
+	if got := resentPackets; got <= 0 {
+		t.Fatalf("resentPackets = %v, want > %v; %v", got, 0, "flood test must still see some retransmissions")
+	}
 }
 
 // Each sequence number is retransmitted at most nackMaxResendsPerSeq times,
@@ -197,8 +245,12 @@ func TestNackResendsPerSequenceAreLimited(t *testing.T) {
 	defer p.mu.Unlock()
 	for _, seq := range seqs {
 		resends := p.received[seq] - 1
-		require.LessOrEqual(t, resends, nackMaxResendsPerSeq, "seq %d resent too often", seq)
-		require.GreaterOrEqual(t, resends, 1, "seq %d was never repaired", seq)
+		if got := resends; got > nackMaxResendsPerSeq {
+			t.Fatalf("resends = %v, want <= %v; %s", got, nackMaxResendsPerSeq, fmt.Sprintf("seq %d resent too often", seq))
+		}
+		if got := resends; got < 1 {
+			t.Fatalf("resends = %v, want >= %v; %s", got, 1, fmt.Sprintf("seq %d was never repaired", seq))
+		}
 	}
 }
 
@@ -208,7 +260,11 @@ func TestNackResendsPerSequenceAreLimited(t *testing.T) {
 func TestNackLimiterWindowBudgetFitsAllArchs(t *testing.T) {
 	f := newNackLimiter(nackMaxResendBytesPerSec, nackMaxResendsPerSeq)
 	i, err := f.NewInterceptor("")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	l := i.(*nackLimiter)
-	require.EqualValues(t, nackMaxResendBytesPerSec/2, l.maxWindowBytes)
+	if got := l.maxWindowBytes; got != nackMaxResendBytesPerSec/2 {
+		t.Fatalf("l.maxWindowBytes = %v, want %v", got, nackMaxResendBytesPerSec/2)
+	}
 }

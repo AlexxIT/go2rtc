@@ -2,17 +2,18 @@ package exec
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
-	"github.com/stretchr/testify/require"
 )
 
 // A publisher that never connects must time out and unregister its waiter.
@@ -20,22 +21,38 @@ func TestRTSPStartupTimeout(t *testing.T) {
 	t.Parallel()
 
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	path := "/test-rtsp-timeout"
 	started := time.Now()
 	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "sleep"}, path, url.Values{"starttimeout": {"1s"}})
-	require.Nil(t, prod)
-	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
-	require.ErrorContains(t, err, "exec: timeout")
-	require.ErrorContains(t, err, "startup stalled")
-	require.GreaterOrEqual(t, time.Since(started), time.Second)
-	require.Less(t, time.Since(started), 10*time.Second)
+	if prod != nil {
+		t.Fatalf("producer = %v, want nil", prod)
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("error = %v, want %v", err, os.ErrDeadlineExceeded)
+	}
+	if err == nil || !strings.Contains(err.Error(), "exec: timeout") {
+		t.Fatalf("error = %v, want substring %q", err, "exec: timeout")
+	}
+	if err == nil || !strings.Contains(err.Error(), "startup stalled") {
+		t.Fatalf("error = %v, want substring %q", err, "startup stalled")
+	}
+	if got := time.Since(started); got < time.Second {
+		t.Fatalf("elapsed = %v, want >= %v", got, time.Second)
+	}
+	if got := time.Since(started); got >= 10*time.Second {
+		t.Fatalf("elapsed = %v, want < %v", got, 10*time.Second)
+	}
 
 	waitersMu.Lock()
 	_, ok := waiters[path]
 	waitersMu.Unlock()
-	require.False(t, ok)
+	if ok {
+		t.Fatal("waiter was not removed")
+	}
 }
 
 // Early process exit must preserve the child's stderr in the returned error.
@@ -43,13 +60,21 @@ func TestRTSPStartupExitError(t *testing.T) {
 	t.Parallel()
 
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Disabling the startup timeout must still report a process exit.
 	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "exit-error"}, "/test-rtsp-exit", url.Values{"starttimeout": {"-1"}})
-	require.Nil(t, prod)
-	require.ErrorContains(t, err, "exec/rtsp:")
-	require.ErrorContains(t, err, "pipe test failure")
+	if prod != nil {
+		t.Fatalf("producer = %v, want nil", prod)
+	}
+	if err == nil || !strings.Contains(err.Error(), "exec/rtsp:") {
+		t.Fatalf("error = %v, want substring %q", err, "exec/rtsp:")
+	}
+	if err == nil || !strings.Contains(err.Error(), "pipe test failure") {
+		t.Fatalf("error = %v, want substring %q", err, "pipe test failure")
+	}
 }
 
 // A delivered but unclaimed connection must be closed on startup failure.
@@ -67,15 +92,25 @@ func TestRTSPWaiterCleanup(t *testing.T) {
 	conn := rtsp.NewServer(local)
 	conn.URL = &url.URL{Path: path}
 
-	require.True(t, offerRTSP(conn))
-	require.False(t, offerRTSP(conn))
+	if !offerRTSP(conn) {
+		t.Fatal("RTSP connection was not accepted")
+	}
+	if offerRTSP(conn) {
+		t.Fatal("RTSP connection was unexpectedly accepted")
+	}
 
 	// Simulate timeout or process exit after delivery but before receipt.
-	require.NoError(t, remote.SetReadDeadline(time.Now().Add(time.Second)))
+	if err := remote.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	removeWaiter(path, waiter)
 	_, err := remote.Read(make([]byte, 1))
-	require.ErrorIs(t, err, io.EOF)
-	require.False(t, offerRTSP(conn))
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("error = %v, want %v", err, io.EOF)
+	}
+	if offerRTSP(conn) {
+		t.Fatal("RTSP connection was unexpectedly accepted")
+	}
 }
 
 // A full channel must not block delivery to another launch. Normally an
@@ -105,7 +140,9 @@ func TestRTSPWaitersIndependent(t *testing.T) {
 	}()
 	select {
 	case got := <-done:
-		require.Equal(t, [2]bool{false, true}, got)
+		if want := [2]bool{false, true}; got != want {
+			t.Fatalf("delivery results = %v, want %v", got, want)
+		}
 	case <-time.After(time.Second):
 		// Free a slot so a regression to a blocking send cannot hang cleanup.
 		select {
@@ -116,9 +153,15 @@ func TestRTSPWaitersIndependent(t *testing.T) {
 		t.Fatal("full waiter blocked RTSP delivery")
 	}
 
-	require.Same(t, fullConn, <-full)
-	require.Same(t, otherConn, <-other)
-	require.False(t, offerRTSP(otherConn))
+	if got := <-full; got != fullConn {
+		t.Fatalf("connection = %p, want %p", got, fullConn)
+	}
+	if got := <-other; got != otherConn {
+		t.Fatalf("connection = %p, want %p", got, otherConn)
+	}
+	if offerRTSP(otherConn) {
+		t.Fatal("RTSP connection was unexpectedly accepted")
+	}
 }
 
 // Notify the test when the producer enters a transport read after the handshake.
@@ -139,10 +182,14 @@ func (c *testRTSPReadConn) Read(b []byte) (int, error) {
 func startTestRTSPProducer(t *testing.T, timeout string) (*rtspProducer, <-chan struct{}) {
 	t.Helper()
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer ln.Close()
 
 	accepted := make(chan error, 1)
@@ -172,10 +219,14 @@ func startTestRTSPProducer(t *testing.T, timeout string) (*rtspProducer, <-chan 
 	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestRTSPHelperProcess$", "--", source}, path, url.Values{
 		"starttimeout": {"10"}, "timeout": {timeout},
 	})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := prod.(*rtspProducer)
 	t.Cleanup(func() { _ = p.Stop() })
-	require.NoError(t, <-accepted)
+	if err := <-accepted; err != nil {
+		t.Fatal(err)
+	}
 	return p, reading
 }
 
@@ -185,15 +236,21 @@ func TestRTSPProducerReadTimeout(t *testing.T) {
 	t.Parallel()
 
 	p, _ := startTestRTSPProducer(t, "250ms")
-	require.Equal(t, 250*time.Millisecond, p.Timeout)
+	if got, want := p.Timeout, 250*time.Millisecond; got != want {
+		t.Fatalf("timeout = %v, want %v", got, want)
+	}
 
 	started := time.Now()
 	done := make(chan error, 1)
 	go func() { done <- p.Start() }()
 	select {
 	case err := <-done:
-		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
-		require.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("error = %v, want %v", err, os.ErrDeadlineExceeded)
+		}
+		if got := time.Since(started); got < 250*time.Millisecond {
+			t.Fatalf("elapsed = %v, want >= %v", got, 250*time.Millisecond)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("RTSP streaming read did not time out")
 	}
@@ -202,7 +259,9 @@ func TestRTSPProducerReadTimeout(t *testing.T) {
 	default:
 		t.Fatal("process was not reaped before Start returned")
 	}
-	require.NoError(t, p.Stop())
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Stop must release both the accepted connection and the child even if
@@ -212,7 +271,9 @@ func TestRTSPProducerStopBeforeStart(t *testing.T) {
 
 	p, _ := startTestRTSPProducer(t, "-1")
 
-	require.NoError(t, p.Stop())
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-p.process.Done():
 	default:
@@ -221,8 +282,12 @@ func TestRTSPProducerStopBeforeStart(t *testing.T) {
 
 	// The RTSP socket must be closed independently of the child process.
 	_, err := p.Conn.ReadRequest()
-	require.ErrorIs(t, err, net.ErrClosed)
-	require.NoError(t, p.Stop())
+	if !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("error = %v, want %v", err, net.ErrClosed)
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Stop must interrupt a pending streaming read even with deadlines disabled.
@@ -253,7 +318,9 @@ func TestRTSPProducerStop(t *testing.T) {
 	go func() { stopped <- p.Stop() }()
 	select {
 	case err := <-stopped:
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Stop did not return")
 	}
@@ -273,8 +340,12 @@ func TestRTSPProducerStop(t *testing.T) {
 	}
 
 	_, err := p.Conn.ReadRequest()
-	require.ErrorIs(t, err, net.ErrClosed)
-	require.NoError(t, p.Stop())
+	if !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("error = %v, want %v", err, net.ErrClosed)
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A real TCP/RTSP handshake without a dependency on FFmpeg.
@@ -284,11 +355,17 @@ func TestRTSPHelperProcess(t *testing.T) {
 		return
 	}
 	u, err := url.Parse(args[len(args)-1])
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	conn, err := net.DialTimeout("tcp", u.Host, 5*time.Second)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer conn.Close()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	rd := bufio.NewReader(conn)
 
 	sdp := "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=Test\r\nt=0 0\r\n" +
@@ -299,10 +376,16 @@ func TestRTSPHelperProcess(t *testing.T) {
 		{"RECORD", u.String(), "", ""},
 	} {
 		_, err = fmt.Fprintf(conn, "%s %s RTSP/1.0\r\nCSeq: %d\r\n%s\r\n%s", request.method, request.target, i+1, request.headers, request.body)
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		res, err := tcp.ReadResponse(rd)
-		require.NoError(t, err)
-		require.Equal(t, 200, res.StatusCode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != 200 {
+			t.Fatalf("status = %d, want 200", res.StatusCode)
+		}
 	}
 
 	// Send no media data and stay alive until go2rtc terminates the process.

@@ -7,18 +7,20 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestGetSegment(t *testing.T) {
 	const playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,\n1.ts?session=abc\n#EXTINF:2.000,\n2.ts?session=abc\n"
 
-	require.Equal(t, "1.ts?session=abc", string(getSegment([]byte(playlist))))
+	if got := string(getSegment([]byte(playlist))); got != "1.ts?session=abc" {
+		t.Fatalf("string(getSegment([]byte(playlist))) = %q, want %q", got, "1.ts?session=abc")
+	}
 
 	// some servers (e.g. Blue Iris) end playlist lines with CRLF
 	crlf := strings.ReplaceAll(playlist, "\n", "\r\n")
-	require.Equal(t, "1.ts?session=abc", string(getSegment([]byte(crlf))))
+	if got := string(getSegment([]byte(crlf))); got != "1.ts?session=abc" {
+		t.Fatalf("string(getSegment([]byte(crlf))) = %q, want %q", got, "1.ts?session=abc")
+	}
 }
 
 func TestReaderCRLFPlaylist(t *testing.T) {
@@ -33,13 +35,46 @@ func TestReaderCRLFPlaylist(t *testing.T) {
 	defer srv.Close()
 
 	u, err := url.Parse(srv.URL + "/temp.m3u8")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	rd, err := NewReader(u, io.NopCloser(strings.NewReader("#EXTM3U\r\n")))
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	b := make([]byte, 64)
 	n, err := rd.Read(b)
-	require.NoError(t, err)
-	require.Equal(t, "segment1", string(b[:n]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b[:n]); got != "segment1" {
+		t.Fatalf("string(b[:n]) = %q, want %q", got, "segment1")
+	}
+}
+
+type playlistBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *playlistBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestReaderClosesInitialPlaylist(t *testing.T) {
+	u, _ := url.Parse("httpx://camera/live/index.m3u8")
+	body := &playlistBody{Reader: strings.NewReader("#EXTM3U\n")}
+	rd, err := NewReader(u, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !body.closed {
+		t.Fatal("initial playlist body was not closed")
+	}
+	if rd.(*reader).request.URL.Scheme != "https" || u.Scheme != "httpx" {
+		t.Fatal("unexpected URL normalization")
+	}
 }

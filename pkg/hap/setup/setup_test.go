@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestFormatAlphaNum(t *testing.T) {
@@ -14,5 +12,7 @@ func TestFormatAlphaNum(t *testing.T) {
 	n := 5
 	s1 := strings.ToUpper(fmt.Sprintf("%0"+strconv.Itoa(n)+"s", strconv.FormatInt(value, 36)))
 	s2 := FormatInt36(value, n)
-	require.Equal(t, s1, s2)
+	if want, got := s1, s2; got != want {
+		t.Fatalf("s2 = %q, want %q", got, want)
+	}
 }

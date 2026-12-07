@@ -5,8 +5,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestGetStreamUri(t *testing.T) {
@@ -119,8 +117,12 @@ func TestGetStreamUri(t *testing.T) {
 			uri := FindTagValue([]byte(test.xml), "Uri")
 			uri = strings.TrimSpace(html.UnescapeString(uri))
 			u, err := url.Parse(uri)
-			require.Nil(t, err)
-			require.Equal(t, test.url, u.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want, got := test.url, u.String(); got != want {
+				t.Fatalf("u.String() = %q, want %q", got, want)
+			}
 		})
 	}
 }
@@ -218,10 +220,14 @@ func TestGetCapabilities(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			rawURL := FindTagValue([]byte(test.xml), "Media.+?XAddr")
-			require.Equal(t, "http://192.168.1.123/onvif/media_service", rawURL)
+			if got := rawURL; got != "http://192.168.1.123/onvif/media_service" {
+				t.Fatalf("rawURL = %q, want %q", got, "http://192.168.1.123/onvif/media_service")
+			}
 
 			rawURL = FindTagValue([]byte(test.xml), "Imaging.+?XAddr")
-			require.Equal(t, "http://192.168.1.123/onvif/imaging_service", rawURL)
+			if got := rawURL; got != "http://192.168.1.123/onvif/imaging_service" {
+				t.Fatalf("rawURL = %q, want %q", got, "http://192.168.1.123/onvif/imaging_service")
+			}
 		})
 	}
 }

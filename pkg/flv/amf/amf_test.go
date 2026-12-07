@@ -2,9 +2,8 @@ package amf
 
 import (
 	"encoding/hex"
+	"reflect"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestNewReader(t *testing.T) {
@@ -269,13 +268,19 @@ func TestNewReader(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			b, err := hex.DecodeString(test.actual)
-			require.Nil(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			rd := NewReader(b)
 			v, err := rd.ReadItems()
-			require.Nil(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-			require.Equal(t, test.expect, v)
+			if want, got := test.expect, v; !reflect.DeepEqual(got, want) {
+				t.Fatalf("v = %v, want %v", got, want)
+			}
 		})
 	}
 }

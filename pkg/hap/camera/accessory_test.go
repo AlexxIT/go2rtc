@@ -1,21 +1,23 @@
 package camera
 
 import (
-	"encoding/base64"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/hap"
-	"github.com/stretchr/testify/require"
 )
 
 func TestNilCharacter(t *testing.T) {
 	var res SetupEndpointsRequest
 	char := &hap.Character{}
 	err := char.ReadTLV8(&res)
-	require.NotNil(t, err)
-	require.NotNil(t, strings.Contains(err.Error(), "can't read value"))
+	if got := err; got == nil {
+		t.Fatalf("err = %v, want non-nil", got)
+	}
+	if !strings.Contains(err.Error(), "can't read value") {
+		t.Fatalf("strings.Contains(err.Error(), \"can't read value\") is false")
+	}
 }
 
 type testTLV8 struct {
@@ -27,33 +29,40 @@ type testTLV8 struct {
 }
 
 func (test testTLV8) run(t *testing.T) {
-	if test.actual == nil {
-		return
+	if test.actual == nil || test.expect == nil {
+		t.Fatal("missing test configuration")
 	}
 
 	src := &hap.Character{Value: test.value, Format: hap.FormatTLV8}
 	err := src.ReadTLV8(test.actual)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, test.expect, test.actual)
+	if want, got := test.expect, test.actual; !reflect.DeepEqual(got, want) {
+		t.Fatalf("test.actual = %v, want %v", got, want)
+	}
 
 	dst := &hap.Character{Format: hap.FormatTLV8}
 	err = dst.Write(test.actual)
-	require.Nil(t, err)
-
-	a, _ := base64.StdEncoding.DecodeString(test.value)
-	b, _ := base64.StdEncoding.DecodeString(dst.Value.(string))
-	t.Logf("%x\n", a)
-	t.Logf("%x\n", b)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if !test.noequal {
-		require.Equal(t, test.value, dst.Value)
+		if want, got := test.value, dst.Value; !reflect.DeepEqual(got, want) {
+			t.Fatalf("dst.Value = %v, want %v", got, want)
+		}
 	}
 
 	// the encoded value must still decode to the same structure
 	again := reflect.New(reflect.TypeOf(test.actual).Elem()).Interface()
-	require.Nil(t, dst.ReadTLV8(again))
-	require.Equal(t, test.expect, again)
+	if err := dst.ReadTLV8(again); err != nil {
+		t.Fatal(err)
+	}
+	if want, got := test.expect, again; !reflect.DeepEqual(got, want) {
+		t.Fatalf("again = %v, want %v", got, want)
+	}
 }
 
 func TestAqaraG3(t *testing.T) {
@@ -252,12 +261,35 @@ func TestScrypted(t *testing.T) {
 func TestHass(t *testing.T) {
 	tests := []testTLV8{
 		{
-			name:  "114",
-			value: "AdABAQACFQMBAAEBAAEBAQEBAgIBAAIBAQIBAgMMAQJAAQICtAADAg8AAwwBAkABAgLwAAMCDwADDAECQAECArQAAwIeAAMMAQJAAQIC8AADAh4AAwwBAuABAgIOAQMCHgADDAEC4AECAmgBAwIeAAMMAQKAAgICaAEDAh4AAwwBAoACAgLgAQMCHgADDAECAAQCAkACAwIeAAMMAQIABAICAAMDAh4AAwwBAgAFAgLQAgMCHgADDAECAAUCAsADAwIeAAMMAQKABwICOAQDAh4A",
+			name:    "114",
+			value:   "AdABAQACFQMBAAEBAAEBAQEBAgIBAAIBAQIBAgMMAQJAAQICtAADAg8AAwwBAkABAgLwAAMCDwADDAECQAECArQAAwIeAAMMAQJAAQIC8AADAh4AAwwBAuABAgIOAQMCHgADDAEC4AECAmgBAwIeAAMMAQKAAgICaAEDAh4AAwwBAoACAgLgAQMCHgADDAECAAQCAkACAwIeAAMMAQIABAICAAMDAh4AAwwBAgAFAgLQAgMCHgADDAECAAUCAsADAwIeAAMMAQKABwICOAQDAh4A",
+			actual:  &SupportedVideoStreamConfiguration{},
+			noequal: true,
+			expect: &SupportedVideoStreamConfiguration{
+				Codecs: []VideoCodecConfiguration{{
+					CodecType: VideoCodecTypeH264,
+					CodecParams: []VideoCodecParameters{{
+						ProfileID: []byte{0, 1, 2}, Level: []byte{0, 1, 2},
+					}},
+					VideoAttrs: []VideoCodecAttributes{
+						{320, 180, 15}, {320, 240, 15}, {320, 180, 30}, {320, 240, 30},
+						{480, 270, 30}, {480, 360, 30}, {640, 360, 30}, {640, 480, 30},
+						{1024, 576, 30}, {1024, 768, 30}, {1280, 720, 30}, {1280, 960, 30}, {1920, 1080, 30},
+					},
+				}},
+			},
 		},
 		{
-			name:  "115",
-			value: "AQ4BAQMCCQEBAQIBAAMBAgEOAQEDAgkBAQECAQADAQECAQA=",
+			name:    "115",
+			value:   "AQ4BAQMCCQEBAQIBAAMBAgEOAQEDAgkBAQECAQADAQECAQA=",
+			actual:  &SupportedAudioStreamConfiguration{},
+			noequal: true,
+			expect: &SupportedAudioStreamConfiguration{
+				Codecs: []AudioCodecConfiguration{
+					{CodecType: AudioCodecTypeOpus, CodecParams: []AudioCodecParameters{{Channels: 1, SampleRate: []byte{2}}}},
+					{CodecType: AudioCodecTypeOpus, CodecParams: []AudioCodecParameters{{Channels: 1, SampleRate: []byte{1}}}},
+				},
+			},
 		},
 	}
 	for _, test := range tests {

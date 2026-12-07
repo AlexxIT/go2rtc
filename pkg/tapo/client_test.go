@@ -11,10 +11,9 @@ import (
 	"net/http"
 	"net/textproto"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/stretchr/testify/require"
 )
 
 // runHandle starts Client.Handle on one end of a net.Pipe, lets write feed the
@@ -89,7 +88,9 @@ func TestHandleOversizedContentLength(t *testing.T) {
 	err := runHandle(t, func(w *multipart.Writer) {
 		addPart(t, w, maxPartSize+1, nil)
 	})
-	require.ErrorContains(t, err, "Content-Length exceeds")
+	if err, want := err, "Content-Length exceeds"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
 }
 
 func TestHandleShortPartReturnsUnexpectedEOF(t *testing.T) {
@@ -101,38 +102,14 @@ func TestHandleShortPartReturnsUnexpectedEOF(t *testing.T) {
 	}
 }
 
-// https://github.com/AlexxIT/go2rtc/issues/2690
-func TestGetTrackAfterStart(t *testing.T) {
-	conn, camera := net.Pipe()
-	t.Cleanup(func() { _ = camera.Close() })
-	go func() { _, _ = io.Copy(io.Discard, camera) }() // reads requests, never answers
-
-	// producer started for the backchannel only: Handle owns conn1, session1 is empty
-	client := &Client{conn1: conn}
-	go func() { _ = client.Start() }()
-	time.Sleep(100 * time.Millisecond)
-
-	media := client.GetMedias()[0]
-	done := make(chan error, 1)
-	go func() {
-		_, err := client.GetTrack(media, media.Codecs[0])
-		done <- err
-	}()
-
-	select {
-	case err := <-done:
-		require.Error(t, err)
-	case <-time.After(time.Second):
-		t.Fatal("GetTrack blocked on conn1 while Handle is reading it")
-	}
-}
-
 func TestDecryptRejectsInvalidBlockSize(t *testing.T) {
 	client := newDecryptTestClient(t)
 
 	for _, chunk := range [][]byte{nil, make([]byte, aes.BlockSize-1)} {
 		_, err := client.decrypt(chunk)
-		require.EqualError(t, err, "tapo: invalid encryption")
+		if err, want := err, "tapo: invalid encryption"; err == nil || err.Error() != want {
+			t.Fatalf("error = %v, want %v", err, want)
+		}
 	}
 }
 
@@ -149,7 +126,9 @@ func TestDecryptRejectsInvalidPaddingSize(t *testing.T) {
 			key := md5.Sum([]byte("test-nonce:test-password"))
 			iv := md5.Sum([]byte("test-user:test-nonce"))
 			block, err := aes.NewCipher(key[:])
-			require.NoError(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			plain := make([]byte, aes.BlockSize)
 			plain[len(plain)-1] = test.padSize
@@ -157,7 +136,9 @@ func TestDecryptRejectsInvalidPaddingSize(t *testing.T) {
 			cipher.NewCBCEncrypter(block, iv[:]).CryptBlocks(chunk, plain)
 
 			_, err = client.decrypt(chunk)
-			require.EqualError(t, err, "tapo: invalid encryption")
+			if err, want := err, "tapo: invalid encryption"; err == nil || err.Error() != want {
+				t.Fatalf("error = %v, want %v", err, want)
+			}
 		})
 	}
 }

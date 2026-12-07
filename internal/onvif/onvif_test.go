@@ -7,7 +7,6 @@ import (
 
 	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/onvif"
-	"github.com/stretchr/testify/require"
 )
 
 func TestMediaURIEscapesStreamName(t *testing.T) {
@@ -27,10 +26,18 @@ func TestMediaURIEscapesStreamName(t *testing.T) {
 	}
 
 	// Home Assistant names streams like camera_<percent-encoded unique id>
-	name := "camera_FD%3A53"
-	require.Equal(t, "rtsp://192.168.1.10:8554/camera_FD%253A53", request(onvif.MediaGetStreamUri, name))
-	require.Equal(t, "http://192.168.1.10:1984/api/frame.jpeg?src=camera_FD%253A53", request(onvif.MediaGetSnapshotUri, name))
-
-	require.Equal(t, "rtsp://192.168.1.10:8554/camera1", request(onvif.MediaGetStreamUri, "camera1"))
-	require.Equal(t, "http://192.168.1.10:1984/api/frame.jpeg?src=camera1", request(onvif.MediaGetSnapshotUri, "camera1"))
+	for _, tt := range []struct {
+		operation string
+		name      string
+		want      string
+	}{
+		{onvif.MediaGetStreamUri, "camera_FD%3A53", "rtsp://192.168.1.10:8554/camera_FD%253A53"},
+		{onvif.MediaGetSnapshotUri, "camera_FD%3A53", "http://192.168.1.10:1984/api/frame.jpeg?src=camera_FD%253A53"},
+		{onvif.MediaGetStreamUri, "camera1", "rtsp://192.168.1.10:8554/camera1"},
+		{onvif.MediaGetSnapshotUri, "camera1", "http://192.168.1.10:1984/api/frame.jpeg?src=camera1"},
+	} {
+		if got := request(tt.operation, tt.name); got != tt.want {
+			t.Errorf("%s(%q) = %q, want %q", tt.operation, tt.name, got, tt.want)
+		}
+	}
 }

@@ -2,11 +2,11 @@ package tuya
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/stretchr/testify/require"
 )
 
 type publishToken struct {
@@ -42,12 +42,20 @@ func TestPublishTimeoutAllowsNextAttempt(t *testing.T) {
 	client := &publishClient{tokens: []*publishToken{stalled, completed}}
 	conn := NewTuyaMqttClient("test-camera")
 	conn.client = client
-	require.NotPanics(t, func() {
-		require.ErrorContains(t, conn.SendCandidate("candidate:test"), "timeout")
-		require.NoError(t, conn.SendCandidate("candidate:retry"))
-	})
-	require.Positive(t, stalled.timeout)
-	require.LessOrEqual(t, stalled.timeout, 30*time.Second)
+	{
+		if err, want := conn.SendCandidate("candidate:test"), "timeout"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %v, want %v", err, want)
+		}
+		if err := conn.SendCandidate("candidate:retry"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := stalled.timeout; got <= 0 {
+		t.Fatalf("stalled.timeout = %v, want > %v", got, 0)
+	}
+	if got := stalled.timeout; got > 30*time.Second {
+		t.Fatalf("stalled.timeout = %v, want <= %v", got, 30*time.Second)
+	}
 }
 
 func TestPublishReturnsBrokerError(t *testing.T) {
@@ -55,14 +63,20 @@ func TestPublishReturnsBrokerError(t *testing.T) {
 	token := &publishToken{complete: true, err: brokerErr}
 	conn := NewTuyaMqttClient("test-camera")
 	conn.client = &publishClient{tokens: []*publishToken{token}}
-	require.ErrorIs(t, conn.SendCandidate("candidate:test"), brokerErr)
+	if err, want := conn.SendCandidate("candidate:test"), brokerErr; !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
 }
 
 func TestStopDisconnectsAfterPublishTimeout(t *testing.T) {
 	client := &publishClient{tokens: []*publishToken{{}}}
 	conn := NewTuyaMqttClient("test-camera")
 	conn.client = client
-	require.NotPanics(t, conn.Stop)
-	require.True(t, client.disconnected)
-	require.True(t, conn.closed)
+	conn.Stop()
+	if !(client.disconnected) {
+		t.Fatalf("client.disconnected = false, want true")
+	}
+	if !(conn.closed) {
+		t.Fatalf("conn.closed = false, want true")
+	}
 }

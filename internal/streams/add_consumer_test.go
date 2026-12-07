@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
 type testProducer struct {
@@ -47,7 +46,7 @@ func TestAddConsumerProducerAddedConcurrently(t *testing.T) {
 		{Kind: core.KindAudio, Direction: core.DirectionSendonly},
 	}
 
-	require.NotPanics(t, func() {
-		require.Error(t, stream.AddConsumer(cons))
-	})
+	if err := stream.AddConsumer(cons); err == nil {
+		t.Fatal("AddConsumer succeeded without a matching producer")
+	}
 }

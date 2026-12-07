@@ -1,9 +1,8 @@
 package shell
 
 import (
+	"slices"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestQuoteSplit(t *testing.T) {
@@ -11,8 +10,12 @@ func TestQuoteSplit(t *testing.T) {
 python "-c" 'import time
 print("time", time.time())'
 `
-	require.Equal(t, []string{"python", "-c", "import time\nprint(\"time\", time.time())"}, QuoteSplit(s))
+	if want, got := []string{"python", "-c", "import time\nprint(\"time\", time.time())"}, QuoteSplit(s); !slices.Equal(got, want) {
+		t.Fatalf("QuoteSplit(s) = %v, want %v", got, want)
+	}
 
 	s = `ffmpeg -i "video=FaceTime HD Camera" -i "DeckLink SDI (2)"`
-	require.Equal(t, []string{"ffmpeg", "-i", `video=FaceTime HD Camera`, "-i", "DeckLink SDI (2)"}, QuoteSplit(s))
+	if want, got := []string{"ffmpeg", "-i", `video=FaceTime HD Camera`, "-i", "DeckLink SDI (2)"}, QuoteSplit(s); !slices.Equal(got, want) {
+		t.Fatalf("QuoteSplit(s) = %v, want %v", got, want)
+	}
 }

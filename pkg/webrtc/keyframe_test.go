@@ -2,6 +2,7 @@ package webrtc
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"sync/atomic"
 	"testing"
@@ -11,7 +12,6 @@ import (
 	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 // TestKeyframeRequest - the browser asks for a keyframe with PLI and FIR, the
@@ -20,17 +20,23 @@ func TestKeyframeRequest(t *testing.T) {
 	t.Parallel()
 
 	api, err := NewAPI()
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	conn := NewConn(pc)
 	conn.Mode = core.ModePassiveConsumer
 	defer conn.Close()
 
 	browser, err := webrtc.NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer browser.Close()
 
 	connected := make(chan struct{})
@@ -44,18 +50,26 @@ func TestKeyframeRequest(t *testing.T) {
 		_, err = browser.AddTransceiverFromKind(
 			webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly},
 		)
-		require.Nil(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	require.Nil(t, conn.SetOffer(createOffer(t, browser)))
+	if err := conn.SetOffer(createOffer(t, browser)); err != nil {
+		t.Fatal(err)
+	}
 
 	// one camera per track
 	requests := map[string]chan struct{}{}
 	for _, mid := range []string{"0", "1"} {
 		media := conn.getMedia(mid, core.DirectionSendonly)
-		require.NotNil(t, media)
+		if got := media; got == nil {
+			t.Fatalf("media = %v, want non-nil", got)
+		}
 		codec := getCodec(media, core.CodecH264)
-		require.NotNil(t, codec)
+		if got := codec; got == nil {
+			t.Fatalf("codec = %v, want non-nil", got)
+		}
 
 		camera := core.NewReceiver(
 			&core.Media{Kind: core.KindVideo, Direction: core.DirectionRecvonly},
@@ -63,14 +77,20 @@ func TestKeyframeRequest(t *testing.T) {
 		)
 		ch := make(chan struct{}, 100)
 		camera.OnKeyframe(func() { ch <- struct{}{} })
-		require.Nil(t, conn.AddTrack(media, codec, camera))
+		if err := conn.AddTrack(media, codec, camera); err != nil {
+			t.Fatal(err)
+		}
 
 		requests[mid] = ch
 	}
 
 	answer, err := conn.GetCompleteAnswer(nil, nil)
-	require.Nil(t, err)
-	require.Nil(t, browser.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := browser.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
 
 	// no media is needed, the browser sends RTCP for the negotiated SSRC
 	select {
@@ -81,19 +101,32 @@ func TestKeyframeRequest(t *testing.T) {
 	ssrc := map[string]uint32{}
 	for mid := range requests {
 		track := conn.GetSenderTrack(mid)
-		require.Eventually(t, func() bool {
-			track.mu.Lock()
-			defer track.mu.Unlock()
-			ssrc[mid] = track.ssrc
-			return track.ssrc != 0
-		}, 5*time.Second, 10*time.Millisecond)
+		{
+			check := func() bool {
+				track.mu.Lock()
+				defer track.mu.Unlock()
+				ssrc[mid] = track.ssrc
+				return track.ssrc != 0
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for !check() {
+				if !time.Now().Before(deadline) {
+					t.Fatalf("condition not met within %v", 5*time.Second)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
 	}
 
 	// RTCP is not retransmitted, so send until the camera is asked
 	request := func(mid string, pkt rtcp.Packet) {
 		for n := 0; ; n++ {
-			require.Less(t, n, 100, "no keyframe request for %T", pkt)
-			require.Nil(t, browser.WriteRTCP([]rtcp.Packet{pkt}))
+			if got := n; got >= 100 {
+				t.Fatalf("n = %v, want < %v; %s", got, 100, fmt.Sprintf("no keyframe request for %T", pkt))
+			}
+			if err := browser.WriteRTCP([]rtcp.Packet{pkt}); err != nil {
+				t.Fatal(err)
+			}
 
 			select {
 			case <-requests[mid]:
@@ -105,7 +138,9 @@ func TestKeyframeRequest(t *testing.T) {
 
 	request("0", &rtcp.PictureLossIndication{MediaSSRC: ssrc["0"]})
 	time.Sleep(50 * time.Millisecond)
-	require.Empty(t, requests["1"], "PLI for track 0 asked the camera of track 1")
+	if got := len(requests["1"]); got != 0 {
+		t.Fatalf("len(requests[\"1\"]) = %v, want %v; %v", got, 0, "PLI for track 0 asked the camera of track 1")
+	}
 
 	request("1", &rtcp.FullIntraRequest{FIR: []rtcp.FIREntry{{SSRC: ssrc["1"]}}})
 }
@@ -133,7 +168,9 @@ func (s *scriptedRTCP) BindRTCPReader(inner interceptor.RTCPReader) interceptor.
 // sender, the factories wrap the RTCP reader of the sender in this order
 func newRTCPSender(t *testing.T, track webrtc.TrackLocal, factories ...interceptor.Factory) (*webrtc.RTPSender, *webrtc.PeerConnection) {
 	m := &webrtc.MediaEngine{}
-	require.Nil(t, m.RegisterDefaultCodecs())
+	if err := m.RegisterDefaultCodecs(); err != nil {
+		t.Fatal(err)
+	}
 	registry := &interceptor.Registry{}
 	for _, f := range factories {
 		registry.Add(f)
@@ -143,22 +180,36 @@ func newRTCPSender(t *testing.T, track webrtc.TrackLocal, factories ...intercept
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 
 	pc, err := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(registry), webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = pc.Close() })
 	tr, err := pc.AddTransceiverFromTrack(track, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	remote, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = remote.Close() })
 
-	require.Nil(t, remote.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: createOffer(t, pc)}))
+	if err := remote.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: createOffer(t, pc)}); err != nil {
+		t.Fatal(err)
+	}
 	answer, err := remote.CreateAnswer(nil)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gathered := webrtc.GatheringCompletePromise(remote)
-	require.Nil(t, remote.SetLocalDescription(answer))
+	if err := remote.SetLocalDescription(answer); err != nil {
+		t.Fatal(err)
+	}
 	<-gathered
-	require.Nil(t, pc.SetRemoteDescription(*remote.LocalDescription()))
+	if err := pc.SetRemoteDescription(*remote.LocalDescription()); err != nil {
+		t.Fatal(err)
+	}
 	return tr.Sender(), pc
 }
 
@@ -175,7 +226,9 @@ func readUntilClose(t *testing.T, sender *webrtc.RTPSender, pc *webrtc.PeerConne
 	case <-time.After(10 * time.Second):
 		t.Fatal("RTCP script not read")
 	}
-	require.Nil(t, pc.Close())
+	if err := pc.Close(); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
@@ -192,14 +245,18 @@ func requireKeyframeCalls(t *testing.T, calls <-chan struct{}, count int) {
 			t.Fatal("keyframe handler was not called")
 		}
 	}
-	require.Empty(t, calls)
+	if got := len(calls); got != 0 {
+		t.Fatalf("len(calls) = %v, want %v", got, 0)
+	}
 }
 
 // rtcpReads replays errs (nil = PLI packet), then closes drained and passes
 // the reads to the connection
 func rtcpReads(t *testing.T, errs ...error) (rtcpScript, *[]error, <-chan struct{}) {
 	pli, err := rtcp.Marshal([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: 1}})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	drained := make(chan struct{})
 	read := func(b []byte, a interceptor.Attributes, inner interceptor.RTCPReader) (int, interceptor.Attributes, error) {
@@ -230,7 +287,9 @@ func TestReadRTCPSkipsBrokenPackets(t *testing.T) {
 	sender, pc := newRTCPSender(t, newKeyframeTrack(func() { calls <- struct{}{} }), read)
 	readUntilClose(t, sender, pc, drained)
 	requireKeyframeCalls(t, calls, 1)
-	require.Empty(t, *left)
+	if got := len(*left); got != 0 {
+		t.Fatalf("len(*left) = %v, want %v", got, 0)
+	}
 }
 
 // TestReadRTCPWithoutHandler - the NACK responder needs the reads, so the loop
@@ -239,10 +298,14 @@ func TestReadRTCPWithoutHandler(t *testing.T) {
 	read, left, drained := rtcpReads(t, nil, nil, errors.New("broken packet"), nil)
 
 	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "video", "go2rtc")
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sender, pc := newRTCPSender(t, track, read)
 	readUntilClose(t, sender, pc, drained)
-	require.Empty(t, *left)
+	if got := len(*left); got != 0 {
+		t.Fatalf("len(*left) = %v, want %v", got, 0)
+	}
 }
 
 // newKeyframeTrack returns a track whose source calls handler on a keyframe request
@@ -261,7 +324,9 @@ func newKeyframeTrack(handler func()) *Track {
 // (ex. AddTrack of a backchannel after the connection)
 func TestReadRTCPLateSender(t *testing.T) {
 	pli, err := rtcp.Marshal([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: 1}})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	packets := make(chan []byte)
 	drained := make(chan struct{})
@@ -290,8 +355,16 @@ func TestReadRTCPLateSender(t *testing.T) {
 	}()
 	readUntilClose(t, sender, pc, drained)
 
-	require.Eventually(t, func() bool { return calls.Load() > 0 }, 5*time.Second, 10*time.Millisecond,
-		"late sender got no keyframe request")
+	{
+		check := func() bool { return calls.Load() > 0 }
+		deadline := time.Now().Add(5 * time.Second)
+		for !check() {
+			if !time.Now().Before(deadline) {
+				t.Fatalf("condition not met within %v; %v", 5*time.Second, "late sender got no keyframe request")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 }
 
 // TestReadRTCPStopsAfterTooManyErrors - a reader that only fails ends the loop
@@ -303,7 +376,9 @@ func TestReadRTCPStopsAfterTooManyErrors(t *testing.T) {
 	}
 	sender, _ := newRTCPSender(t, NewTrack("video"), rtcpScript(read))
 	readRTCP(sender)
-	require.Equal(t, maxRTCPReadErrors, reads)
+	if got := reads; got != maxRTCPReadErrors {
+		t.Fatalf("reads = %v, want %v", got, maxRTCPReadErrors)
+	}
 }
 
 // TestReadRTCPResetsErrorsAfterRead - only failed reads in a row end the loop,
@@ -322,7 +397,9 @@ func TestReadRTCPResetsErrorsAfterRead(t *testing.T) {
 	sender, _ := newRTCPSender(t, newKeyframeTrack(func() { calls <- struct{}{} }), read)
 	readRTCP(sender)
 	requireKeyframeCalls(t, calls, 2)
-	require.Empty(t, *left)
+	if got := len(*left); got != 0 {
+		t.Fatalf("len(*left) = %v, want %v", got, 0)
+	}
 }
 
 // TestReadRTCPAfterNackLimiter - the limiter empties a NACK (foreign SSRC), a
@@ -332,7 +409,9 @@ func TestReadRTCPAfterNackLimiter(t *testing.T) {
 		&rtcp.TransportLayerNack{SenderSSRC: 1, MediaSSRC: 0xdeadbeef, Nacks: []rtcp.NackPair{{PacketID: 7}}},
 		&rtcp.PictureLossIndication{SenderSSRC: 1, MediaSSRC: 0x1234},
 	})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	drained := make(chan struct{})
 	var reads int

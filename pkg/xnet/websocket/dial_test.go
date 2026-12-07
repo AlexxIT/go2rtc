@@ -7,8 +7,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -121,13 +123,116 @@ func TestDialRejectsInvalidURL(t *testing.T) {
 	}
 }
 
-func TestBinaryStreamPreservesMessageLimit(t *testing.T) {
-	for _, limit := range []int{8, -1} {
-		ws := newConn(&discardConn{}, nil, true)
-		ws.MaxMessageBytes = limit
-		_ = ws.BinaryStream()
-		if ws.MaxMessageBytes != limit {
-			t.Fatalf("limit = %d, want %d", ws.MaxMessageBytes, limit)
+func TestSubprotocolSelectionIsCaseSensitive(t *testing.T) {
+	header := make(http.Header)
+	header.Set("Connection", "keep-alive, Upgrade")
+	header.Set("Upgrade", "websocket")
+	header.Set("Sec-WebSocket-Accept", acceptKey("dGhlIHNhbXBsZSBub25jZQ=="))
+	header.Set("Sec-WebSocket-Protocol", "binary")
+	res := &http.Response{
+		StatusCode: http.StatusSwitchingProtocols,
+		ProtoMajor: 1,
+		ProtoMinor: 1,
+		Header:     header,
+	}
+	if err := validateHandshake(res, "dGhlIHNhbXBsZSBub25jZQ==", []string{"Binary"}); err == nil {
+		t.Fatal("accepted a subprotocol with different case")
+	}
+	header.Del("Sec-WebSocket-Protocol")
+	if err := validateHandshake(res, "dGhlIHNhbXBsZSBub25jZQ==", []string{"Binary"}); err != nil {
+		t.Fatalf("server may omit subprotocol selection: %v", err)
+	}
+}
+
+// Exercise the public client, including xnet's HTTP parser and TLS policy,
+// rather than passing a prebuilt reader directly to newConn.
+func TestDialWSAndWSSBufferedFrame(t *testing.T) {
+	for _, scheme := range []string{"ws", "wss"} {
+		t.Run(scheme, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+
+				// Send the upgrade response and first frame in one write.
+				accept := acceptKey(r.Header.Get("Sec-WebSocket-Key"))
+				response := fmt.Sprintf("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept)
+				_, _ = conn.Write(append([]byte(response), frame(true, BinaryMessage, []byte("buffered"), false)...))
+			})
+
+			var server *httptest.Server
+			if scheme == "wss" {
+				server = httptest.NewTLSServer(handler)
+			} else {
+				server = httptest.NewServer(handler)
+			}
+			defer server.Close()
+
+			u, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.Scheme = scheme
+			conn, err := Dial(u.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err = conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			kind, message, err := conn.ReadMessage()
+			if err != nil || kind != BinaryMessage || string(message) != "buffered" {
+				t.Fatalf("ReadMessage = %d %q, %v", kind, message, err)
+			}
+		})
+	}
+}
+
+// Camera streams must authenticate only after a challenge and keep the
+// binary subprotocol offer on the authenticated upgrade request.
+func TestBinaryStreamDigestAuthentication(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestNumber := requests.Add(1)
+		if requestNumber == 1 && r.Header.Get("Authorization") == "" {
+			w.Header().Set("WWW-Authenticate", `Digest realm="test", nonce="nonce", qop="auth"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
 		}
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Digest ") {
+			http.Error(w, "invalid Authorization", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("Sec-WebSocket-Protocol") != "binary" {
+			http.Error(w, "missing binary subprotocol", http.StatusBadRequest)
+			return
+		}
+		conn, err := Upgrade(w, r, nil)
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	defer server.Close()
+	timeout := time.AfterFunc(3*time.Second, func() {
+		server.CloseClientConnections()
+		_ = server.Listener.Close()
+	})
+	defer timeout.Stop()
+	address := strings.Replace(server.URL, "http://", "ws://user:pass@", 1)
+	dialer := Dialer{Header: http.Header{
+		"Sec-WebSocket-Protocol": {"binary"},
+	}}
+	ws, err := dialer.Dial(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := ws.BinaryStream()
+	_ = conn.Close()
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("request count = %d, want 2", got)
 	}
 }

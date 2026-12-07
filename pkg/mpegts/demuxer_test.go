@@ -2,10 +2,9 @@ package mpegts
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestDemuxerReadsLatePMT(t *testing.T) {
@@ -14,8 +13,12 @@ func TestDemuxerReadsLatePMT(t *testing.T) {
 	d := NewDemuxer()
 
 	pkt, err := d.ReadPacket(bytes.NewReader(append(pat, firstPMT...)))
-	require.NoError(t, err)
-	require.Equal(t, []byte{StreamTypeH264}, pkt.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, got := []byte{StreamTypeH264}, pkt.Payload; !bytes.Equal(got, want) {
+		t.Fatalf("pkt.Payload = %x, want %x", got, want)
+	}
 
 	latePMT := testPMTPacket(
 		testStream{pid: 0x100, streamType: StreamTypeH264},
@@ -23,18 +26,34 @@ func TestDemuxerReadsLatePMT(t *testing.T) {
 		testStream{pid: 0x91, streamType: StreamTypePCMUTapo},
 	)
 	_, err = d.ReadPacket(bytes.NewReader(latePMT))
-	require.ErrorIs(t, err, io.EOF)
-	require.Contains(t, d.pes, uint16(0x91))
-	require.Contains(t, d.pes, uint16(0x101))
-	require.Equal(t, byte(StreamTypeH264), d.pes[0x101].StreamType)
-	require.Equal(t, byte(StreamTypePCMUTapo), d.pes[0x91].StreamType)
+	if err, want := err, io.EOF; !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+	if _, ok := d.pes[uint16(0x91)]; !ok {
+		t.Fatalf("d.pes must contain key uint16(0x91)")
+	}
+	if _, ok := d.pes[uint16(0x101)]; !ok {
+		t.Fatalf("d.pes must contain key uint16(0x101)")
+	}
+	if got := d.pes[0x101].StreamType; got != byte(StreamTypeH264) {
+		t.Fatalf("d.pes[0x101].StreamType = %v, want %v", got, byte(StreamTypeH264))
+	}
+	if got := d.pes[0x91].StreamType; got != byte(StreamTypePCMUTapo) {
+		t.Fatalf("d.pes[0x91].StreamType = %v, want %v", got, byte(StreamTypePCMUTapo))
+	}
 
 	audioPES := []byte{0, 0, 1, 0xC0, 0, 0, 0x80, 0, 0, 0x11, 0x22}
 	audio := testTSPacket(0x91, true, audioPES)
 	pkt, err = d.ReadPacket(bytes.NewReader(append(audio, audio...)))
-	require.NoError(t, err)
-	require.Equal(t, byte(StreamTypePCMUTapo), pkt.PayloadType)
-	require.Equal(t, []byte{0x11, 0x22}, pkt.Payload[:2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pkt.PayloadType; got != byte(StreamTypePCMUTapo) {
+		t.Fatalf("pkt.PayloadType = %v, want %v", got, byte(StreamTypePCMUTapo))
+	}
+	if want, got := []byte{0x11, 0x22}, pkt.Payload[:2]; !bytes.Equal(got, want) {
+		t.Fatalf("pkt.Payload[:2] = %x, want %x", got, want)
+	}
 }
 
 func TestDemuxerReadsEveryPATProgram(t *testing.T) {
@@ -43,14 +62,24 @@ func TestDemuxerReadsEveryPATProgram(t *testing.T) {
 	firstPMT := testPMTPacketAt(0x1000, testStream{pid: 0x100, streamType: StreamTypeH264})
 
 	pkt, err := d.ReadPacket(bytes.NewReader(append(pat, firstPMT...)))
-	require.NoError(t, err)
-	require.Equal(t, []byte{StreamTypeH264}, pkt.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, got := []byte{StreamTypeH264}, pkt.Payload; !bytes.Equal(got, want) {
+		t.Fatalf("pkt.Payload = %x, want %x", got, want)
+	}
 
 	secondPMT := testPMTPacketAt(0x1001, testStream{pid: 0x101, streamType: StreamTypeAAC})
 	_, err = d.ReadPacket(bytes.NewReader(secondPMT))
-	require.ErrorIs(t, err, io.EOF)
-	require.Contains(t, d.pes, uint16(0x101))
-	require.Equal(t, byte(StreamTypeAAC), d.pes[0x101].StreamType)
+	if err, want := err, io.EOF; !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+	if _, ok := d.pes[uint16(0x101)]; !ok {
+		t.Fatalf("d.pes must contain key uint16(0x101)")
+	}
+	if got := d.pes[0x101].StreamType; got != byte(StreamTypeAAC) {
+		t.Fatalf("d.pes[0x101].StreamType = %v, want %v", got, byte(StreamTypeAAC))
+	}
 }
 
 func TestDemuxerMalformedPSINoPanic(t *testing.T) {
@@ -84,16 +113,22 @@ func TestDemuxerMalformedPSINoPanic(t *testing.T) {
 		t.Run(tt.name+" before first PMT", func(t *testing.T) {
 			input := append(append([]byte{}, validPAT...), tt.packet...)
 			_, err := NewDemuxer().ReadPacket(bytes.NewReader(input))
-			require.ErrorIs(t, err, io.EOF)
+			if err, want := err, io.EOF; !errors.Is(err, want) {
+				t.Fatalf("error = %v, want %v", err, want)
+			}
 		})
 
 		t.Run(tt.name+" after first PMT", func(t *testing.T) {
 			d := NewDemuxer()
 			_, err := d.ReadPacket(bytes.NewReader(append(append([]byte{}, validPAT...), validPMT...)))
-			require.NoError(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			_, err = d.ReadPacket(bytes.NewReader(tt.packet))
-			require.ErrorIs(t, err, io.EOF)
+			if err, want := err, io.EOF; !errors.Is(err, want) {
+				t.Fatalf("error = %v, want %v", err, want)
+			}
 		})
 	}
 }
@@ -152,4 +187,54 @@ func testTSPacket(pid uint16, start bool, payload []byte) []byte {
 	packet[3] = 0x10 // payload only
 	copy(packet[4:], payload)
 	return packet
+}
+
+func TestPESHeaderBounds(t *testing.T) {
+	for _, b := range [][]byte{
+		{0, 0, 1},                                           // short fixed header
+		{0, 0, 1, 0xc0, 0, 0, 0x80, 0, 255},                 // header past packet
+		{0, 0, 1, 0xc0, 0, 0, 0x80, 0x80, 0},                // missing PTS bytes
+		{0, 0, 1, 0xc0, 0, 0, 0x80, 0xc0, 5, 0, 0, 0, 0, 0}, // missing DTS bytes
+		{0, 0, 1, 0xc0, 0, 1, 0x80, 0, 0},                   // underflow in PES length
+	} {
+		d := NewDemuxer()
+		d.reset()
+		d.pos = byte(PacketSize - len(b))
+		copy(d.buf[d.pos:], b)
+		pes := &PES{StreamType: StreamTypePCMUTapo}
+		d.pes = map[uint16]*PES{1: pes}
+		if d.readPES(1, true) != nil || len(pes.Payload) != 0 {
+			t.Fatalf("invalid PES accepted: %x", b)
+		}
+	}
+}
+
+func TestInvalidAACPacketDropped(t *testing.T) {
+	p := &PES{StreamType: StreamTypeAAC, Payload: []byte{0xff, 0xf1, 0x50, 0x80, 0, 0x1f, 0xfc, 1}}
+	if p.GetPacket() != nil || p.Payload != nil {
+		t.Fatal("invalid AAC PES retained")
+	}
+}
+
+func FuzzReadPacket(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(testPATPacket())
+	f.Add(append(testPATPacket(), testPMTPacket(testStream{pid: 0x100, streamType: StreamTypeH264})...))
+	f.Add(testTSPacket(0, true, []byte{0xff}))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		d := NewDemuxer()
+		r := bytes.NewReader(data)
+		for range 100 {
+			pkt, err := d.ReadPacket(r)
+			if err != nil {
+				return
+			}
+			if pkt == nil {
+				t.Fatal("ReadPacket returned nil without an error")
+			}
+		}
+	})
 }

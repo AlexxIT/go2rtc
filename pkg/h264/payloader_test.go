@@ -3,8 +3,6 @@ package h264
 import (
 	"encoding/binary"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestEmitNalusAVCCOverflow(t *testing.T) {
@@ -13,9 +11,7 @@ func TestEmitNalusAVCCOverflow(t *testing.T) {
 	nals := make([]byte, 8)
 	binary.BigEndian.PutUint32(nals, 0xFFFFFFFE)
 
-	require.NotPanics(t, func() {
-		EmitNalus(nals, true, func(b []byte) {
-			t.Fatalf("unexpected emit for corrupt AVCC length: %x", b)
-		})
+	EmitNalus(nals, true, func(b []byte) {
+		t.Fatalf("unexpected emit for corrupt AVCC length: %x", b)
 	})
 }
