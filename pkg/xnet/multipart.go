@@ -2,35 +2,36 @@ package xnet
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
 	"net/textproto"
-	"strings"
 )
 
-// Allow large, high-resolution JPEG frames while bounding each part's allocation.
+// Limit the allocation for each media part.
 const maxPartSize = 32 << 20 // 32 MiB
 
+// ReadMultipart reads one part of a multipart stream with a positive Content-Length.
+// It accepts any boundary line beginning with "--", including duplicate boundaries
+// sent by some cameras. A boundary line must fit in rd's buffer.
 func ReadMultipart(rd *bufio.Reader) (http.Header, []byte, error) {
-	// RFC 2046 section 5.1.1 defines multipart boundaries. These camera streams
-	// also provide Content-Length for each part, which this reader uses for framing.
 	for {
 		// search next boundary and skip empty lines
-		s, err := rd.ReadString('\n')
+		s, err := rd.ReadSlice('\n')
 		if err != nil {
 			return nil, nil, err
 		}
 
-		if s == "\r\n" {
+		if string(s) == "\r\n" {
 			continue
 		}
 
-		if !strings.HasPrefix(s, "--") {
-			return nil, nil, errors.New("multipart: wrong boundary: " + s)
+		if !bytes.HasPrefix(s, []byte("--")) {
+			return nil, nil, errors.New("multipart: wrong boundary: " + string(s))
 		}
 
-		// Foscam G2 has a awful implementation of MJPEG
+		// Foscam G2 sends duplicate boundaries.
 		// https://github.com/AlexxIT/go2rtc/issues/1258
 		if b, _ := rd.Peek(2); string(b) == "--" {
 			continue
