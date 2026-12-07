@@ -280,3 +280,21 @@ func TestAuthStartUnsupportedFlag(t *testing.T) {
 
 	require.EqualError(t, err, "xiaomi: unsupported verify flag: 16")
 }
+
+func TestRequestUnauthorized(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			c := NewCloud("xiaomiio")
+			c.client.Transport = authTestTransport(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+			_, err := c.Request("https://account.xiaomi.com", "/test", "{}", nil)
+			require.Error(t, err)
+			if status == http.StatusUnauthorized {
+				require.ErrorIs(t, err, ErrUnauthorized)
+				require.Contains(t, err.Error(), "401 Unauthorized")
+			} else {
+				require.NotErrorIs(t, err, ErrUnauthorized)
+				require.EqualError(t, err, fmt.Sprintf("%d %s", status, http.StatusText(status)))
+			}
+		})
+	}
+}
