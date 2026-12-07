@@ -279,7 +279,7 @@ func TestParseArgsHwVaapi(t *testing.T) {
 	}
 }
 
-func _TestParseArgsHwV4l2m2m(t *testing.T) {
+func TestParseArgsHwV4l2m2m(t *testing.T) {
 	// [HTTP-MJPEG] video will be transcoded to H264
 	args := parseArgs("http:///example.com#video=h264#hardware=v4l2m2m")
 	if got, want := args.String(), `ffmpeg -hide_banner -fflags nobuffer -flags low_delay -i http:///example.com -c:v h264_v4l2m2m -g 50 -bf 0 -an -f nut -write_index 0 -`; got != want {

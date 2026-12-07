@@ -30,8 +30,8 @@ type testTLV8 struct {
 }
 
 func (test testTLV8) run(t *testing.T) {
-	if test.actual == nil {
-		return
+	if test.actual == nil || test.expect == nil {
+		t.Fatal("missing test configuration")
 	}
 
 	src := &hap.Character{Value: test.value, Format: hap.FormatTLV8}
@@ -267,12 +267,35 @@ func TestScrypted(t *testing.T) {
 func TestHass(t *testing.T) {
 	tests := []testTLV8{
 		{
-			name:  "114",
-			value: "AdABAQACFQMBAAEBAAEBAQEBAgIBAAIBAQIBAgMMAQJAAQICtAADAg8AAwwBAkABAgLwAAMCDwADDAECQAECArQAAwIeAAMMAQJAAQIC8AADAh4AAwwBAuABAgIOAQMCHgADDAEC4AECAmgBAwIeAAMMAQKAAgICaAEDAh4AAwwBAoACAgLgAQMCHgADDAECAAQCAkACAwIeAAMMAQIABAICAAMDAh4AAwwBAgAFAgLQAgMCHgADDAECAAUCAsADAwIeAAMMAQKABwICOAQDAh4A",
+			name:    "114",
+			value:   "AdABAQACFQMBAAEBAAEBAQEBAgIBAAIBAQIBAgMMAQJAAQICtAADAg8AAwwBAkABAgLwAAMCDwADDAECQAECArQAAwIeAAMMAQJAAQIC8AADAh4AAwwBAuABAgIOAQMCHgADDAEC4AECAmgBAwIeAAMMAQKAAgICaAEDAh4AAwwBAoACAgLgAQMCHgADDAECAAQCAkACAwIeAAMMAQIABAICAAMDAh4AAwwBAgAFAgLQAgMCHgADDAECAAUCAsADAwIeAAMMAQKABwICOAQDAh4A",
+			actual:  &SupportedVideoStreamConfiguration{},
+			noequal: true,
+			expect: &SupportedVideoStreamConfiguration{
+				Codecs: []VideoCodecConfiguration{{
+					CodecType: VideoCodecTypeH264,
+					CodecParams: []VideoCodecParameters{{
+						ProfileID: []byte{0, 1, 2}, Level: []byte{0, 1, 2},
+					}},
+					VideoAttrs: []VideoCodecAttributes{
+						{320, 180, 15}, {320, 240, 15}, {320, 180, 30}, {320, 240, 30},
+						{480, 270, 30}, {480, 360, 30}, {640, 360, 30}, {640, 480, 30},
+						{1024, 576, 30}, {1024, 768, 30}, {1280, 720, 30}, {1280, 960, 30}, {1920, 1080, 30},
+					},
+				}},
+			},
 		},
 		{
-			name:  "115",
-			value: "AQ4BAQMCCQEBAQIBAAMBAgEOAQEDAgkBAQECAQADAQECAQA=",
+			name:    "115",
+			value:   "AQ4BAQMCCQEBAQIBAAMBAgEOAQEDAgkBAQECAQADAQECAQA=",
+			actual:  &SupportedAudioStreamConfiguration{},
+			noequal: true,
+			expect: &SupportedAudioStreamConfiguration{
+				Codecs: []AudioCodecConfiguration{
+					{CodecType: AudioCodecTypeOpus, CodecParams: []AudioCodecParameters{{Channels: 1, SampleRate: []byte{2}}}},
+					{CodecType: AudioCodecTypeOpus, CodecParams: []AudioCodecParameters{{Channels: 1, SampleRate: []byte{1}}}},
+				},
+			},
 		},
 	}
 	for _, test := range tests {

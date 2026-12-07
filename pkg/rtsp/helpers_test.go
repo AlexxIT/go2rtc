@@ -11,7 +11,7 @@ func TestURLParse(t *testing.T) {
 	base := "rtsp://::ffff:192.168.1.123/onvif/profile.1/"
 	u, err := urlParse(base)
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := u.Host; got != "192.168.1.123" {
 		t.Errorf("u.Host = %q, want %q", got, "192.168.1.123")
@@ -21,7 +21,7 @@ func TestURLParse(t *testing.T) {
 	base = "rtsp://rtsp://turret2-cam.lan:554/stream1/"
 	u, err = urlParse(base)
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := u.Host; got != "turret2-cam.lan:554" {
 		t.Errorf("u.Host = %q, want %q", got, "turret2-cam.lan:554")
@@ -31,7 +31,7 @@ func TestURLParse(t *testing.T) {
 	base = "192.168.253.220:1935/"
 	u, err = urlParse(base)
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := u.Host; got != "192.168.253.220:1935" {
 		t.Errorf("u.Host = %q, want %q", got, "192.168.253.220:1935")
@@ -68,10 +68,10 @@ a=control:track1
 `
 	medias, err := UnmarshalSDP([]byte(s))
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := medias; got == nil {
-		t.Errorf("medias = %v, want non-nil", got)
+		t.Fatalf("medias = %v, want non-nil", got)
 	}
 }
 
@@ -93,10 +93,13 @@ a=fmtp:96 packetization-mode=1;profile-level-id=64001F;sprop-parameter-sets=Z0IA
 `
 	medias, err := UnmarshalSDP([]byte(s))
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := medias; got == nil {
-		t.Errorf("medias = %v, want non-nil", got)
+		t.Fatalf("medias = %v, want non-nil", got)
+	}
+	if len(medias) == 0 || len(medias[0].Codecs) == 0 {
+		t.Fatal("missing media or codec")
 	}
 	if got := medias[0].Codecs[0].FmtpLine; got == "" {
 		t.Errorf("medias[0].Codecs[0].FmtpLine = %q, want different from %q", got, "")
@@ -134,10 +137,10 @@ a=rtpmap:8 PCMA/8000
 a=sendonly`
 	medias, err := UnmarshalSDP([]byte(s))
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := len(medias); got != 3 {
-		t.Errorf("len(medias) = %v, want %v", got, 3)
+		t.Fatalf("len(medias) = %v, want %v", got, 3)
 	}
 }
 
@@ -162,10 +165,10 @@ a=control:track3
 `
 	medias, err := UnmarshalSDP([]byte(s))
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := len(medias); got != 3 {
-		t.Errorf("len(medias) = %v, want %v", got, 3)
+		t.Fatalf("len(medias) = %v, want %v", got, 3)
 	}
 }
 
@@ -191,10 +194,10 @@ a=control:trackID=2
 `
 	medias, err := UnmarshalSDP([]byte(s))
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := len(medias); got != 2 {
-		t.Errorf("len(medias) = %v, want %v", got, 2)
+		t.Fatalf("len(medias) = %v, want %v", got, 2)
 	}
 	if got := medias[0].Direction; got != "recvonly" {
 		t.Errorf("medias[0].Direction = %q, want %q", got, "recvonly")
@@ -243,10 +246,10 @@ a=control:track5
 `
 	medias, err := UnmarshalSDP([]byte(s))
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := len(medias); got != 4 {
-		t.Errorf("len(medias) = %v, want %v", got, 4)
+		t.Fatalf("len(medias) = %v, want %v", got, 4)
 	}
 }
 
@@ -281,10 +284,10 @@ a=recvonly
 `
 	medias, err := UnmarshalSDP([]byte(s))
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := len(medias); got != 4 {
-		t.Errorf("len(medias) = %v, want %v", got, 4)
+		t.Fatalf("len(medias) = %v, want %v", got, 4)
 	}
 }
 
@@ -315,10 +318,13 @@ a=appversion:1.0
 `
 	medias, err := UnmarshalSDP([]byte(s))
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	if got := len(medias); got != 2 {
-		t.Errorf("len(medias) = %v, want %v", got, 2)
+		t.Fatalf("len(medias) = %v, want %v", got, 2)
+	}
+	if len(medias[1].Codecs) == 0 {
+		t.Fatal("missing audio codec")
 	}
 	if got := medias[1].Codecs[0].Name; got != core.CodecPCML {
 		t.Errorf("medias[1].Codecs[0].Name = %q, want %q", got, core.CodecPCML)
