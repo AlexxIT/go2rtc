@@ -31,6 +31,7 @@ jobs:
   build-binaries:
     name: Build binaries
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -145,6 +146,7 @@ jobs:
       packages: write
 
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
