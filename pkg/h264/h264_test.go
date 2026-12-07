@@ -3,20 +3,22 @@ package h264
 import (
 	"encoding/hex"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestGetProfileLevelID(t *testing.T) {
 	// OpenIPC https://github.com/OpenIPC
 	s := "profile-level-id=0033e7; packetization-mode=1; "
 	profile := GetProfileLevelID(s)
-	require.Equal(t, "640029", profile)
+	if got := profile; got != "640029" {
+		t.Fatalf("profile = %q, want %q", got, "640029")
+	}
 
 	// Eufy T8400 https://github.com/AlexxIT/go2rtc/issues/155
 	s = "packetization-mode=1;profile-level-id=276400"
 	profile = GetProfileLevelID(s)
-	require.Equal(t, "640029", profile)
+	if got := profile; got != "640029" {
+		t.Fatalf("profile = %q, want %q", got, "640029")
+	}
 }
 
 func TestGetParameterSetStartCode(t *testing.T) {
@@ -25,14 +27,24 @@ func TestGetParameterSetStartCode(t *testing.T) {
 	s := "packetization-mode=1;sprop-parameter-sets=AAAAASdNADPnQGQc01AQEB8AAAMAAQAAAwAZNoAlgOF//wKA,AAAAASjuPIA="
 
 	sps, pps := GetParameterSet(s)
-	require.Equal(t, byte(NALUTypeSPS), sps[0]&0x1F)
-	require.Equal(t, "28ee3c80", hex.EncodeToString(pps))
+	if got := sps[0] & 0x1F; got != byte(NALUTypeSPS) {
+		t.Fatalf("sps[0]&0x1F = %v, want %v", got, byte(NALUTypeSPS))
+	}
+	if got := hex.EncodeToString(pps); got != "28ee3c80" {
+		t.Fatalf("hex.EncodeToString(pps) = %q, want %q", got, "28ee3c80")
+	}
 
 	info := DecodeSPS(sps)
-	require.Equal(t, uint16(800), info.Width())
-	require.Equal(t, uint16(448), info.Height())
+	if got := info.Width(); got != uint16(800) {
+		t.Fatalf("info.Width() = %v, want %v", got, uint16(800))
+	}
+	if got := info.Height(); got != uint16(448) {
+		t.Fatalf("info.Height() = %v, want %v", got, uint16(448))
+	}
 
-	require.Equal(t, "4D0029", GetProfileLevelID(s))
+	if got := GetProfileLevelID(s); got != "4D0029" {
+		t.Fatalf("GetProfileLevelID(s) = %q, want %q", got, "4D0029")
+	}
 }
 
 func TestGetFmtpLine(t *testing.T) {
@@ -57,13 +69,17 @@ func TestGetFmtpLine(t *testing.T) {
 		{"SPS and PPS followed by IDR", JoinNALU(sps, pps, []byte{NALUTypeIFrame}), withPair},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.want, GetFmtpLine(test.avc))
+			if want, got := test.want, GetFmtpLine(test.avc); got != want {
+				t.Fatalf("GetFmtpLine(test.avc) = %q, want %q", got, want)
+			}
 		})
 	}
 }
 
 func TestNALUTypeShortPayload(t *testing.T) {
 	for size := range 5 {
-		require.Equal(t, byte(0xFF), NALUType(make([]byte, size)))
+		if got := NALUType(make([]byte, size)); got != byte(0xFF) {
+			t.Fatalf("NALUType(make([]byte, size)) = %v, want %v", got, byte(0xFF))
+		}
 	}
 }

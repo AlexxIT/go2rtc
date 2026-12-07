@@ -2,12 +2,15 @@ package rtsp
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,7 +21,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
-	"github.com/stretchr/testify/require"
 )
 
 func TestDialInsecureTLS(t *testing.T) {
@@ -27,11 +29,17 @@ func TestDialInsecureTLS(t *testing.T) {
 
 	uri := strings.Replace(s.URL, "https://", "rtspx://", 1) + "/stream"
 	client := NewClient(uri)
-	require.NoError(t, client.Dial())
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
 	defer client.Close()
 
-	require.Equal(t, strings.Replace(uri, "rtspx://", "rtsps://", 1), client.URL.String())
-	require.Equal(t, uri, client.uri)
+	if want, got := strings.Replace(uri, "rtspx://", "rtsps://", 1), client.URL.String(); got != want {
+		t.Fatalf("client.URL.String() = %q, want %q", got, want)
+	}
+	if want, got := uri, client.uri; got != want {
+		t.Fatalf("client.uri = %q, want %q", got, want)
+	}
 }
 
 func TestTimeout(t *testing.T) {
@@ -44,14 +52,20 @@ func TestTimeout(t *testing.T) {
 
 		started := time.Now()
 		_, err := readResponse(conn, bufio.NewReader(conn))
-		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
-		require.Equal(t, core.ConnDeadline, time.Since(started))
+		if err, want := err, os.ErrDeadlineExceeded; !errors.Is(err, want) {
+			t.Fatalf("error = %v, want %v", err, want)
+		}
+		if got := time.Since(started); got != core.ConnDeadline {
+			t.Fatalf("time.Since(started) = %v, want %v", got, core.ConnDeadline)
+		}
 	})
 }
 
 func TestMissedControl(t *testing.T) {
 	ln, err := net.Listen("tcp", "localhost:0")
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer ln.Close()
 
 	go func() {
@@ -116,16 +130,26 @@ Session: 1
 	client.Backchannel = true
 
 	err = client.Dial()
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer client.Close()
 
 	err = client.Describe()
-	require.Nil(t, err)
-	require.Len(t, client.Medias, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(client.Medias); got != 3 {
+		t.Fatalf("len(client.Medias) = %v, want %v", got, 3)
+	}
 
 	ch, err := client.SetupMedia(client.Medias[2])
-	require.Nil(t, err)
-	require.Equal(t, ch, byte(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ch; byte(4) != want {
+		t.Fatalf("byte(4) = %v, want %v", byte(4), want)
+	}
 }
 
 const redirectSDP = "v=0\r\n" +
@@ -141,7 +165,9 @@ func redirectServer(t *testing.T, reply func(addr, cseq string) string) (addr st
 	t.Helper()
 
 	ln, err := net.Listen("tcp", "localhost:0")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = ln.Close() })
 
 	addr = ln.Addr().String()
@@ -180,20 +206,26 @@ func TestRedirectLoop(t *testing.T) {
 	})
 
 	client := NewClient("rtsp://" + addr + "/stream")
-	require.NoError(t, client.Dial())
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
 
 	ch := make(chan error, 1)
 	go func() { ch <- client.Describe() }()
 
 	select {
 	case err := <-ch:
-		require.ErrorContains(t, err, "too many redirects")
+		if err, want := err, "too many redirects"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %v, want %v", err, want)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("redirect loop is not limited")
 	}
 
 	// the first connection plus maxRedirects followed redirects
-	require.Equal(t, int32(maxRedirects+1), conns.Load())
+	if got := conns.Load(); got != int32(maxRedirects+1) {
+		t.Fatalf("conns.Load() = %v, want %v", got, int32(maxRedirects+1))
+	}
 }
 
 func TestRedirectOnce(t *testing.T) {
@@ -206,10 +238,18 @@ func TestRedirectOnce(t *testing.T) {
 	})
 
 	client := NewClient("rtsp://" + source + "/stream")
-	require.NoError(t, client.Dial())
-	require.NoError(t, client.Describe())
-	require.Len(t, client.Medias, 1)
-	require.Equal(t, target, client.URL.Host)
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(client.Medias); got != 1 {
+		t.Fatalf("len(client.Medias) = %v, want %v", got, 1)
+	}
+	if want, got := target, client.URL.Host; got != want {
+		t.Fatalf("client.URL.Host = %q, want %q", got, want)
+	}
 }
 
 func TestRedirectOrigin(t *testing.T) {
@@ -243,7 +283,9 @@ func TestRedirectOrigin(t *testing.T) {
 	} {
 		t.Run(tt.origin+" -> "+tt.location, func(t *testing.T) {
 			origin, err := url.Parse(tt.origin + "/stream")
-			require.NoError(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 			origin.User = url.UserPassword("user", "pass")
 
 			client := NewClient(origin.String())
@@ -274,14 +316,22 @@ func TestRedirectOrigin(t *testing.T) {
 
 			// Port zero is intentionally unreachable. Credentials are
 			// already updated in client.uri before dialing the new server.
-			require.Error(t, client.Options())
+			if (client.Options()) == nil {
+				t.Fatalf("expected an error from client.Options()")
+			}
 
 			u, err := url.Parse(client.uri)
-			require.NoError(t, err)
-			require.Equal(t, tt.want, u.User != nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want, got := tt.want, u.User != nil; got != want {
+				t.Fatalf("u.User != nil = %v, want %v", got, want)
+			}
 
 			if tt.want {
-				require.Equal(t, "user:pass", u.User.String())
+				if got := u.User.String(); got != "user:pass" {
+					t.Fatalf("u.User.String() = %q, want %q", got, "user:pass")
+				}
 			}
 		})
 	}
@@ -292,10 +342,14 @@ func TestRTSPRedirectDropsCredentials(t *testing.T) {
 		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{
 			IP: net.IPv4(127, 0, 0, 1),
 		})
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		t.Cleanup(func() { _ = ln.Close() })
-		require.NoError(t, ln.SetDeadline(time.Now().Add(5*time.Second)))
+		if err := ln.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 
 		return ln
 	}
@@ -374,14 +428,24 @@ func TestRTSPRedirectDropsCredentials(t *testing.T) {
 	})
 
 	c := NewClient("rtsp://user:pass@" + first.Addr().String() + "/stream")
-	require.NoError(t, c.Dial())
+	if err := c.Dial(); err != nil {
+		t.Fatal(err)
+	}
 	defer func() { _ = c.conn.Close() }()
 
-	require.NoError(t, c.Options())
-	require.Equal(t, tcp.AuthNone, c.auth.Method)
+	if err := c.Options(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.auth.Method; got != tcp.AuthNone {
+		t.Fatalf("c.auth.Method = %v, want %v", got, tcp.AuthNone)
+	}
 
-	require.NoError(t, <-a)
-	require.NoError(t, <-b)
+	if err := <-a; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-b; err != nil {
+		t.Fatal(err)
+	}
 }
 
 // udpSetupTestConn simulates RTSP replies and read timeouts without waiting.
@@ -420,12 +484,16 @@ func TestSetupMediaUDP(t *testing.T) {
 
 	t.Cleanup(func() {
 		conns := client.udpConn
-		require.NoError(t, client.Close())
+		if err := client.Close(); err != nil {
+			t.Fatal(err)
+		}
 
 		addr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9}
 		for _, conn := range conns {
 			_, err := conn.WriteToUDP([]byte{1}, addr)
-			require.ErrorIs(t, err, net.ErrClosed)
+			if err, want := err, net.ErrClosed; !errors.Is(err, want) {
+				t.Fatalf("error = %v, want %v", err, want)
+			}
 		}
 	})
 
@@ -434,27 +502,47 @@ func TestSetupMediaUDP(t *testing.T) {
 
 	for range 2 {
 		_, err := client.SetupMedia(video)
-		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
-		require.Empty(t, client.udpConn)
-		require.Empty(t, client.udpAddr)
+		if err, want := err, os.ErrDeadlineExceeded; !errors.Is(err, want) {
+			t.Fatalf("error = %v, want %v", err, want)
+		}
+		if got := len(client.udpConn); got != 0 {
+			t.Fatalf("len(client.udpConn) = %v, want %v", got, 0)
+		}
+		if got := len(client.udpAddr); got != 0 {
+			t.Fatalf("len(client.udpAddr) = %v, want %v", got, 0)
+		}
 	}
 
 	wire.response.Reset("RTSP/1.0 200 OK\r\nSession: 1\r\nTransport: RTP/AVP/UDP;unicast;client_port=5000-5001\r\n\r\n")
 	ch, err := client.SetupMedia(video)
-	require.NoError(t, err)
-	require.Equal(t, byte(0), ch)
-	require.Len(t, client.udpConn, 2)
-	require.Equal(t, []*net.UDPAddr{nil, nil}, client.udpAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ch; got != byte(0) {
+		t.Fatalf("ch = %v, want %v", got, byte(0))
+	}
+	if got := len(client.udpConn); got != 2 {
+		t.Fatalf("len(client.udpConn) = %v, want %v", got, 2)
+	}
+	if want, got := []*net.UDPAddr{nil, nil}, client.udpAddr; !(reflect.DeepEqual(got, want)) {
+		t.Fatalf("client.udpAddr = %v, want %v", got, want)
+	}
 
 	_, err = client.WriteToUDP([]byte{1}, ch)
-	require.Error(t, err)
+	if (err) == nil {
+		t.Fatalf("expected an error from err")
+	}
 	client.Keyframe = KeyframePLI
 	client.keyframeSSRC.Store(1)
-	require.NoError(t, client.requestKeyframeRTCP())
+	if err := client.requestKeyframeRTCP(); err != nil {
+		t.Fatal(err)
+	}
 
 	// The next track must retain its own RTP and RTCP addresses.
 	rtp, rtcp, err := ListenUDPPair()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer rtp.Close()
 	defer rtcp.Close()
 
@@ -463,33 +551,61 @@ func TestSetupMediaUDP(t *testing.T) {
 
 	wire.response.Reset(fmt.Sprintf("RTSP/1.0 200 OK\r\nSession: 1\r\nTransport: RTP/AVP/UDP;unicast;server_port=%d-%d;ssrc=1234\r\n\r\n", port1, port2))
 	ch, err = client.SetupMedia(audio)
-	require.NoError(t, err)
-	require.Equal(t, byte(2), ch)
-	require.Len(t, client.udpConn, 4)
-	require.Len(t, client.udpAddr, 4)
-	require.Equal(t, port1, client.udpAddr[2].Port)
-	require.Equal(t, port2, client.udpAddr[3].Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ch; got != byte(2) {
+		t.Fatalf("ch = %v, want %v", got, byte(2))
+	}
+	if got := len(client.udpConn); got != 4 {
+		t.Fatalf("len(client.udpConn) = %v, want %v", got, 4)
+	}
+	if got := len(client.udpAddr); got != 4 {
+		t.Fatalf("len(client.udpAddr) = %v, want %v", got, 4)
+	}
+	if want, got := port1, client.udpAddr[2].Port; got != want {
+		t.Fatalf("client.udpAddr[2].Port = %v, want %v", got, want)
+	}
+	if want, got := port2, client.udpAddr[3].Port; got != want {
+		t.Fatalf("client.udpAddr[3].Port = %v, want %v", got, want)
+	}
 
 	for i, peer := range []*net.UDPConn{rtp, rtcp} {
-		require.NoError(t, peer.SetReadDeadline(time.Now().Add(time.Second)))
+		if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		b := make([]byte, 16)
 
 		n, addr, err := peer.ReadFromUDP(b)
-		require.NoError(t, err)
-		require.Equal(t, 4, n) // NAT hole punch
-		require.Equal(t, client.udpConn[int(ch)+i].LocalAddr().(*net.UDPAddr).Port, addr.Port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := n; got != 4 {
+			t.Fatalf("n = %v, want %v", got, 4)
+		} // NAT hole punch
+		if want, got := client.udpConn[int(ch)+i].LocalAddr().(*net.UDPAddr).Port, addr.Port; got != want {
+			t.Fatalf("addr.Port = %v, want %v", got, want)
+		}
 
 		payload := []byte{byte(i), 0x42}
 		_, err = client.WriteToUDP(payload, ch+byte(i))
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		n, _, err = peer.ReadFromUDP(b)
-		require.NoError(t, err)
-		require.Equal(t, payload, b[:n])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want, got := payload, b[:n]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			t.Fatalf("b[:n] = %x, want %x", got, want)
+		}
 	}
 
 	_, err = client.WriteToUDP([]byte{1}, 99)
-	require.Error(t, err)
+	if (err) == nil {
+		t.Fatalf("expected an error from err")
+	}
 }
 
 func TestWebSocketTransport(t *testing.T) {
@@ -532,9 +648,15 @@ func TestWebSocketTransport(t *testing.T) {
 
 	client := NewClient("rtsp://" + strings.TrimPrefix(server.URL, "http://") + "/stream")
 	client.Transport = "ws://" + strings.TrimPrefix(server.URL, "http://")
-	require.NoError(t, client.Dial())
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
 	defer client.Close()
 
-	require.Equal(t, "ws", client.Protocol)
-	require.NoError(t, client.Options())
+	if got := client.Protocol; got != "ws" {
+		t.Fatalf("client.Protocol = %q, want %q", got, "ws")
+	}
+	if err := client.Options(); err != nil {
+		t.Fatal(err)
+	}
 }

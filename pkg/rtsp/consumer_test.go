@@ -14,7 +14,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 type shortWriteDeadlineConn struct {
@@ -31,7 +30,9 @@ func TestPartialWriteClosesConn(t *testing.T) {
 	defer server.Close()
 	defer client.Close()
 
-	require.NoError(t, client.SetReadDeadline(time.Now().Add(time.Second)))
+	if err := client.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 
 	c := &Conn{conn: shortWriteDeadlineConn{Conn: server, timeout: 50 * time.Millisecond}}
 	c.state.Store(StatePlay)
@@ -64,8 +65,12 @@ func TestPartialWriteClosesConn(t *testing.T) {
 
 	b := make([]byte, 7)
 	_, err := io.ReadFull(client, b)
-	require.NoError(t, err)
-	require.Equal(t, []byte{'$', 0, 0, 32}, b[:4])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, got := []byte{'$', 0, 0, 32}, b[:4]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("b[:4] = %x, want %x", got, want)
+	}
 
 	select {
 	case <-sent:
@@ -75,8 +80,12 @@ func TestPartialWriteClosesConn(t *testing.T) {
 
 	// Nothing may follow an incomplete RTSP message.
 	n, err := client.Read(make([]byte, 64))
-	require.Zero(t, n)
-	require.ErrorIs(t, err, io.EOF)
+	if got := n; got != 0 {
+		t.Fatalf("n = %v, want %v", got, 0)
+	}
+	if err, want := err, io.EOF; !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
 
 	select {
 	case <-done:
@@ -189,17 +198,31 @@ func TestPacketWriterSSRC(t *testing.T) {
 				conn.buf.Reset()
 				handler(packet)
 				b := conn.buf.Bytes()
-				require.Len(t, b, intHdr+rtpHdr+len(payload))
-				require.Equal(t, []byte{'$', 0, 0, byte(rtpHdr + len(payload))}, b[:intHdr])
+				if got := len(b); got != intHdr+rtpHdr+len(payload) {
+					t.Fatalf("len(b) = %v, want %v", got, intHdr+rtpHdr+len(payload))
+				}
+				if want, got := []byte{'$', 0, 0, byte(rtpHdr + len(payload))}, b[:intHdr]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+					t.Fatalf("b[:intHdr] = %x, want %x", got, want)
+				}
 				var got rtp.Packet
-				require.NoError(t, got.Unmarshal(b[intHdr:]))
-				require.NotZero(t, got.SSRC)
+				if err := got.Unmarshal(b[intHdr:]); err != nil {
+					t.Fatal(err)
+				}
+				if got := got.SSRC; got == 0 {
+					t.Fatalf("got.SSRC = %v, want nonzero, not %v", got, 0)
+				}
 				if want == 0 {
 					want = got.SSRC
 				}
-				require.Equal(t, want, got.SSRC)
-				require.Equal(t, tc.ssrc, packet.SSRC)
-				require.Equal(t, payload, got.Payload)
+				if want, got := want, got.SSRC; got != want {
+					t.Fatalf("got.SSRC = %v, want %v", got, want)
+				}
+				if want, got := tc.ssrc, packet.SSRC; got != want {
+					t.Fatalf("packet.SSRC = %v, want %v", got, want)
+				}
+				if want, got := payload, got.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+					t.Fatalf("got.Payload = %x, want %x", got, want)
+				}
 			}
 		})
 	}

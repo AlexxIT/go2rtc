@@ -3,6 +3,7 @@ package magic
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/nut"
-	"github.com/stretchr/testify/require"
 )
 
 func TestNUT(t *testing.T) {
@@ -52,17 +52,31 @@ func TestProbeMJPEG(t *testing.T) {
 		src := &probeReadCloser{Reader: bytes.NewReader(data)}
 		rd := core.NewTimeoutReaderSize(src, core.ConnDeadline, core.BufferSize)
 		prod, err := Open(rd)
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		media := prod.GetMedias()[0]
 		track, err := prod.GetTrack(media, media.Codecs[0])
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var packets []*core.Packet
 		track.Input = func(pkt *core.Packet) { packets = append(packets, pkt) }
 
-		require.ErrorIs(t, prod.Start(), io.EOF)
-		require.Len(t, packets, 1)
-		require.Equal(t, frame, packets[0].Payload)
-		require.NoError(t, prod.Stop())
-		require.True(t, src.closed)
+		if err, want := prod.Start(), io.EOF; !errors.Is(err, want) {
+			t.Fatalf("error = %v, want %v", err, want)
+		}
+		if got := len(packets); got != 1 {
+			t.Fatalf("len(packets) = %v, want %v", got, 1)
+		}
+		if want, got := frame, packets[0].Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			t.Fatalf("packets[0].Payload = %x, want %x", got, want)
+		}
+		if err := prod.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if !(src.closed) {
+			t.Fatalf("src.closed = false, want true")
+		}
 	}
 }

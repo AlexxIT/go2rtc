@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -8,7 +9,6 @@ import (
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 func TestUnmatchedRemoteTrack(t *testing.T) {
@@ -32,9 +32,13 @@ func TestConnectionRetransmitsNack(t *testing.T) {
 	t.Parallel()
 
 	api, err := NewServerAPI("", "", &Filters{Loopback: true, Networks: []string{"udp4"}})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	pc, err := api.NewPeerConnection(pion.Configuration{})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	conn := NewConn(pc)
 	t.Cleanup(func() { _ = conn.Close() })
 
@@ -44,7 +48,9 @@ func TestConnectionRetransmitsNack(t *testing.T) {
 	settings.DisableSRTPReplayProtection(true)
 	remoteAPI := pion.NewAPI(pion.WithSettingEngine(settings))
 	remote, err := remoteAPI.NewPeerConnection(pion.Configuration{})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = remote.Close() })
 
 	packets := make(chan *rtp.Packet, 8)
@@ -62,50 +68,85 @@ func TestConnectionRetransmitsNack(t *testing.T) {
 	})
 	track := NewTrack("video")
 	_, err = pc.AddTrack(track)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, err = pc.CreateDataChannel("test", nil)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	offer, err := pc.CreateOffer(nil)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gathered := pion.GatheringCompletePromise(pc)
-	require.NoError(t, pc.SetLocalDescription(offer))
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-gathered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("offer ICE timeout")
 	}
-	require.NoError(t, remote.SetRemoteDescription(*pc.LocalDescription()))
+	if err := remote.SetRemoteDescription(*pc.LocalDescription()); err != nil {
+		t.Fatal(err)
+	}
 	answer, err := remote.CreateAnswer(nil)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gathered = pion.GatheringCompletePromise(remote)
-	require.NoError(t, remote.SetLocalDescription(answer))
+	if err := remote.SetLocalDescription(answer); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-gathered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("answer ICE timeout")
 	}
-	require.NoError(t, pc.SetRemoteDescription(*remote.LocalDescription()))
-	require.Eventually(t, func() bool { return pc.ConnectionState() == pion.PeerConnectionStateConnected }, 5*time.Second, 10*time.Millisecond)
+	if err := pc.SetRemoteDescription(*remote.LocalDescription()); err != nil {
+		t.Fatal(err)
+	}
+	{
+		check := func() bool { return pc.ConnectionState() == pion.PeerConnectionStateConnected }
+		deadline := time.Now().Add(5 * time.Second)
+		for !check() {
+			if !time.Now().Before(deadline) {
+				t.Fatalf("condition not met within %v", 5*time.Second)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 
-	require.NoError(t, track.WriteRTP(96, &rtp.Packet{
+	if err := track.WriteRTP(96, &rtp.Packet{
 		Header: rtp.Header{Version: 2, Marker: true, Timestamp: 90000}, Payload: []byte{0x65, 0x88, 0x84},
-	}))
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var original *rtp.Packet
 	select {
 	case original = <-packets:
 	case <-time.After(2 * time.Second):
 		t.Fatal("initial RTP missing")
 	}
-	require.NoError(t, remote.WriteRTCP([]rtcp.Packet{&rtcp.TransportLayerNack{
+	if err := remote.WriteRTCP([]rtcp.Packet{&rtcp.TransportLayerNack{
 		SenderSSRC: 1, MediaSSRC: original.SSRC,
 		Nacks: []rtcp.NackPair{{PacketID: original.SequenceNumber}},
-	}}))
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case repaired := <-packets:
-		require.Equal(t, original.SequenceNumber, repaired.SequenceNumber)
-		require.Equal(t, original.Timestamp, repaired.Timestamp)
-		require.Equal(t, original.Payload, repaired.Payload)
+		if want, got := original.SequenceNumber, repaired.SequenceNumber; got != want {
+			t.Fatalf("repaired.SequenceNumber = %v, want %v", got, want)
+		}
+		if want, got := original.Timestamp, repaired.Timestamp; got != want {
+			t.Fatalf("repaired.Timestamp = %v, want %v", got, want)
+		}
+		if want, got := original.Payload, repaired.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			t.Fatalf("repaired.Payload = %x, want %x", got, want)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("go2rtc did not retransmit the packet requested by NACK")
 	}

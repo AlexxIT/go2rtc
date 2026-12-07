@@ -2,12 +2,12 @@ package flv
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
-	"github.com/stretchr/testify/require"
 )
 
 func TestTimeToRTP(t *testing.T) {
@@ -17,9 +17,13 @@ func TestTimeToRTP(t *testing.T) {
 	frameN := 1
 	for i := 0; i < 32; i++ {
 		// 1000ms/(90000/4500) = 50ms
-		require.Equal(t, uint32(frameN*4500), TimeToRTP(uint32(frameN*50), 90000))
+		if want, got := uint32(frameN*4500), TimeToRTP(uint32(frameN*50), 90000); got != want {
+			t.Fatalf("TimeToRTP(uint32(frameN*50), 90000) = %v, want %v", got, want)
+		}
 		// 1000ms/(16000/1024) = 64ms
-		require.Equal(t, uint32(frameN*1024), TimeToRTP(uint32(frameN*64), 16000))
+		if want, got := uint32(frameN*1024), TimeToRTP(uint32(frameN*64), 16000); got != want {
+			t.Fatalf("TimeToRTP(uint32(frameN*64), 16000) = %v, want %v", got, want)
+		}
 		frameN *= 2
 	}
 }
@@ -37,10 +41,18 @@ func TestReadPacketSkipsEmptyTag(t *testing.T) {
 
 		c := &Producer{rd: bytes.NewReader(b)}
 		pkt, err := c.readPacket()
-		require.NoError(t, err)
-		require.Equal(t, uint8(TagVideo), pkt.PayloadType)
-		require.Equal(t, uint32(0x04010203), pkt.Timestamp)
-		require.Equal(t, []byte{0x17, 0x00}, pkt.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pkt.PayloadType; got != uint8(TagVideo) {
+			t.Fatalf("pkt.PayloadType = %v, want %v", got, uint8(TagVideo))
+		}
+		if got := pkt.Timestamp; got != uint32(0x04010203) {
+			t.Fatalf("pkt.Timestamp = %v, want %v", got, uint32(0x04010203))
+		}
+		if want, got := []byte{0x17, 0x00}, pkt.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			t.Fatalf("pkt.Payload = %x, want %x", got, want)
+		}
 	}
 }
 
@@ -66,10 +78,18 @@ func TestStartSkipsEmptyVideoFrames(t *testing.T) {
 	}
 	prod := &Producer{rd: bytes.NewReader(stream), video: track}
 
-	require.ErrorIs(t, prod.Start(), io.EOF)
-	require.Len(t, packets, 1)
-	require.Equal(t, idr, packets[0].Payload)
-	require.Equal(t, uint32(900), packets[0].Timestamp)
+	if err, want := prod.Start(), io.EOF; !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+	if got := len(packets); got != 1 {
+		t.Fatalf("len(packets) = %v, want %v", got, 1)
+	}
+	if want, got := idr, packets[0].Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("packets[0].Payload = %x, want %x", got, want)
+	}
+	if got := packets[0].Timestamp; got != uint32(900) {
+		t.Fatalf("packets[0].Timestamp = %v, want %v", got, uint32(900))
+	}
 }
 
 func TestProbeReplay(t *testing.T) {
@@ -86,21 +106,43 @@ func TestProbeReplay(t *testing.T) {
 
 	rd := bytes.NewReader(stream)
 	prod, err := Open(rd)
-	require.NoError(t, err)
-	require.Len(t, prod.Medias, 1)
-	require.Equal(t, core.CodecAAC, prod.Medias[0].Codecs[0].Name)
-	require.Positive(t, rd.Len())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(prod.Medias); got != 1 {
+		t.Fatalf("len(prod.Medias) = %v, want %v", got, 1)
+	}
+	if got := prod.Medias[0].Codecs[0].Name; got != core.CodecAAC {
+		t.Fatalf("prod.Medias[0].Codecs[0].Name = %q, want %q", got, core.CodecAAC)
+	}
+	if got := rd.Len(); got <= 0 {
+		t.Fatalf("rd.Len() = %v, want > %v", got, 0)
+	}
 	track, err := prod.GetTrack(prod.Medias[0], prod.Medias[0].Codecs[0])
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var packets []*core.Packet
 	track.Input = func(pkt *core.Packet) { packets = append(packets, pkt) }
 
-	require.ErrorIs(t, prod.Start(), io.EOF)
-	require.Len(t, packets, 2)
-	require.Equal(t, []byte{0x11}, packets[0].Payload)
-	require.Equal(t, []byte{0x22}, packets[1].Payload)
-	require.Equal(t, uint32(441), packets[0].Timestamp)
-	require.Equal(t, uint32(882), packets[1].Timestamp)
+	if err, want := prod.Start(), io.EOF; !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+	if got := len(packets); got != 2 {
+		t.Fatalf("len(packets) = %v, want %v", got, 2)
+	}
+	if want, got := []byte{0x11}, packets[0].Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("packets[0].Payload = %x, want %x", got, want)
+	}
+	if want, got := []byte{0x22}, packets[1].Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("packets[1].Payload = %x, want %x", got, want)
+	}
+	if got := packets[0].Timestamp; got != uint32(441) {
+		t.Fatalf("packets[0].Timestamp = %v, want %v", got, uint32(441))
+	}
+	if got := packets[1].Timestamp; got != uint32(882) {
+		t.Fatalf("packets[1].Timestamp = %v, want %v", got, uint32(882))
+	}
 }
 
 func TestProbeEmptyTagsLimit(t *testing.T) {

@@ -4,27 +4,38 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/assert"
 )
 
 func TestURLParse(t *testing.T) {
 	// https://github.com/AlexxIT/WebRTC/issues/395
 	base := "rtsp://::ffff:192.168.1.123/onvif/profile.1/"
 	u, err := urlParse(base)
-	assert.NoError(t, err)
-	assert.Equal(t, "192.168.1.123", u.Host)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := u.Host; got != "192.168.1.123" {
+		t.Errorf("u.Host = %q, want %q", got, "192.168.1.123")
+	}
 
 	// https://github.com/AlexxIT/go2rtc/issues/208
 	base = "rtsp://rtsp://turret2-cam.lan:554/stream1/"
 	u, err = urlParse(base)
-	assert.NoError(t, err)
-	assert.Equal(t, "turret2-cam.lan:554", u.Host)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := u.Host; got != "turret2-cam.lan:554" {
+		t.Errorf("u.Host = %q, want %q", got, "turret2-cam.lan:554")
+	}
 
 	// https://github.com/AlexxIT/go2rtc/issues/1852
 	base = "192.168.253.220:1935/"
 	u, err = urlParse(base)
-	assert.NoError(t, err)
-	assert.Equal(t, "192.168.253.220:1935", u.Host)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := u.Host; got != "192.168.253.220:1935" {
+		t.Errorf("u.Host = %q, want %q", got, "192.168.253.220:1935")
+	}
 }
 
 func TestBugSDP1(t *testing.T) {
@@ -56,8 +67,12 @@ a=fmtp:97 profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdelta
 a=control:track1
 `
 	medias, err := UnmarshalSDP([]byte(s))
-	assert.Nil(t, err)
-	assert.NotNil(t, medias)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := medias; got == nil {
+		t.Errorf("medias = %v, want non-nil", got)
+	}
 }
 
 func TestBugSDP2(t *testing.T) {
@@ -77,9 +92,15 @@ a=range:npt=now-
 a=fmtp:96 packetization-mode=1;profile-level-id=64001F;sprop-parameter-sets=Z0IAH5WoFAFuQA==,aM48gA==
 `
 	medias, err := UnmarshalSDP([]byte(s))
-	assert.Nil(t, err)
-	assert.NotNil(t, medias)
-	assert.NotEqual(t, "", medias[0].Codecs[0].FmtpLine)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := medias; got == nil {
+		t.Errorf("medias = %v, want non-nil", got)
+	}
+	if got := medias[0].Codecs[0].FmtpLine; got == "" {
+		t.Errorf("medias[0].Codecs[0].FmtpLine = %q, want different from %q", got, "")
+	}
 }
 
 func TestBugSDP3(t *testing.T) {
@@ -112,8 +133,12 @@ a=control:track3
 a=rtpmap:8 PCMA/8000
 a=sendonly`
 	medias, err := UnmarshalSDP([]byte(s))
-	assert.Nil(t, err)
-	assert.Len(t, medias, 3)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := len(medias); got != 3 {
+		t.Errorf("len(medias) = %v, want %v", got, 3)
+	}
 }
 
 func TestBugSDP4(t *testing.T) {
@@ -136,8 +161,12 @@ a=rtpmap:95 MERCURY/90000
 a=control:track3
 `
 	medias, err := UnmarshalSDP([]byte(s))
-	assert.Nil(t, err)
-	assert.Len(t, medias, 3)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := len(medias); got != 3 {
+		t.Errorf("len(medias) = %v, want %v", got, 3)
+	}
 }
 
 func TestBugSDP5(t *testing.T) {
@@ -161,10 +190,18 @@ a=fmtp:127 streamtype=5; profile-level-id=15; mode=AAC-hbr; sizeLength=13; index
 a=control:trackID=2
 `
 	medias, err := UnmarshalSDP([]byte(s))
-	assert.Nil(t, err)
-	assert.Len(t, medias, 2)
-	assert.Equal(t, "recvonly", medias[0].Direction)
-	assert.Equal(t, "recvonly", medias[1].Direction)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := len(medias); got != 2 {
+		t.Errorf("len(medias) = %v, want %v", got, 2)
+	}
+	if got := medias[0].Direction; got != "recvonly" {
+		t.Errorf("medias[0].Direction = %q, want %q", got, "recvonly")
+	}
+	if got := medias[1].Direction; got != "recvonly" {
+		t.Errorf("medias[1].Direction = %q, want %q", got, "recvonly")
+	}
 }
 
 func TestBugSDP6(t *testing.T) {
@@ -205,8 +242,12 @@ a=rtpmap:108 video.analysis/90000/500
 a=control:track5
 `
 	medias, err := UnmarshalSDP([]byte(s))
-	assert.Nil(t, err)
-	assert.Len(t, medias, 4)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := len(medias); got != 4 {
+		t.Errorf("len(medias) = %v, want %v", got, 4)
+	}
 }
 
 func TestBugSDP7(t *testing.T) {
@@ -239,8 +280,12 @@ a=fmtp:107 DecoderTag=h3c-v3 RTCP=0
 a=recvonly
 `
 	medias, err := UnmarshalSDP([]byte(s))
-	assert.Nil(t, err)
-	assert.Len(t, medias, 4)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := len(medias); got != 4 {
+		t.Errorf("len(medias) = %v, want %v", got, 4)
+	}
 }
 
 func TestHikvisionPCM(t *testing.T) {
@@ -269,7 +314,13 @@ a=Media_header:MEDIAINFO=494D4B4801030000040000010170011080BB0000007D00000000000
 a=appversion:1.0
 `
 	medias, err := UnmarshalSDP([]byte(s))
-	assert.Nil(t, err)
-	assert.Len(t, medias, 2)
-	assert.Equal(t, core.CodecPCML, medias[1].Codecs[0].Name)
+	if err != nil {
+		t.Error(err)
+	}
+	if got := len(medias); got != 2 {
+		t.Errorf("len(medias) = %v, want %v", got, 2)
+	}
+	if got := medias[1].Codecs[0].Name; got != core.CodecPCML {
+		t.Errorf("medias[1].Codecs[0].Name = %q, want %q", got, core.CodecPCML)
+	}
 }

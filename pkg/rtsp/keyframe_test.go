@@ -2,10 +2,13 @@ package rtsp
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"math"
 	"net"
 	"net/textproto"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,7 +18,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/pion/rtcp"
-	"github.com/stretchr/testify/require"
 )
 
 // keyframeCamera records the methods of all sessions
@@ -30,7 +32,9 @@ type keyframeCamera struct {
 
 func newKeyframeCamera(t *testing.T) *keyframeCamera {
 	ln, err := net.Listen("tcp", "localhost:0")
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = ln.Close() })
 
 	c := &keyframeCamera{uri: "rtsp://" + ln.Addr().String() + "/stream", closed: make(chan struct{}, 10)}
@@ -122,20 +126,30 @@ func TestRequestKeyframe(t *testing.T) {
 
 	camera.waitClosed(t)
 	// the helper doesn't PLAY, and ends with TEARDOWN
-	require.Equal(t, []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions())
+	if want, got := []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions(); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+		t.Fatalf("camera.sessions() = %v, want %v", got, want)
+	}
 
 	// RequestKeyframe is synchronous, so wg.Wait also joins the helper session.
 	next := conn.keyframeNext.Load()
-	require.NotEqual(t, int64(math.MaxInt64), next)
+	if got := next; got == int64(math.MaxInt64) {
+		t.Fatalf("next = %v, want different from %v", got, int64(math.MaxInt64))
+	}
 	conn.RequestKeyframe()
-	require.Equal(t, next, conn.keyframeNext.Load())
-	require.Len(t, camera.sessions(), 3)
+	if want, got := next, conn.keyframeNext.Load(); got != want {
+		t.Fatalf("conn.keyframeNext.Load() = %v, want %v", got, want)
+	}
+	if got := len(camera.sessions()); got != 3 {
+		t.Fatalf("len(camera.sessions()) = %v, want %v", got, 3)
+	}
 
 	// a request after the interval starts the next session
 	conn.keyframeNext.Store(0)
 	conn.RequestKeyframe()
 	camera.waitClosed(t)
-	require.Len(t, camera.sessions(), 6)
+	if got := len(camera.sessions()); got != 6 {
+		t.Fatalf("len(camera.sessions()) = %v, want %v", got, 6)
+	}
 }
 
 // GetTrack sets the keyframe handler only for video and only with the option
@@ -154,8 +168,12 @@ func TestGetTrackKeyframe(t *testing.T) {
 
 		conn := NewClient(camera.uri)
 		conn.Keyframe = tc.keyframe
-		require.Nil(t, conn.Dial())
-		require.Nil(t, conn.Describe())
+		if err := conn.Dial(); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Describe(); err != nil {
+			t.Fatal(err)
+		}
 		t.Cleanup(func() { _ = conn.conn.Close() })
 
 		var track *core.Receiver
@@ -163,10 +181,14 @@ func TestGetTrackKeyframe(t *testing.T) {
 			if media.Kind == tc.kind {
 				var err error
 				track, err = conn.GetTrack(media, media.Codecs[0])
-				require.Nil(t, err)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
-		require.NotNil(t, track)
+		if got := track; got == nil {
+			t.Fatalf("track = %v, want non-nil", got)
+		}
 		main := len(camera.sessions()) // DESCRIBE, SETUP of the main session
 
 		sender := core.NewSender(nil, track.Codec)
@@ -175,19 +197,27 @@ func TestGetTrackKeyframe(t *testing.T) {
 
 		if tc.helper {
 			camera.waitClosed(t)
-			require.Equal(t, []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions()[main:])
+			if want, got := []string{MethodDescribe, MethodSetup, MethodTeardown}, camera.sessions()[main:]; !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+				t.Fatalf("camera.sessions()[main:] = %v, want %v", got, want)
+			}
 		} else {
 			time.Sleep(100 * time.Millisecond)
-			require.Len(t, camera.sessions(), main, "%s %s", tc.keyframe, tc.kind)
+			if got := len(camera.sessions()); got != main {
+				t.Fatalf("len(camera.sessions()) = %v, want %v; %s", got, main, fmt.Sprintf("%s %s", tc.keyframe, tc.kind))
+			}
 		}
 	}
 }
 
 func TestRequestKeyframeError(t *testing.T) {
 	ln, err := net.Listen("tcp", "localhost:0")
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	uri := "rtsp://" + ln.Addr().String() + "/stream"
-	require.Nil(t, ln.Close()) // connection refused
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	} // connection refused
 
 	conn := NewClient(uri)
 	conn.Keyframe = KeyframeReSETUP
@@ -199,7 +229,9 @@ func TestRequestKeyframeError(t *testing.T) {
 
 	select {
 	case m := <-msg:
-		require.Contains(t, m, "RTSP keyframe")
+		if got, ok := (m).(string); !ok || !strings.Contains(got, "RTSP keyframe") {
+			t.Fatalf("m = %v, want a string containing %q", m, "RTSP keyframe")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no error")
 	}
@@ -210,7 +242,9 @@ func TestRequestKeyframeReadError(t *testing.T) {
 	t.Parallel()
 
 	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer ln.Close()
 
 	conn := NewClient("rtsp://" + ln.Addr().String() + "/stream")
@@ -229,15 +263,27 @@ func TestRequestKeyframeReadError(t *testing.T) {
 			close(done)
 		}()
 
-		require.NoError(t, ln.SetDeadline(time.Now().Add(5*time.Second)))
+		if err := ln.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		peer, err := ln.Accept()
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer peer.Close()
-		require.NoError(t, peer.SetReadDeadline(time.Now().Add(5*time.Second)))
+		if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		req, err := tcp.ReadRequest(bufio.NewReader(peer))
-		require.NoError(t, err)
-		require.Equal(t, MethodDescribe, req.Method)
-		require.NoError(t, peer.Close()) // close without sending a response
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := req.Method; got != MethodDescribe {
+			t.Fatalf("req.Method = %q, want %q", got, MethodDescribe)
+		}
+		if err := peer.Close(); err != nil {
+			t.Fatal(err)
+		} // close without sending a response
 
 		select {
 		case <-done:
@@ -245,10 +291,16 @@ func TestRequestKeyframeReadError(t *testing.T) {
 			t.Fatal("keyframe request did not return after read error")
 		}
 
-		require.Equal(t, "RTSP keyframe: EOF", msg)
+		if want, got := "RTSP keyframe: EOF", msg; !(reflect.DeepEqual(got, want)) {
+			t.Fatalf("msg = %v, want %v", got, want)
+		}
 		next := conn.keyframeNext.Load()
-		require.Positive(t, next)
-		require.NotEqual(t, int64(math.MaxInt64), next)
+		if got := next; got <= 0 {
+			t.Fatalf("next = %v, want > %v", got, 0)
+		}
+		if got := next; got == int64(math.MaxInt64) {
+			t.Fatalf("next = %v, want different from %v", got, int64(math.MaxInt64))
+		}
 	}
 }
 
@@ -261,29 +313,47 @@ func TestRequestKeyframeAfterRedirect(t *testing.T) {
 
 	conn := NewClient(camera.uri)
 	conn.Keyframe = KeyframeReSETUP
-	require.Nil(t, conn.Dial())
-	require.Nil(t, conn.Describe()) // redirected to target
+	if err := conn.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Describe(); err != nil {
+		t.Fatal(err)
+	} // redirected to target
 	t.Cleanup(func() { _ = conn.conn.Close() })
 
 	conn.RequestKeyframe()
 
 	target.waitClosed(t)
-	require.Equal(t, []string{MethodDescribe, MethodDescribe, MethodSetup, MethodTeardown}, target.sessions())
-	require.Equal(t, []string{MethodDescribe}, camera.sessions())
+	if want, got := []string{MethodDescribe, MethodDescribe, MethodSetup, MethodTeardown}, target.sessions(); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+		t.Fatalf("target.sessions() = %v, want %v", got, want)
+	}
+	if want, got := []string{MethodDescribe}, camera.sessions(); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+		t.Fatalf("camera.sessions() = %v, want %v", got, want)
+	}
 }
 
 // readRTCP reads one interleaved frame and returns its channel and RTCP packet
 func readRTCP(t *testing.T, r io.Reader) (byte, rtcp.Packet) {
 	head := make([]byte, 4)
 	_, err := io.ReadFull(r, head)
-	require.NoError(t, err)
-	require.Equal(t, byte('$'), head[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := head[0]; got != byte('$') {
+		t.Fatalf("head[0] = %v, want %v", got, byte('$'))
+	}
 	b := make([]byte, int(head[2])<<8|int(head[3]))
 	_, err = io.ReadFull(r, b)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	pkts, err := rtcp.Unmarshal(b)
-	require.NoError(t, err)
-	require.Len(t, pkts, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(pkts); got != 1 {
+		t.Fatalf("len(pkts) = %v, want %v", got, 1)
+	}
 	return head[1], pkts[0]
 }
 
@@ -302,24 +372,40 @@ func TestRequestKeyframeRTCP(t *testing.T) {
 			conn.RequestKeyframe()
 			_ = camera.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 			_, err := r.ReadByte()
-			require.Error(t, err)
+			if (err) == nil {
+				t.Fatalf("expected an error from err")
+			}
 			_ = camera.SetReadDeadline(time.Time{})
 
 			conn.keyframeSSRC.Store(0x1234)
 			conn.keyframeNext.Store(0)
 			go conn.RequestKeyframe()
 			channel, pkt := readRTCP(t, r)
-			require.Equal(t, byte(3), channel) // RTCP channel of the track
+			if got := channel; got != byte(3) {
+				t.Fatalf("channel = %v, want %v", got, byte(3))
+			} // RTCP channel of the track
 
 			switch p := pkt.(type) {
 			case *rtcp.PictureLossIndication:
-				require.Equal(t, KeyframePLI, mode)
-				require.Equal(t, uint32(0x1234), p.MediaSSRC)
+				if got := mode; got != KeyframePLI {
+					t.Fatalf("mode = %q, want %q", got, KeyframePLI)
+				}
+				if got := p.MediaSSRC; got != uint32(0x1234) {
+					t.Fatalf("p.MediaSSRC = %v, want %v", got, uint32(0x1234))
+				}
 			case *rtcp.FullIntraRequest:
-				require.Equal(t, KeyframeFIR, mode)
-				require.Zero(t, p.MediaSSRC) // RFC 5104: the target is only in the FCI
-				require.Equal(t, uint32(0x1234), p.FIR[0].SSRC)
-				require.Equal(t, uint8(1), p.FIR[0].SequenceNumber)
+				if got := mode; got != KeyframeFIR {
+					t.Fatalf("mode = %q, want %q", got, KeyframeFIR)
+				}
+				if got := p.MediaSSRC; got != 0 {
+					t.Fatalf("p.MediaSSRC = %v, want %v", got, 0)
+				} // RFC 5104: the target is only in the FCI
+				if got := p.FIR[0].SSRC; got != uint32(0x1234) {
+					t.Fatalf("p.FIR[0].SSRC = %v, want %v", got, uint32(0x1234))
+				}
+				if got := p.FIR[0].SequenceNumber; got != uint8(1) {
+					t.Fatalf("p.FIR[0].SequenceNumber = %v, want %v", got, uint8(1))
+				}
 			default:
 				t.Fatalf("unexpected packet %T", pkt)
 			}
@@ -328,7 +414,9 @@ func TestRequestKeyframeRTCP(t *testing.T) {
 			conn.RequestKeyframe()
 			_ = camera.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 			_, err = r.ReadByte()
-			require.Error(t, err)
+			if (err) == nil {
+				t.Fatalf("expected an error from err")
+			}
 			_ = camera.SetReadDeadline(time.Time{})
 
 			// the next one after the interval gets a new FIR sequence number
@@ -336,7 +424,9 @@ func TestRequestKeyframeRTCP(t *testing.T) {
 			go conn.RequestKeyframe()
 			_, pkt = readRTCP(t, r)
 			if fir, ok := pkt.(*rtcp.FullIntraRequest); ok {
-				require.Equal(t, uint8(2), fir.FIR[0].SequenceNumber)
+				if got := fir.FIR[0].SequenceNumber; got != uint8(2) {
+					t.Fatalf("fir.FIR[0].SequenceNumber = %v, want %v", got, uint8(2))
+				}
 			}
 		})
 	}
@@ -346,6 +436,10 @@ func TestRequestKeyframeRTCP(t *testing.T) {
 func TestRequestKeyframeRTCPNoUDPPort(t *testing.T) {
 	conn := &Conn{Keyframe: KeyframePLI, Transport: "udp"}
 	conn.keyframeSSRC.Store(0x1234)
-	require.NoError(t, conn.requestKeyframeRTCP())
-	require.Zero(t, conn.keyframeNext.Load())
+	if err := conn.requestKeyframeRTCP(); err != nil {
+		t.Fatal(err)
+	}
+	if got := conn.keyframeNext.Load(); got != 0 {
+		t.Fatalf("conn.keyframeNext.Load() = %v, want %v", got, 0)
+	}
 }

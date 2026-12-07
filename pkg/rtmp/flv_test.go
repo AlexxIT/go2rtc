@@ -3,11 +3,11 @@ package rtmp
 import (
 	"bytes"
 	"io"
+	"reflect"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flv"
-	"github.com/stretchr/testify/require"
 )
 
 // A tag with an empty payload fills a buffer of exactly the 15-byte header.
@@ -15,13 +15,17 @@ import (
 func TestEncodeFLVEmptyPayload(t *testing.T) {
 	b := make([]byte, 4+11)
 	encodeFLV(b, 9, 0x01020304, nil)
-	require.Equal(t, []byte{0, 0, 0, 0, 9, 0, 0, 0, 0x02, 0x03, 0x04, 0x01, 0, 0, 0}, b)
+	if want, got := []byte{0, 0, 0, 0, 9, 0, 0, 0, 0x02, 0x03, 0x04, 0x01, 0, 0, 0}, b; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("b = %x, want %x", got, want)
+	}
 }
 
 func TestEncodeFLVPayload(t *testing.T) {
 	b := make([]byte, 4+11+2)
 	encodeFLV(b, 8, 0, []byte{0xaa, 0xbb})
-	require.Equal(t, []byte{0, 0, 0, 0, 8, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0xaa, 0xbb}, b)
+	if want, got := []byte{0, 0, 0, 0, 8, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0xaa, 0xbb}, b; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("b = %x, want %x", got, want)
+	}
 }
 
 // message builds one RTMP message in a single type 0 chunk.
@@ -64,18 +68,28 @@ func TestEmptyMessages(t *testing.T) {
 	b = append(b, message(4, TypeAudio, 100, []byte{0xaf, 0x01, 0x21, 0x00})...)
 
 	prod, err := flv.Open(newConn(b))
-	require.NoError(t, err)
-	require.Len(t, prod.Medias, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(prod.Medias); got != 2 {
+		t.Fatalf("len(prod.Medias) = %v, want %v", got, 2)
+	}
 
 	var packets int
 	for _, media := range prod.Medias {
 		track, err := prod.GetTrack(media, media.Codecs[0])
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		track.Input = func(*core.Packet) { packets++ }
 	}
 
-	require.Equal(t, io.EOF, prod.Start())
-	require.Equal(t, 2, packets)
+	if want, got := io.EOF, prod.Start(); !(reflect.DeepEqual(got, want)) {
+		t.Fatalf("prod.Start() = %v, want %v", got, want)
+	}
+	if got := packets; got != 2 {
+		t.Fatalf("packets = %v, want %v", got, 2)
+	}
 }
 
 // A stream of only empty messages ends with EOF.
@@ -85,5 +99,7 @@ func TestOnlyEmptyMessages(t *testing.T) {
 		b = append(b, message(4, TypeAudio, uint32(i), nil)...)
 	}
 	_, err := flv.Open(newConn(b))
-	require.Equal(t, io.EOF, err)
+	if want, got := io.EOF, err; !(reflect.DeepEqual(got, want)) {
+		t.Fatalf("err = %v, want %v", got, want)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -13,7 +14,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 const backchannelSDP = "v=0\r\n" +
@@ -42,7 +42,9 @@ type fakeCamera struct {
 
 func newFakeCamera(t *testing.T, rejectSetup int) *fakeCamera {
 	ln, err := net.Listen("tcp", "localhost:0")
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	cam := &fakeCamera{ln: ln, played: make(chan int, 10), rtp: make(chan []byte, 10), rejectSetup: rejectSetup}
 	go func() {
@@ -141,37 +143,59 @@ func TestBackchannelSeparateSession(t *testing.T) {
 	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
 	client.Backchannel = true
 
-	require.Nil(t, client.Dial())
-	require.Nil(t, client.Describe())
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
 
 	medias := client.GetMedias()
-	require.Len(t, medias, 2)
+	if got := len(medias); got != 2 {
+		t.Fatalf("len(medias) = %v, want %v", got, 2)
+	}
 	video, backchannel := medias[0], medias[1]
-	require.Equal(t, core.DirectionRecvonly, video.Direction)
-	require.Equal(t, core.DirectionSendonly, backchannel.Direction)
+	if got := video.Direction; got != core.DirectionRecvonly {
+		t.Fatalf("video.Direction = %q, want %q", got, core.DirectionRecvonly)
+	}
+	if got := backchannel.Direction; got != core.DirectionSendonly {
+		t.Fatalf("backchannel.Direction = %q, want %q", got, core.DirectionSendonly)
+	}
 
 	// 1. Start the stream with video only
 	_, err := client.GetTrack(video, video.Codecs[0])
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	go func() { _ = client.Start() }()
 	defer client.Stop()
 
-	require.Equal(t, 0, waitPlayed(t, cam))
+	if got := waitPlayed(t, cam); got != 0 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 0)
+	}
 
 	// 2. Enable backchannel while playing
 	mic := core.NewReceiver(
 		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
 		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
 	)
-	require.Nil(t, client.AddTrack(backchannel, backchannel.Codecs[0], mic))
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, 1, waitPlayed(t, cam))
+	if got := waitPlayed(t, cam); got != 1 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 1)
+	}
 
 	// main session is not interrupted
-	require.Equal(t, []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(0))
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(0); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+		t.Fatalf("cam.methods(0) = %v, want %v", got, want)
+	}
 	// backchannel session only setups the backchannel media
-	require.Equal(t, []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(1))
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(1); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+		t.Fatalf("cam.methods(1) = %v, want %v", got, want)
+	}
 
 	// 3. Audio from the client is sent to the camera with the backchannel session
 	for seq := uint16(0); ; seq++ {
@@ -183,8 +207,12 @@ func TestBackchannelSeparateSession(t *testing.T) {
 		select {
 		case data := <-cam.rtp:
 			packet := &rtp.Packet{}
-			require.Nil(t, packet.Unmarshal(data))
-			require.Len(t, packet.Payload, 160)
+			if err := packet.Unmarshal(data); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(packet.Payload); got != 160 {
+				t.Fatalf("len(packet.Payload) = %v, want %v", got, 160)
+			}
 			goto stop
 		case <-time.After(20 * time.Millisecond):
 		}
@@ -196,12 +224,27 @@ func TestBackchannelSeparateSession(t *testing.T) {
 
 stop:
 	// 4. Stop closes both sessions
-	require.Nil(t, client.Stop())
-	require.Eventually(t, func() bool {
-		return len(cam.methods(0)) == 4 && len(cam.methods(1)) == 4
-	}, time.Second, 10*time.Millisecond, fmt.Sprint(cam.methods(1)))
-	require.Equal(t, MethodTeardown, cam.methods(0)[len(cam.methods(0))-1])
-	require.Equal(t, MethodTeardown, cam.methods(1)[3])
+	if err := client.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	{
+		check := func() bool {
+			return len(cam.methods(0)) == 4 && len(cam.methods(1)) == 4
+		}
+		deadline := time.Now().Add(time.Second)
+		for !check() {
+			if !time.Now().Before(deadline) {
+				t.Fatalf("condition not met within %v; %v", time.Second, fmt.Sprint(cam.methods(1)))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if got := cam.methods(0)[len(cam.methods(0))-1]; got != MethodTeardown {
+		t.Fatalf("cam.methods(0)[len(cam.methods(0))-1] = %q, want %q", got, MethodTeardown)
+	}
+	if got := cam.methods(1)[3]; got != MethodTeardown {
+		t.Fatalf("cam.methods(1)[3] = %q, want %q", got, MethodTeardown)
+	}
 }
 
 // TestBackchannelFallback - camera doesn't accept a separate backchannel session,
@@ -213,33 +256,58 @@ func TestBackchannelFallback(t *testing.T) {
 	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
 	client.Backchannel = true
 
-	require.Nil(t, client.Dial())
-	require.Nil(t, client.Describe())
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
 
 	video, backchannel := client.GetMedias()[0], client.GetMedias()[1]
 
 	_, err := client.GetTrack(video, video.Codecs[0])
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	go func() { _ = client.Start() }()
 	defer client.Stop()
 
-	require.Equal(t, 0, waitPlayed(t, cam))
+	if got := waitPlayed(t, cam); got != 0 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 0)
+	}
 
 	mic := core.NewReceiver(
 		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
 		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
 	)
-	require.Nil(t, client.AddTrack(backchannel, backchannel.Codecs[0], mic))
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
 
 	// main session is played again after reconnect with video and backchannel
-	require.Equal(t, 2, waitPlayed(t, cam))
-	require.Equal(t, []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2))
-	require.Nil(t, client.backchannel)
+	if got := waitPlayed(t, cam); got != 2 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2); !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+		t.Fatalf("cam.methods(2) = %v, want %v", got, want)
+	}
+	if got := client.backchannel; got != nil {
+		t.Fatalf("client.backchannel = %v, want nil", got)
+	}
 
 	// failed backchannel session and old main session are closed
-	require.Eventually(t, func() bool {
-		return fmt.Sprint(cam.methods(1)) == fmt.Sprint([]string{MethodDescribe, MethodSetup, MethodTeardown}) &&
-			fmt.Sprint(cam.methods(0)) == fmt.Sprint([]string{MethodDescribe, MethodSetup, MethodPlay, MethodTeardown})
-	}, time.Second, 10*time.Millisecond, "%v %v", cam.methods(0), cam.methods(1))
+	{
+		check := func() bool {
+			return fmt.Sprint(cam.methods(1)) == fmt.Sprint([]string{MethodDescribe, MethodSetup, MethodTeardown}) &&
+				fmt.Sprint(cam.methods(0)) == fmt.Sprint([]string{MethodDescribe, MethodSetup, MethodPlay, MethodTeardown})
+		}
+		deadline := time.Now().Add(time.Second)
+		for !check() {
+			if !time.Now().Before(deadline) {
+				t.Fatalf("condition not met within %v; %s", time.Second, fmt.Sprintf("%v %v", cam.methods(0), cam.methods(1)))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 }

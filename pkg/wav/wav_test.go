@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
 func TestHeaderValidation(t *testing.T) {
@@ -17,7 +16,9 @@ func TestHeaderValidation(t *testing.T) {
 		{Name: core.CodecPCML, ClockRate: math.MaxUint32},
 		{Name: core.CodecPCMA, ClockRate: 8000, Channels: 2},
 	} {
-		require.Nil(t, Header(codec))
+		if got := Header(codec); got != nil {
+			t.Fatalf("Header(codec) = %v, want nil", got)
+		}
 	}
 
 	for _, tc := range []struct {
@@ -30,10 +31,20 @@ func TestHeaderValidation(t *testing.T) {
 		{core.Codec{Name: core.CodecPCMA, ClockRate: 48000, Channels: 1}, 1, 1},
 	} {
 		b := Header(&tc.codec)
-		require.NotNil(t, b)
-		require.Equal(t, tc.channels, binary.LittleEndian.Uint16(b[22:]))
-		require.Equal(t, tc.codec.ClockRate, binary.LittleEndian.Uint32(b[24:]))
-		require.Equal(t, tc.codec.ClockRate*uint32(tc.align), binary.LittleEndian.Uint32(b[28:]))
-		require.Equal(t, tc.align, binary.LittleEndian.Uint16(b[32:]))
+		if got := b; got == nil {
+			t.Fatalf("b = %v, want non-nil", got)
+		}
+		if want, got := tc.channels, binary.LittleEndian.Uint16(b[22:]); got != want {
+			t.Fatalf("binary.LittleEndian.Uint16(b[22:]) = %v, want %v", got, want)
+		}
+		if want, got := tc.codec.ClockRate, binary.LittleEndian.Uint32(b[24:]); got != want {
+			t.Fatalf("binary.LittleEndian.Uint32(b[24:]) = %v, want %v", got, want)
+		}
+		if want, got := tc.codec.ClockRate*uint32(tc.align), binary.LittleEndian.Uint32(b[28:]); got != want {
+			t.Fatalf("binary.LittleEndian.Uint32(b[28:]) = %v, want %v", got, want)
+		}
+		if want, got := tc.align, binary.LittleEndian.Uint16(b[32:]); got != want {
+			t.Fatalf("binary.LittleEndian.Uint16(b[32:]) = %v, want %v", got, want)
+		}
 	}
 }

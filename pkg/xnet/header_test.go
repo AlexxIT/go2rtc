@@ -2,9 +2,8 @@ package xnet
 
 import (
 	"net/textproto"
+	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestContentLength(t *testing.T) {
@@ -39,12 +38,18 @@ func TestContentLength(t *testing.T) {
 
 			got, err := ContentLength(header, tt.maxSize)
 			if tt.wantErr != "" {
-				require.ErrorContains(t, err, tt.wantErr)
+				if err, want := err, tt.wantErr; err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %v, want %v", err, want)
+				}
 				return
 			}
 
-			require.NoError(t, err)
-			require.Equal(t, tt.want, got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want, got := tt.want, got; got != want {
+				t.Fatalf("got = %v, want %v", got, want)
+			}
 		})
 	}
 }

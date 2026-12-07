@@ -2,6 +2,7 @@ package pcm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,33 +12,46 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
-	"github.com/stretchr/testify/require"
 )
 
 func newTestBackchannel(t *testing.T, mode, timeout string) (*Backchannel, *core.Receiver) {
 	t.Helper()
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	d, err := time.ParseDuration(timeout)
 	if timeout == "-1" {
 		d, err = -time.Second, nil
 	}
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	args := []string{exe, "-test.run=^TestBackchannelHelperProcess$", "--", mode}
 	process, err := exec.Start(args, exec.Options{Stdin: true, KillSignal: os.Kill})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = process.Close(); _ = process.Wait() })
 	wr := &testProcessTransport{TimeoutWriter: core.NewTimeoutWriter(process, d), process: process, writing: make(chan struct{}, 1)}
 	p, err := NewBackchannel(wr, "")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = p.Stop() })
 
 	media := p.GetMedias()[0]
 	codec := media.Codecs[0]
-	require.Equal(t, core.CodecPCML, codec.Name)
-	require.EqualValues(t, 16000, codec.ClockRate)
+	if got := codec.Name; got != core.CodecPCML {
+		t.Fatalf("codec.Name = %q, want %q", got, core.CodecPCML)
+	}
+	if got := codec.ClockRate; got != 16000 {
+		t.Fatalf("codec.ClockRate = %v, want %v", got, 16000)
+	}
 	track := core.NewReceiver(media, codec)
-	require.NoError(t, p.AddTrack(media, codec, track))
+	if err := p.AddTrack(media, codec, track); err != nil {
+		t.Fatal(err)
+	}
 	return p, track
 }
 
@@ -55,47 +69,81 @@ func waitTestBackchannelResult(t *testing.T, done <-chan error) error {
 // The already running child receives audio and Start reports its normal exit.
 func TestBackchannelWrite(t *testing.T) {
 	p, track := newTestBackchannel(t, "read", "5s")
-	require.Equal(t, "connected", p.Senders[0].State())
-	require.Error(t, p.AddTrack(p.Medias[0], track.Codec, track))
+	if got := p.Senders[0].State(); got != "connected" {
+		t.Fatalf("p.Senders[0].State() = %q, want %q", got, "connected")
+	}
+	if (p.AddTrack(p.Medias[0], track.Codec, track)) == nil {
+		t.Fatalf("expected an error from p.AddTrack(p.Medias[0], track.Codec, track)")
+	}
 
 	track.WriteRTP(&core.Packet{Payload: []byte("pcm test")})
 	done := make(chan error, 1)
 	go func() { done <- p.Start() }()
-	require.NoError(t, waitTestBackchannelResult(t, done))
-	require.NoError(t, p.Stop())
+	if err := waitTestBackchannelResult(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 
 	b, err := json.Marshal(p)
-	require.NoError(t, err)
-	require.Contains(t, string(b), `"bytes_send":8`)
-	require.NoError(t, p.Stop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, part := string(b), `"bytes_send":8`; !strings.Contains(got, part) {
+		t.Fatalf("string(b) = %q, want to contain %q", got, part)
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A producer may be stopped even before a track has been selected.
 func TestBackchannelStopBeforeAddTrack(t *testing.T) {
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	process, err := exec.Start([]string{exe, "-test.run=^TestBackchannelHelperProcess$", "--", "sleep"}, exec.Options{Stdin: true, KillSignal: os.Kill})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = process.Close(); _ = process.Wait() })
 	p, err := NewBackchannel(process, "")
-	require.NoError(t, err)
-	require.NoError(t, p.Stop())
-	require.NoError(t, p.Start())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-process.Done():
 	default:
 		t.Fatal("process was not reaped before Stop returned")
 	}
-	require.NoError(t, p.Stop())
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Stop after AddTrack but before Start must also release the child and sender.
 func TestBackchannelStopBeforeStart(t *testing.T) {
 	p, _ := newTestBackchannel(t, "sleep", "-1")
-	require.NoError(t, p.Stop())
-	require.NoError(t, p.Start())
-	require.Equal(t, "closed", p.Senders[0].State())
-	require.NoError(t, p.Stop())
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Senders[0].State(); got != "closed" {
+		t.Fatalf("p.Senders[0].State() = %q, want %q", got, "closed")
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The child never reads stdin. A packet larger than the pipe buffer must
@@ -106,13 +154,17 @@ func TestBackchannelWriteTimeout(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- p.Start() }()
 
-	require.ErrorIs(t, waitTestBackchannelResult(t, done), os.ErrDeadlineExceeded)
+	if err, want := waitTestBackchannelResult(t, done), os.ErrDeadlineExceeded; !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
 	select {
 	case <-p.Writer.(*testProcessTransport).process.Done():
 	default:
 		t.Fatal("process was not reaped before Start returned")
 	}
-	require.ErrorIs(t, p.Stop(), os.ErrDeadlineExceeded)
+	if err, want := p.Stop(), os.ErrDeadlineExceeded; !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
 }
 
 // A closed stdin is not necessarily a process exit. Even without a deadline,
@@ -122,13 +174,26 @@ func TestBackchannelWriteError(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- p.Start() }()
 	process := p.Writer.(*testProcessTransport).process
-	require.Eventually(t, func() bool {
-		return process.Stderr() == "stdin closed\n"
-	}, 5*time.Second, 10*time.Millisecond)
+	{
+		check := func() bool {
+			return process.Stderr() == "stdin closed\n"
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for !check() {
+			if !time.Now().Before(deadline) {
+				t.Fatalf("condition not met within %v", 5*time.Second)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 
 	track.WriteRTP(&core.Packet{Payload: []byte("x")})
-	require.NoError(t, waitTestBackchannelResult(t, done))
-	require.NoError(t, p.Start())
+	if err := waitTestBackchannelResult(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-process.Done():
 	default:
@@ -141,7 +206,9 @@ func TestBackchannelExitError(t *testing.T) {
 	p, _ := newTestBackchannel(t, "exit-error", "-1")
 	done := make(chan error, 1)
 	go func() { done <- p.Start() }()
-	require.ErrorContains(t, waitTestBackchannelResult(t, done), "backchannel test failure")
+	if err, want := waitTestBackchannelResult(t, done), "backchannel test failure"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
 }
 
 // Even without a write timeout, Stop must join the process and sender.
@@ -160,15 +227,21 @@ func TestBackchannelStop(t *testing.T) {
 
 	stopped := make(chan error, 1)
 	go func() { stopped <- p.Stop() }()
-	require.NoError(t, waitTestBackchannelResult(t, stopped))
+	if err := waitTestBackchannelResult(t, stopped); err != nil {
+		t.Fatal(err)
+	}
 	_ = waitTestBackchannelResult(t, done) // Stop can interrupt a pending write.
 	select {
 	case <-process.Done():
 	default:
 		t.Fatal("process was not reaped before Stop returned")
 	}
-	require.Equal(t, "closed", p.Senders[0].State())
-	require.NoError(t, p.Stop())
+	if got := p.Senders[0].State(); got != "closed" {
+		t.Fatalf("p.Senders[0].State() = %q, want %q", got, "closed")
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Child processes exercise real stdin pipes without depending on FFmpeg.
@@ -182,8 +255,12 @@ func TestBackchannelHelperProcess(t *testing.T) {
 	case "read":
 		b := make([]byte, len("pcm test"))
 		_, err := io.ReadFull(os.Stdin, b)
-		require.NoError(t, err)
-		require.Equal(t, "pcm test", string(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(b); got != "pcm test" {
+			t.Fatalf("string(b) = %q, want %q", got, "pcm test")
+		}
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "closed":
@@ -227,20 +304,30 @@ func (t *testProcessTransport) Wait() error {
 func TestBackchannelPartialWrite(t *testing.T) {
 	for _, header := range []bool{false, true} {
 		p, err := NewBackchannel(partialPipeWriter{}, "")
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		media := p.Medias[0]
 		track := core.NewReceiver(media, media.Codecs[0])
 
 		if header {
 			p.Header = func(*core.Codec) []byte { return []byte("head") }
-			require.ErrorIs(t, p.AddTrack(media, track.Codec, track), io.ErrShortWrite)
+			if err, want := p.AddTrack(media, track.Codec, track), io.ErrShortWrite; !errors.Is(err, want) {
+				t.Fatalf("error = %v, want %v", err, want)
+			}
 		} else {
-			require.NoError(t, p.AddTrack(media, track.Codec, track))
+			if err := p.AddTrack(media, track.Codec, track); err != nil {
+				t.Fatal(err)
+			}
 			track.WriteRTP(&core.Packet{Payload: []byte("data")})
 		}
 
-		require.NoError(t, p.Stop())
-		require.EqualValues(t, 2, p.sent.Load())
+		if err := p.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.sent.Load(); got != 2 {
+			t.Fatalf("p.sent.Load() = %v, want %v", got, 2)
+		}
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 func TestBuggy_RTSP_AAC(t *testing.T) {
@@ -30,7 +29,9 @@ func TestBuggy_RTSP_AAC(t *testing.T) {
 		size = len(packet.Payload)
 	})(packet)
 
-	require.Equal(t, len(payload), size+ADTSHeaderSize)
+	if want, got := len(payload), size+ADTSHeaderSize; got != want {
+		t.Fatalf("size+ADTSHeaderSize = %v, want %v", got, want)
+	}
 }
 
 func TestMalformedRTP(t *testing.T) {
@@ -54,13 +55,21 @@ func TestMalformedRTP(t *testing.T) {
 			called := false
 			packet := &rtp.Packet{Payload: tt.payload}
 			RTPDepay(func(*core.Packet) { called = true })(packet)
-			require.False(t, called)
+			if called {
+				t.Fatalf("called = true, want false")
+			}
 
 			RTPToADTS(codec, func(*core.Packet) { called = true })(packet)
-			require.False(t, called)
+			if called {
+				t.Fatalf("called = true, want false")
+			}
 
-			require.NotPanics(t, func() { RTPTimeSize(tt.payload) })
-			require.Nil(t, RTPToCodec(tt.payload))
+			{
+				RTPTimeSize(tt.payload)
+			}
+			if got := RTPToCodec(tt.payload); got != nil {
+				t.Fatalf("RTPToCodec(tt.payload) = %v, want nil", got)
+			}
 		})
 	}
 }

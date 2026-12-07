@@ -1,11 +1,11 @@
 package flv
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 func tagTimeMS(tag []byte) uint32 {
@@ -34,6 +34,8 @@ func TestPayloaderFirstPacketZeroTimestamp(t *testing.T) {
 	}
 	for i, c := range cases {
 		tag := pay(&rtp.Packet{Header: rtp.Header{Timestamp: c.ts}, Payload: c.payload})
-		require.Equal(t, c.wantMS, tagTimeMS(tag), "packet %d", i)
+		if want, got := c.wantMS, tagTimeMS(tag); got != want {
+			t.Fatalf("tagTimeMS(tag) = %v, want %v; %s", got, want, fmt.Sprintf("packet %d", i))
+		}
 	}
 }

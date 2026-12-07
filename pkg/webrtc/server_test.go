@@ -9,7 +9,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/require"
 )
 
 func TestOfferWithoutMedia(t *testing.T) {
@@ -43,11 +42,15 @@ func TestRenegotiationBackchannel(t *testing.T) {
 	t.Parallel()
 
 	api, err := NewAPI()
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// go2rtc side
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	conn := NewConn(pc)
 	conn.Mode = core.ModePassiveConsumer
@@ -55,7 +58,9 @@ func TestRenegotiationBackchannel(t *testing.T) {
 
 	// browser side
 	browser, err := webrtc.NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer browser.Close()
 
 	browserRecv := make(chan struct{}, 1)
@@ -82,30 +87,46 @@ func TestRenegotiationBackchannel(t *testing.T) {
 	_, err = browser.AddTransceiverFromKind(
 		webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly},
 	)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	err = conn.SetOffer(createOffer(t, browser))
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// simulate streams.AddConsumer: camera audio => browser
 	media := conn.getMedia("0", core.DirectionSendonly)
-	require.NotNil(t, media)
+	if got := media; got == nil {
+		t.Fatalf("media = %v, want non-nil", got)
+	}
 	codec := getCodec(media, core.CodecOpus)
-	require.NotNil(t, codec)
+	if got := codec; got == nil {
+		t.Fatalf("codec = %v, want non-nil", got)
+	}
 
 	camera := core.NewReceiver(
 		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
 		&core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2, PayloadType: 111},
 	)
 	err = conn.AddTrack(media, codec, camera)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	answer, err := conn.GetCompleteAnswer(nil, nil)
-	require.Nil(t, err)
-	require.Contains(t, answer, "a=sendonly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, part := answer, "a=sendonly"; !strings.Contains(got, part) {
+		t.Fatalf("answer = %q, want to contain %q", got, part)
+	}
 
 	err = browser.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	select {
 	case <-connected:
@@ -117,27 +138,47 @@ func TestRenegotiationBackchannel(t *testing.T) {
 	mic, err := webrtc.NewTrackLocalStaticRTP(
 		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "audio", "browser",
 	)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	_, err = browser.AddTrack(mic)
-	require.Nil(t, err)
-	require.Len(t, browser.GetTransceivers(), 1) // same transceiver reused
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(browser.GetTransceivers()); got != 1 {
+		t.Fatalf("len(browser.GetTransceivers()) = %v, want %v", got, 1)
+	} // same transceiver reused
 
 	reoffer := createOffer(t, browser)
-	require.True(t, conn.IsReOffer(reoffer))
+	if !(conn.IsReOffer(reoffer)) {
+		t.Fatalf("conn.IsReOffer(reoffer) = false, want true")
+	}
 
 	medias, err := conn.SetReOffer(reoffer)
-	require.Nil(t, err)
-	require.Len(t, medias, 1)
-	require.Equal(t, core.DirectionRecvonly, medias[0].Direction)
-	require.Equal(t, "0", medias[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(medias); got != 1 {
+		t.Fatalf("len(medias) = %v, want %v", got, 1)
+	}
+	if got := medias[0].Direction; got != core.DirectionRecvonly {
+		t.Fatalf("medias[0].Direction = %q, want %q", got, core.DirectionRecvonly)
+	}
+	if got := medias[0].ID; got != "0" {
+		t.Fatalf("medias[0].ID = %q, want %q", got, "0")
+	}
 
 	// simulate streams.AddConsumerMedias: browser audio => camera backchannel
 	backCodec := getCodec(medias[0], core.CodecOpus)
-	require.NotNil(t, backCodec)
+	if got := backCodec; got == nil {
+		t.Fatalf("backCodec = %v, want non-nil", got)
+	}
 
 	backchannel, err := conn.GetTrack(medias[0], backCodec)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	cameraRecv := make(chan struct{}, 1)
 	sink := core.NewSender(medias[0], backCodec)
@@ -150,11 +191,17 @@ func TestRenegotiationBackchannel(t *testing.T) {
 	sink.WithParent(backchannel).Start()
 
 	answer, err = conn.GetAnswer()
-	require.Nil(t, err)
-	require.Contains(t, answer, "a=sendrecv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, part := answer, "a=sendrecv"; !strings.Contains(got, part) {
+		t.Fatalf("answer = %q, want to contain %q", got, part)
+	}
 
 	err = browser.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// 3. Check media flows in both directions on the same connection
 	var gotCamera, gotBrowser bool
@@ -183,20 +230,30 @@ func TestRenegotiationBackchannel(t *testing.T) {
 
 	// 4. New offer from another browser is not a renegotiation
 	other, err := webrtc.NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer other.Close()
 
 	_, err = other.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio)
-	require.Nil(t, err)
-	require.False(t, conn.IsReOffer(createOffer(t, other)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn.IsReOffer(createOffer(t, other)) {
+		t.Fatalf("conn.IsReOffer(createOffer(t, other)) = true, want false")
+	}
 }
 
 func createOffer(t *testing.T, pc *webrtc.PeerConnection) string {
 	offer, err := pc.CreateOffer(nil)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	gathered := webrtc.GatheringCompletePromise(pc)
-	require.Nil(t, pc.SetLocalDescription(offer))
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
 	<-gathered
 
 	return pc.LocalDescription().SDP
@@ -264,12 +321,18 @@ a=fingerprint:sha-256 A2:93:53:50:E4:2F:C5:4E:DF:7C:70:99:5A:A7:39:50:1A:63:E5:B
 `
 
 	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	conn := NewConn(pc)
 	err = conn.SetOffer(offer)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	_, err = conn.GetAnswer()
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 }

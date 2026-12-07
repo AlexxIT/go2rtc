@@ -2,6 +2,7 @@ package rtsp
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -12,14 +13,15 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 func TestServerReusesSessionForTracks(t *testing.T) {
 	peer, conn := net.Pipe()
 	defer peer.Close()
 	defer conn.Close()
-	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	server := NewServer(conn)
 	server.mode = core.ModePassiveConsumer
 	codecs := []*core.Codec{
@@ -29,7 +31,9 @@ func TestServerReusesSessionForTracks(t *testing.T) {
 	for _, codec := range codecs {
 		media := &core.Media{Kind: core.GetKind(codec.Name), Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}}
 		track := core.NewReceiver(media, codec)
-		require.NoError(t, server.AddTrack(media, codec, track))
+		if err := server.AddTrack(media, codec, track); err != nil {
+			t.Fatal(err)
+		}
 	}
 	defer func() {
 		for _, sender := range server.Senders {
@@ -42,25 +46,45 @@ func TestServerReusesSessionForTracks(t *testing.T) {
 	session := ""
 	for i := range 2 {
 		_, err := fmt.Fprintf(peer, "SETUP rtsp://camera.test/stream/trackID=%d RTSP/1.0\r\nCSeq: %d\r\nTransport: RTP/AVP/TCP;unicast;interleaved=%d-%d\r\nSession: %s\r\n\r\n", i, i+1, 2*i, 2*i+1, session)
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		response, err := tcp.ReadResponse(reader)
-		require.NoError(t, err)
-		require.Equal(t, 200, response.StatusCode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := response.StatusCode; got != 200 {
+			t.Fatalf("response.StatusCode = %v, want %v", got, 200)
+		}
 		current, _, _ := strings.Cut(response.Header.Get("Session"), ";")
-		require.NotEmpty(t, current)
+		if got := len(current); got == 0 {
+			t.Fatalf("len(current) = %v, want nonzero, not %v", got, 0)
+		}
 		if i == 0 {
 			session = current
 		} else {
-			require.Equal(t, session, current)
+			if want, got := session, current; got != want {
+				t.Fatalf("current = %q, want %q", got, want)
+			}
 		}
-		require.Equal(t, fmt.Sprintf("RTP/AVP/TCP;unicast;interleaved=%d-%d", 2*i, 2*i+1), response.Header.Get("Transport"))
+		if want, got := fmt.Sprintf("RTP/AVP/TCP;unicast;interleaved=%d-%d", 2*i, 2*i+1), response.Header.Get("Transport"); got != want {
+			t.Fatalf("response.Header.Get(\"Transport\") = %q, want %q", got, want)
+		}
 	}
 	_, err := fmt.Fprintf(peer, "PLAY rtsp://camera.test/stream RTSP/1.0\r\nCSeq: 3\r\nSession: %s\r\n\r\n", session)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	response, err := tcp.ReadResponse(reader)
-	require.NoError(t, err)
-	require.Equal(t, 200, response.StatusCode)
-	require.NoError(t, <-done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := response.StatusCode; got != 200 {
+		t.Fatalf("response.StatusCode = %v, want %v", got, 200)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	for i, sender := range server.Senders {
 		sent := make(chan struct{})
 		go func() {
@@ -69,15 +93,27 @@ func TestServerReusesSessionForTracks(t *testing.T) {
 		}()
 		header := make([]byte, 4)
 		_, err = io.ReadFull(reader, header)
-		require.NoError(t, err)
-		require.Equal(t, byte('$'), header[0])
-		require.Equal(t, byte(2*i), header[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := header[0]; got != byte('$') {
+			t.Fatalf("header[0] = %v, want %v", got, byte('$'))
+		}
+		if want, got := byte(2*i), header[1]; got != want {
+			t.Fatalf("header[1] = %v, want %v", got, want)
+		}
 		payload := make([]byte, int(header[2])<<8|int(header[3]))
 		_, err = io.ReadFull(reader, payload)
-		require.NoError(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		packet := new(rtp.Packet)
-		require.NoError(t, packet.Unmarshal(payload))
-		require.Equal(t, []byte{1, 2, 3}, packet.Payload)
+		if err := packet.Unmarshal(payload); err != nil {
+			t.Fatal(err)
+		}
+		if want, got := []byte{1, 2, 3}, packet.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+			t.Fatalf("packet.Payload = %x, want %x", got, want)
+		}
 		<-sent
 	}
 }
@@ -100,7 +136,9 @@ func TestServerAnnounce(t *testing.T) {
 			peer, conn := net.Pipe()
 			defer peer.Close()
 			defer conn.Close()
-			require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+			if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
 
 			server := NewServer(conn)
 			done := make(chan error, 1)
@@ -108,33 +146,65 @@ func TestServerAnnounce(t *testing.T) {
 
 			body := header + tt.medias
 			_, err := fmt.Fprintf(peer, "ANNOUNCE rtsp://camera.test/stream RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
-			require.NoError(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			if tt.wantErr {
-				require.ErrorContains(t, <-done, "SDP media has no codecs")
-				require.Empty(t, server.Receivers)
-				require.Zero(t, server.mode)
+				if err, want := <-done, "SDP media has no codecs"; err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %v, want %v", err, want)
+				}
+				if got := len(server.Receivers); got != 0 {
+					t.Fatalf("len(server.Receivers) = %v, want %v", got, 0)
+				}
+				if got := server.mode; got != 0 {
+					t.Fatalf("server.mode = %v, want %v", got, 0)
+				}
 				return
 			}
 
 			reader := bufio.NewReader(peer)
 			res, err := tcp.ReadResponse(reader)
-			require.NoError(t, err)
-			require.Equal(t, 200, res.StatusCode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.StatusCode; got != 200 {
+				t.Fatalf("res.StatusCode = %v, want %v", got, 200)
+			}
 
 			_, err = fmt.Fprint(peer, "RECORD rtsp://camera.test/stream RTSP/1.0\r\nCSeq: 2\r\n\r\n")
-			require.NoError(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 			res, err = tcp.ReadResponse(reader)
-			require.NoError(t, err)
-			require.Equal(t, 200, res.StatusCode)
-			require.NoError(t, <-done)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.StatusCode; got != 200 {
+				t.Fatalf("res.StatusCode = %v, want %v", got, 200)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
 
-			require.Equal(t, core.ModePassiveProducer, server.mode)
-			require.Len(t, server.Receivers, 2)
-			require.Equal(t, core.CodecH264, server.Receivers[0].Codec.Name)
-			require.Equal(t, core.CodecPCMA, server.Receivers[1].Codec.Name)
-			require.Equal(t, byte(0), server.Receivers[0].ID)
-			require.Equal(t, byte(2), server.Receivers[1].ID)
+			if got := server.mode; got != core.ModePassiveProducer {
+				t.Fatalf("server.mode = %v, want %v", got, core.ModePassiveProducer)
+			}
+			if got := len(server.Receivers); got != 2 {
+				t.Fatalf("len(server.Receivers) = %v, want %v", got, 2)
+			}
+			if got := server.Receivers[0].Codec.Name; got != core.CodecH264 {
+				t.Fatalf("server.Receivers[0].Codec.Name = %q, want %q", got, core.CodecH264)
+			}
+			if got := server.Receivers[1].Codec.Name; got != core.CodecPCMA {
+				t.Fatalf("server.Receivers[1].Codec.Name = %q, want %q", got, core.CodecPCMA)
+			}
+			if got := server.Receivers[0].ID; got != byte(0) {
+				t.Fatalf("server.Receivers[0].ID = %v, want %v", got, byte(0))
+			}
+			if got := server.Receivers[1].ID; got != byte(2) {
+				t.Fatalf("server.Receivers[1].ID = %v, want %v", got, byte(2))
+			}
 		})
 	}
 }

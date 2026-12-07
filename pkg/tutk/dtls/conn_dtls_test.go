@@ -12,7 +12,6 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/tutk"
 	"github.com/pion/dtls/v3"
-	"github.com/stretchr/testify/require"
 )
 
 // dtlsPair connects a DTLS client and server through in-memory channels.
@@ -40,8 +39,12 @@ func dtlsPair(t *testing.T, ctx context.Context) (client, server *dtls.Conn) {
 	}()
 
 	client, err := NewDTLSClient(ctx, iotcChannelMain, addr, forward(toServer), toClient, psk)
-	require.NoError(t, err)
-	require.NoError(t, <-errs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
 	return client, server
 }
 
@@ -62,7 +65,9 @@ func TestCloseWhileAckTickerRunning(t *testing.T) {
 	}()
 
 	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	connCtx, connCancel := context.WithCancel(ctx)
 	c := &DTLSConn{
@@ -77,12 +82,18 @@ func TestCloseWhileAckTickerRunning(t *testing.T) {
 	binary.LittleEndian.PutUint16(resp, magicAVLoginResp)
 	c.rawCmd <- resp
 
-	require.NoError(t, c.AVClientStart(time.Second))
+	if err := c.AVClientStart(time.Second); err != nil {
+		t.Fatal(err)
+	}
 
 	// Let the ACK ticker (100ms interval) fire at least once before closing.
 	time.Sleep(250 * time.Millisecond)
-	require.NoError(t, c.Close())
-	require.Nil(t, c.getClientConn())
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.getClientConn(); got != nil {
+		t.Fatalf("c.getClientConn() = %v, want nil", got)
+	}
 }
 
 func TestAVRecvFrameDataHonorsDeadline(t *testing.T) {

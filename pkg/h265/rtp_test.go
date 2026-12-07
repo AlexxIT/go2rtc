@@ -8,7 +8,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 func TestRTPDepayIgnoresFUContinuationWithoutStart(t *testing.T) {
@@ -23,7 +22,9 @@ func TestRTPDepayIgnoresFUContinuationWithoutStart(t *testing.T) {
 	depay(&rtp.Packet{Header: rtp.Header{SequenceNumber: 2}, Payload: []byte{0x62, 1, 0x40 | NALUTypeIFrame, 0xBB}})
 	depay(&rtp.Packet{Header: rtp.Header{SequenceNumber: 3, Marker: true}, Payload: []byte{0x62, 1, NALUTypeIFrame, 0xCC}})
 
-	require.Nil(t, output)
+	if got := output; got != nil {
+		t.Fatalf("output = %v, want nil", got)
+	}
 }
 
 func TestRTPDepayReassemblesFU(t *testing.T) {
@@ -44,8 +45,12 @@ func TestRTPDepayReassemblesFU(t *testing.T) {
 		depay(packet)
 	}
 
-	require.NotNil(t, output)
-	require.Equal(t, h264.JoinNALU([]byte{byte(NALUTypeIFrame << 1), 1, 0xAA, 0xBB, 0xCC}), output.Payload)
+	if got := output; got == nil {
+		t.Fatalf("output = %v, want non-nil", got)
+	}
+	if want, got := h264.JoinNALU([]byte{byte(NALUTypeIFrame << 1), 1, 0xAA, 0xBB, 0xCC}), output.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("output.Payload = %x, want %x", got, want)
+	}
 }
 
 func TestRTPDepayDropsShortFU(t *testing.T) {
@@ -53,9 +58,9 @@ func TestRTPDepayDropsShortFU(t *testing.T) {
 		t.Fatal("forwarded a short FU")
 	})
 	for _, payload := range [][]byte{{0x62, 1, 0x80}, {0x62, 1, 0x40}} {
-		require.NotPanics(t, func() {
+		{
 			depay(&rtp.Packet{Header: rtp.Header{Marker: true}, Payload: payload})
-		})
+		}
 	}
 }
 
@@ -70,7 +75,9 @@ func TestRTPDepayAggregationPacket(t *testing.T) {
 	sei := testNALU(NALUTypePrefixSEI, 30)
 
 	fu := testFU(idr, 120)
-	require.Len(t, fu, 3)
+	if got := len(fu); got != 3 {
+		t.Fatalf("len(fu) = %v, want %v", got, 3)
+	}
 
 	codec := &core.Codec{
 		Name:      core.CodecH265,
@@ -83,12 +90,20 @@ func TestRTPDepayAggregationPacket(t *testing.T) {
 		testAU(testAP(pFrame, sei)),
 	)
 
-	require.Len(t, aus, 2)
+	if got := len(aus); got != 2 {
+		t.Fatalf("len(aus) = %v, want %v", got, 2)
+	}
 
 	// Parameter sets from the AP, without a second copy from the SDP.
-	require.Equal(t, h264.JoinNALU(vps, sps, pps, idr), aus[0])
-	require.True(t, IsKeyframe(aus[0]))
-	require.Equal(t, h264.JoinNALU(pFrame, sei), aus[1])
+	if want, got := h264.JoinNALU(vps, sps, pps, idr), aus[0]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[0] = %x, want %x", got, want)
+	}
+	if !(IsKeyframe(aus[0])) {
+		t.Fatalf("IsKeyframe(aus[0]) = false, want true")
+	}
+	if want, got := h264.JoinNALU(pFrame, sei), aus[1]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[1] = %x, want %x", got, want)
+	}
 }
 
 func TestRTPDepayAggregationPacketBroken(t *testing.T) {
@@ -114,13 +129,19 @@ func TestRTPDepayAggregationPacketBroken(t *testing.T) {
 				testAU(testAP(vps, sps, pps), idr),
 			)
 
-			require.Len(t, aus, 2)
+			if got := len(aus); got != 2 {
+				t.Fatalf("len(aus) = %v, want %v", got, 2)
+			}
 
 			// No buffered NALUs from before or inside the broken AP.
-			require.Equal(t, h264.JoinNALU(idr), aus[0])
+			if want, got := h264.JoinNALU(idr), aus[0]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("aus[0] = %x, want %x", got, want)
+			}
 
 			// The next access unit is unaffected.
-			require.Equal(t, h264.JoinNALU(vps, sps, pps, idr), aus[1])
+			if want, got := h264.JoinNALU(vps, sps, pps, idr), aus[1]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("aus[1] = %x, want %x", got, want)
+			}
 		})
 	}
 }
@@ -144,12 +165,24 @@ func TestRTPDepayMarkedSEI(t *testing.T) {
 		testAU(testAP(vps, sps, pps), fuI[0], fuI[1], fuI[2], prefixSEI),
 	)
 
-	require.Len(t, aus, 4)
-	require.Equal(t, h264.JoinNALU(vps, sps, pps, idr, prefixSEI), aus[0])
-	require.True(t, IsKeyframe(aus[0]))
-	require.Equal(t, h264.JoinNALU(pFrame1, prefixSEI), aus[1])
-	require.Equal(t, h264.JoinNALU(pFrame2, suffixSEI), aus[2])
-	require.Equal(t, h264.JoinNALU(vps, sps, pps, idr, prefixSEI), aus[3])
+	if got := len(aus); got != 4 {
+		t.Fatalf("len(aus) = %v, want %v", got, 4)
+	}
+	if want, got := h264.JoinNALU(vps, sps, pps, idr, prefixSEI), aus[0]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[0] = %x, want %x", got, want)
+	}
+	if !(IsKeyframe(aus[0])) {
+		t.Fatalf("IsKeyframe(aus[0]) = false, want true")
+	}
+	if want, got := h264.JoinNALU(pFrame1, prefixSEI), aus[1]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[1] = %x, want %x", got, want)
+	}
+	if want, got := h264.JoinNALU(pFrame2, suffixSEI), aus[2]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[2] = %x, want %x", got, want)
+	}
+	if want, got := h264.JoinNALU(vps, sps, pps, idr, prefixSEI), aus[3]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[3] = %x, want %x", got, want)
+	}
 }
 
 func TestRTPDepayMarkedNALUnits(t *testing.T) {
@@ -169,10 +202,14 @@ func TestRTPDepayMarkedNALUnits(t *testing.T) {
 		testAU(fu[0], fu[1], fu[2]),
 	)
 
-	require.Len(t, aus, 1)
+	if got := len(aus); got != 1 {
+		t.Fatalf("len(aus) = %v, want %v", got, 1)
+	}
 
 	// SEI before picture data is skipped without breaking the sequence.
-	require.Equal(t, h264.JoinNALU(vps, sps, pps, idr), aus[0])
+	if want, got := h264.JoinNALU(vps, sps, pps, idr), aus[0]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[0] = %x, want %x", got, want)
+	}
 }
 
 func TestRTPDepayInterruptedFU(t *testing.T) {
@@ -198,8 +235,12 @@ func TestRTPDepayInterruptedFU(t *testing.T) {
 
 			// A non-FU packet interrupts the unfinished NALU.
 			// Its remaining FU fragments must also be discarded.
-			require.Len(t, aus, 1)
-			require.Equal(t, h264.JoinNALU(pFrame), aus[0])
+			if got := len(aus); got != 1 {
+				t.Fatalf("len(aus) = %v, want %v", got, 1)
+			}
+			if want, got := h264.JoinNALU(pFrame), aus[0]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("aus[0] = %x, want %x", got, want)
+			}
 		})
 	}
 }
@@ -226,7 +267,9 @@ func TestRTPDepayMarkedSEIAfterPacketLoss(t *testing.T) {
 		Payload: sei,
 	})
 
-	require.Empty(t, aus)
+	if got := len(aus); got != 0 {
+		t.Fatalf("len(aus) = %v, want %v", got, 0)
+	}
 
 	// Recover on the next access unit.
 	depay(&rtp.Packet{
@@ -234,8 +277,12 @@ func TestRTPDepayMarkedSEIAfterPacketLoss(t *testing.T) {
 		Payload: pFrame,
 	})
 
-	require.Len(t, aus, 1)
-	require.Equal(t, h264.JoinNALU(pFrame), aus[0])
+	if got := len(aus); got != 1 {
+		t.Fatalf("len(aus) = %v, want %v", got, 1)
+	}
+	if want, got := h264.JoinNALU(pFrame), aus[0]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[0] = %x, want %x", got, want)
+	}
 }
 
 func TestRTPPayDepayAggregation(t *testing.T) {
@@ -256,7 +303,9 @@ func TestRTPPayDepayAggregation(t *testing.T) {
 		packets++
 
 		// All NALUs fit into one aggregation packet.
-		require.Equal(t, byte(h265NaluAggregationPacketType), (packet.Payload[0]>>1)&0x3F)
+		if got := (packet.Payload[0] >> 1) & 0x3F; got != byte(h265NaluAggregationPacketType) {
+			t.Fatalf("(packet.Payload[0]>>1)&0x3F = %v, want %v", got, byte(h265NaluAggregationPacketType))
+		}
 
 		depay(packet)
 	})
@@ -268,9 +317,15 @@ func TestRTPPayDepayAggregation(t *testing.T) {
 		Payload: payload,
 	})
 
-	require.Equal(t, 1, packets)
-	require.Len(t, aus, 1)
-	require.Equal(t, payload, aus[0])
+	if got := packets; got != 1 {
+		t.Fatalf("packets = %v, want %v", got, 1)
+	}
+	if got := len(aus); got != 1 {
+		t.Fatalf("len(aus) = %v, want %v", got, 1)
+	}
+	if want, got := payload, aus[0]; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("aus[0] = %x, want %x", got, want)
+	}
 }
 
 // testNALU returns a NAL unit with header and payload of the given size.

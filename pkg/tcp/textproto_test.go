@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestName(t *testing.T) {
@@ -24,8 +22,12 @@ WWW-Authenticate: Digest realm="testrealm@host.com",
 	r := bufio.NewReader(buf)
 
 	res, err := ReadResponse(r)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.StatusCode; got != http.StatusUnauthorized {
+		t.Fatalf("res.StatusCode = %v, want %v", got, http.StatusUnauthorized)
+	}
 }
 
 func TestReadContentLength(t *testing.T) {
@@ -68,14 +70,24 @@ func TestReadContentLength(t *testing.T) {
 				r := bufio.NewReader(strings.NewReader(reader.startLine + tt.headers + "\r\n" + tt.data))
 				body, err := reader.read(r)
 				if tt.err != "" {
-					require.ErrorContains(t, err, tt.err)
+					if err, want := err, tt.err; err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("error = %v, want %v", err, want)
+					}
 				} else {
-					require.NoError(t, err)
+					if err != nil {
+						t.Fatal(err)
+					}
 				}
-				require.Equal(t, tt.body, body)
+				if want, got := tt.body, body; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+					t.Fatalf("body = %x, want %x", got, want)
+				}
 				rest, err := io.ReadAll(r)
-				require.NoError(t, err)
-				require.Equal(t, tt.rest, string(rest))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want, got := tt.rest, string(rest); got != want {
+					t.Fatalf("string(rest) = %q, want %q", got, want)
+				}
 			})
 		}
 	}
@@ -83,7 +95,9 @@ func TestReadContentLength(t *testing.T) {
 
 func TestRequestStringHeaderOrder(t *testing.T) {
 	u, err := url.Parse("rtsp://example.com/stream")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	req := &Request{
 		Method: "DESCRIBE",
@@ -106,7 +120,9 @@ func TestRequestStringHeaderOrder(t *testing.T) {
 		"Content-Length: 0\r\n" +
 		"\r\n"
 
-	require.Equal(t, expected, req.String())
+	if want, got := expected, req.String(); got != want {
+		t.Fatalf("req.String() = %q, want %q", got, want)
+	}
 }
 
 func TestResponseStringHeaderOrder(t *testing.T) {
@@ -126,7 +142,9 @@ func TestResponseStringHeaderOrder(t *testing.T) {
 		"Content-Length: 0\r\n" +
 		"\r\n"
 
-	require.Equal(t, expected, res.String())
+	if want, got := expected, res.String(); got != want {
+		t.Fatalf("res.String() = %q, want %q", got, want)
+	}
 }
 
 func TestWriteHeaders(t *testing.T) {
@@ -176,7 +194,9 @@ func TestWriteHeaders(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var s strings.Builder
 			writeHeaders(&s, tt.header)
-			require.Equal(t, tt.expected, s.String())
+			if want, got := tt.expected, s.String(); got != want {
+				t.Fatalf("s.String() = %q, want %q", got, want)
+			}
 		})
 	}
 }
@@ -214,12 +234,16 @@ func TestWriteHeadersOrder(t *testing.T) {
 
 	var s strings.Builder
 	writeHeaders(&s, header)
-	require.Equal(t, expected, s.String())
+	if want, got := expected, s.String(); got != want {
+		t.Fatalf("s.String() = %q, want %q", got, want)
+	}
 }
 
 func TestStringBody(t *testing.T) {
 	u, err := url.Parse("rtsp://example.com/stream")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	header := textproto.MIMEHeader{
 		"CSeq":           {"1"},
@@ -240,7 +264,9 @@ func TestStringBody(t *testing.T) {
 		"\r\n" +
 		"test"
 
-	require.Equal(t, expected, req.String())
+	if want, got := expected, req.String(); got != want {
+		t.Fatalf("req.String() = %q, want %q", got, want)
+	}
 
 	res := &Response{
 		Proto:  "RTSP/1.0",
@@ -255,5 +281,7 @@ func TestStringBody(t *testing.T) {
 		"\r\n" +
 		"test"
 
-	require.Equal(t, expected, res.String())
+	if want, got := expected, res.String(); got != want {
+		t.Fatalf("res.String() = %q, want %q", got, want)
+	}
 }

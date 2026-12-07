@@ -3,18 +3,20 @@ package h264
 import (
 	"bytes"
 	"encoding/hex"
+	"reflect"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 func TestAVCCToCodec(t *testing.T) {
 	s := "000000196764001fac2484014016ec0440000003004000000c23c60c920000000568ee32c8b0000000d365"
 	b, _ := hex.DecodeString(s)
 	codec := AVCCToCodec(b)
-	require.Equal(t, "packetization-mode=1;profile-level-id=64001f;sprop-parameter-sets=Z2QAH6wkhAFAFuwEQAAAAwBAAAAMI8YMkg==,aO4yyLA=", codec.FmtpLine)
+	if got := codec.FmtpLine; got != "packetization-mode=1;profile-level-id=64001f;sprop-parameter-sets=Z2QAH6wkhAFAFuwEQAAAAwBAAAAMI8YMkg==,aO4yyLA=" {
+		t.Fatalf("codec.FmtpLine = %q, want %q", got, "packetization-mode=1;profile-level-id=64001f;sprop-parameter-sets=Z2QAH6wkhAFAFuwEQAAAAwBAAAAMI8YMkg==,aO4yyLA=")
+	}
 }
 
 func TestRepairAVCCDoesNotMutateInputPacket(t *testing.T) {
@@ -39,11 +41,21 @@ func TestRepairAVCCDoesNotMutateInputPacket(t *testing.T) {
 			})
 			repair(input)
 
-			require.Equal(t, test.payload, input.Payload)
-			require.NotNil(t, output)
-			require.NotSame(t, input, output)
-			require.Equal(t, input.Header, output.Header)
-			require.Equal(t, want, output.Payload)
+			if want, got := test.payload, input.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("input.Payload = %x, want %x", got, want)
+			}
+			if got := output; got == nil {
+				t.Fatalf("output = %v, want non-nil", got)
+			}
+			if want, got := input, output; got == want {
+				t.Fatalf("output = %v, want different from %v", got, want)
+			}
+			if want, got := input.Header, output.Header; !(reflect.DeepEqual(got, want)) {
+				t.Fatalf("output.Header = %v, want %v", got, want)
+			}
+			if want, got := want, output.Payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("output.Payload = %x, want %x", got, want)
+			}
 		})
 	}
 }
@@ -74,7 +86,9 @@ func TestRepairAVCCDropsMalformedPayload(t *testing.T) {
 			})
 			original := bytes.Clone(test.payload)
 			repair(&rtp.Packet{Payload: test.payload})
-			require.Equal(t, original, test.payload)
+			if want, got := original, test.payload; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("test.payload = %x, want %x", got, want)
+			}
 		})
 	}
 }
@@ -83,8 +97,12 @@ func TestAVCCHelpersStopAtMalformedNALU(t *testing.T) {
 	valid := JoinNALU([]byte{NALUTypePFrame})
 	malformed := append(bytes.Clone(valid), 0, 0, 0)
 
-	require.Equal(t, [][]byte{valid}, SplitNALU(malformed))
-	require.Equal(t, []byte{NALUTypePFrame}, NALUTypes(malformed))
+	if want, got := [][]byte{valid}, SplitNALU(malformed); !(reflect.DeepEqual(got, want)) {
+		t.Fatalf("SplitNALU(malformed) = %v, want %v", got, want)
+	}
+	if want, got := []byte{NALUTypePFrame}, NALUTypes(malformed); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("NALUTypes(malformed) = %x, want %x", got, want)
+	}
 }
 
 func TestAVCCToCodecDropsMalformedInputSafely(t *testing.T) {
@@ -96,9 +114,11 @@ func TestAVCCToCodecDropsMalformedInputSafely(t *testing.T) {
 		{0, 0, 0, 2, NALUTypeSPS}, // length exceeds payload
 		{0, 0, 0, 1, NALUTypeSPS}, // too short to contain profile fields
 	} {
-		require.NotPanics(t, func() {
+		{
 			codec := AVCCToCodec(avcc)
-			require.Equal(t, core.CodecH264, codec.Name)
-		})
+			if got := codec.Name; got != core.CodecH264 {
+				t.Fatalf("codec.Name = %q, want %q", got, core.CodecH264)
+			}
+		}
 	}
 }

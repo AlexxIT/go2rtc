@@ -2,12 +2,14 @@ package mjpeg
 
 import (
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestRFC2435(t *testing.T) {
 	lqt, cqt := MakeTables(71)
-	require.Equal(t, byte(9), lqt[0])
-	require.Equal(t, byte(10), cqt[0])
+	if got := lqt[0]; got != byte(9) {
+		t.Fatalf("lqt[0] = %v, want %v", got, byte(9))
+	}
+	if got := cqt[0]; got != byte(10) {
+		t.Fatalf("cqt[0] = %v, want %v", got, byte(10))
+	}
 }

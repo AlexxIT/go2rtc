@@ -5,8 +5,6 @@ import (
 	"io"
 	"net"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 // packetConn returns each packet with a separate Read call
@@ -41,9 +39,13 @@ func TestGetAccessoriesChunked(t *testing.T) {
 	c := &Client{Conn: conn, reader: bufio.NewReader(conn)}
 
 	_, err := c.GetAccessories()
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// next request should not get the last chunk of the previous response
 	_, err = c.GetAccessories()
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 }

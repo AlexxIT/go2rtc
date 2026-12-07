@@ -2,8 +2,6 @@ package wav
 
 import (
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestBackchannelInvalidAudioNumbers(t *testing.T) {
@@ -13,6 +11,8 @@ func TestBackchannelInvalidAudioNumbers(t *testing.T) {
 		"s16le/0", "s16le/4294967295",
 	} {
 		_, err := NewBackchannel(nil, audio)
-		require.Error(t, err, audio)
+		if (err) == nil {
+			t.Fatalf("expected an error from err; %v", audio)
+		}
 	}
 }

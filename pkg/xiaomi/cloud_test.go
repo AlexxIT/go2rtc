@@ -1,13 +1,12 @@
 package xiaomi
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 type authTestTransport http.HandlerFunc
@@ -70,12 +69,22 @@ func TestFinishAuth(t *testing.T) {
 				}
 			})
 
-			require.NoError(t, c.finishAuth("https://account.xiaomi.com/location", true))
+			if err := c.finishAuth("https://account.xiaomi.com/location", true); err != nil {
+				t.Fatal(err)
+			}
 
-			require.Equal(t, "42", c.userID)
-			require.Equal(t, "V1:pt", c.passToken)
-			require.Equal(t, []byte("secret"), c.ssecurity)
-			require.Equal(t, "userId=42; cUserId=c42; serviceToken=st", c.cookies)
+			if got := c.userID; got != "42" {
+				t.Fatalf("c.userID = %q, want %q", got, "42")
+			}
+			if got := c.passToken; got != "V1:pt" {
+				t.Fatalf("c.passToken = %q, want %q", got, "V1:pt")
+			}
+			if want, got := []byte("secret"), c.ssecurity; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("c.ssecurity = %x, want %x", got, want)
+			}
+			if got := c.cookies; got != "userId=42; cUserId=c42; serviceToken=st" {
+				t.Fatalf("c.cookies = %q, want %q", got, "userId=42; cUserId=c42; serviceToken=st")
+			}
 		})
 	}
 }
@@ -102,8 +111,12 @@ func TestFinishAuthSkipOnce(t *testing.T) {
 	// The skipUrl endpoint redirects back to the same confirmation page.
 	err := c.finishAuth("https://account.xiaomi.com/fe/confirm?skipUrl=/skip", true)
 
-	require.Error(t, err)
-	require.Equal(t, 1, hits)
+	if (err) == nil {
+		t.Fatalf("expected an error from err")
+	}
+	if got := hits; got != 1 {
+		t.Fatalf("hits = %v, want %v", got, 1)
+	}
 }
 
 func TestFinishAuthMissingCredentials(t *testing.T) {
@@ -143,8 +156,12 @@ func TestFinishAuthMissingCredentials(t *testing.T) {
 
 			err := c.finishAuth("https://account.xiaomi.com/sts", true)
 
-			require.EqualError(t, err, tt.wantErr)
-			require.Empty(t, c.cookies)
+			if err, want := err, tt.wantErr; err == nil || err.Error() != want {
+				t.Fatalf("error = %v, want %v", err, want)
+			}
+			if got := len(c.cookies); got != 0 {
+				t.Fatalf("len(c.cookies) = %v, want %v", got, 0)
+			}
 		})
 	}
 }
@@ -169,18 +186,32 @@ func TestLoginWithVerify(t *testing.T) {
 			c.client.Transport = authTestTransport(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/identity/auth/verify" + tt.name:
-					require.Equal(t, http.MethodPost, r.Method)
+					if got := r.Method; got != http.MethodPost {
+						t.Fatalf("r.Method = %q, want %q", got, http.MethodPost)
+					}
 
 					query := r.URL.Query()
 
-					require.Equal(t, tt.flag, query.Get("_flag"))
-					require.Equal(t, "123456", query.Get("ticket"))
-					require.Equal(t, "false", query.Get("trust"))
-					require.Equal(t, "true", query.Get("_json"))
+					if want, got := tt.flag, query.Get("_flag"); got != want {
+						t.Fatalf("query.Get(\"_flag\") = %q, want %q", got, want)
+					}
+					if got := query.Get("ticket"); got != "123456" {
+						t.Fatalf("query.Get(\"ticket\") = %q, want %q", got, "123456")
+					}
+					if got := query.Get("trust"); got != "false" {
+						t.Fatalf("query.Get(\"trust\") = %q, want %q", got, "false")
+					}
+					if got := query.Get("_json"); got != "true" {
+						t.Fatalf("query.Get(\"_json\") = %q, want %q", got, "true")
+					}
 
 					cookie, err := r.Cookie("identity_session")
-					require.NoError(t, err)
-					require.Equal(t, "sess", cookie.Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := cookie.Value; got != "sess" {
+						t.Fatalf("cookie.Value = %q, want %q", got, "sess")
+					}
 
 					_, _ = w.Write([]byte(`&&&START&&&{"location":"https://account.xiaomi.com/sts"}`))
 
@@ -198,14 +229,26 @@ func TestLoginWithVerify(t *testing.T) {
 				}
 			})
 
-			require.NoError(t, c.LoginWithVerify("123456"))
+			if err := c.LoginWithVerify("123456"); err != nil {
+				t.Fatal(err)
+			}
 
 			userID, passToken := c.UserToken()
-			require.Equal(t, "42", userID)
-			require.Equal(t, "V1:pt", passToken)
-			require.Equal(t, []byte("secret"), c.ssecurity)
-			require.Equal(t, "userId=42; cUserId=c42; serviceToken=st", c.cookies)
-			require.Nil(t, c.auth)
+			if got := userID; got != "42" {
+				t.Fatalf("userID = %q, want %q", got, "42")
+			}
+			if got := passToken; got != "V1:pt" {
+				t.Fatalf("passToken = %q, want %q", got, "V1:pt")
+			}
+			if want, got := []byte("secret"), c.ssecurity; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("c.ssecurity = %x, want %x", got, want)
+			}
+			if got := c.cookies; got != "userId=42; cUserId=c42; serviceToken=st" {
+				t.Fatalf("c.cookies = %q, want %q", got, "userId=42; cUserId=c42; serviceToken=st")
+			}
+			if got := c.auth; got != nil {
+				t.Fatalf("c.auth = %v, want nil", got)
+			}
 		})
 	}
 }
@@ -233,12 +276,20 @@ func TestLoginWithVerifyFallback(t *testing.T) {
 			hits++
 
 			userID, err := r.Cookie("userId")
-			require.NoError(t, err)
-			require.Equal(t, "42", userID.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := userID.Value; got != "42" {
+				t.Fatalf("userID.Value = %q, want %q", got, "42")
+			}
 
 			passToken, err := r.Cookie("passToken")
-			require.NoError(t, err)
-			require.Equal(t, "V1:pt", passToken.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := passToken.Value; got != "V1:pt" {
+				t.Fatalf("passToken.Value = %q, want %q", got, "V1:pt")
+			}
 
 			_, _ = w.Write([]byte(`&&&START&&&{
 				"passToken":"V1:pt",
@@ -258,13 +309,25 @@ func TestLoginWithVerifyFallback(t *testing.T) {
 		}
 	})
 
-	require.NoError(t, c.LoginWithVerify("123456"))
+	if err := c.LoginWithVerify("123456"); err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, 1, hits)
-	require.Equal(t, "42", c.userID)
-	require.Equal(t, "V1:pt", c.passToken)
-	require.Equal(t, []byte("secret"), c.ssecurity)
-	require.Equal(t, "userId=42; cUserId=c42; serviceToken=st", c.cookies)
+	if got := hits; got != 1 {
+		t.Fatalf("hits = %v, want %v", got, 1)
+	}
+	if got := c.userID; got != "42" {
+		t.Fatalf("c.userID = %q, want %q", got, "42")
+	}
+	if got := c.passToken; got != "V1:pt" {
+		t.Fatalf("c.passToken = %q, want %q", got, "V1:pt")
+	}
+	if want, got := []byte("secret"), c.ssecurity; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("c.ssecurity = %x, want %x", got, want)
+	}
+	if got := c.cookies; got != "userId=42; cUserId=c42; serviceToken=st" {
+		t.Fatalf("c.cookies = %q, want %q", got, "userId=42; cUserId=c42; serviceToken=st")
+	}
 }
 
 func TestAuthStartUnsupportedFlag(t *testing.T) {
@@ -272,11 +335,15 @@ func TestAuthStartUnsupportedFlag(t *testing.T) {
 	c.auth = map[string]string{}
 
 	c.client.Transport = authTestTransport(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/identity/list", r.URL.Path)
+		if got := r.URL.Path; got != "/identity/list" {
+			t.Fatalf("r.URL.Path = %q, want %q", got, "/identity/list")
+		}
 		_, _ = w.Write([]byte(`&&&START&&&{"code":2,"flag":16}`))
 	})
 
 	err := c.authStart("https://account.xiaomi.com/fe/service/identity/authStart")
 
-	require.EqualError(t, err, "xiaomi: unsupported verify flag: 16")
+	if err, want := err, "xiaomi: unsupported verify flag: 16"; err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
 }

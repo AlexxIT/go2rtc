@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
 func TestGetTrackReusesReceiverForCompatibleCodec(t *testing.T) {
@@ -30,14 +29,24 @@ func TestGetTrackReusesReceiverForCompatibleCodec(t *testing.T) {
 	conn := &Conn{Mode: core.ModeActiveProducer}
 
 	receiver, err := conn.GetTrack(media, firstCodec)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	reused, err := conn.GetTrack(media, transmittedCodec)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Same(t, receiver, reused)
-	require.Len(t, conn.Receivers, 1)
-	require.Same(t, transmittedCodec, conn.Receivers[0].Codec)
+	if want, got := receiver, reused; got != want {
+		t.Fatalf("reused = %v, want %v", got, want)
+	}
+	if got := len(conn.Receivers); got != 1 {
+		t.Fatalf("len(conn.Receivers) = %v, want %v", got, 1)
+	}
+	if want, got := transmittedCodec, conn.Receivers[0].Codec; got != want {
+		t.Fatalf("conn.Receivers[0].Codec = %v, want %v", got, want)
+	}
 }
 
 func TestGetTrackCreatesReceiverForIncompatibleCodec(t *testing.T) {
@@ -58,14 +67,24 @@ func TestGetTrackCreatesReceiverForIncompatibleCodec(t *testing.T) {
 	conn := &Conn{Mode: core.ModeActiveProducer}
 
 	first, err := conn.GetTrack(media, h264)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	second, err := conn.GetTrack(media, vp8)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.NotSame(t, first, second)
-	require.Len(t, conn.Receivers, 2)
-	require.Same(t, vp8, conn.Receivers[1].Codec)
+	if want, got := first, second; got == want {
+		t.Fatalf("second = %v, want different from %v", got, want)
+	}
+	if got := len(conn.Receivers); got != 2 {
+		t.Fatalf("len(conn.Receivers) = %v, want %v", got, 2)
+	}
+	if want, got := vp8, conn.Receivers[1].Codec; got != want {
+		t.Fatalf("conn.Receivers[1].Codec = %v, want %v", got, want)
+	}
 }
 
 func TestGetTrackConcurrent(t *testing.T) {
@@ -119,11 +138,17 @@ func TestGetTrackConcurrent(t *testing.T) {
 		wg.Wait()
 
 		// All calls must return the same receiver.
-		require.Len(t, conn.Receivers, 1)
+		if got := len(conn.Receivers); got != 1 {
+			t.Fatalf("len(conn.Receivers) = %v, want %v", got, 1)
+		}
 
 		for i, track := range tracks {
-			require.NoError(t, errs[i])
-			require.Same(t, conn.Receivers[0], track)
+			if err := errs[i]; err != nil {
+				t.Fatal(err)
+			}
+			if want, got := conn.Receivers[0], track; got != want {
+				t.Fatalf("track = %v, want %v", got, want)
+			}
 		}
 	}
 }

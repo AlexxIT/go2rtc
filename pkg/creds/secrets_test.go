@@ -3,10 +3,11 @@ package creds
 import (
 	"bytes"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
-	"github.com/stretchr/testify/require"
 )
 
 func isolateTestSecrets(t *testing.T) {
@@ -35,7 +36,9 @@ func TestStringOverlappingSecrets(t *testing.T) {
 	AddSecret("secret-token")
 
 	s := SecretString("http://192.168.1.123/api?key=secret-token")
-	require.Equal(t, "http://192.168.1.123/api?key=***", s)
+	if got := s; got != "http://192.168.1.123/api?key=***" {
+		t.Fatalf("s = %q, want %q", got, "http://192.168.1.123/api?key=***")
+	}
 }
 
 func TestString(t *testing.T) {
@@ -45,10 +48,14 @@ func TestString(t *testing.T) {
 	AddSecret("pa$$word")
 
 	s := SecretString("rtsp://admin:pa$$word@192.168.1.123/stream1")
-	require.Equal(t, "rtsp://***@192.168.1.123/stream1", s)
+	if got := s; got != "rtsp://***@192.168.1.123/stream1" {
+		t.Fatalf("s = %q, want %q", got, "rtsp://***@192.168.1.123/stream1")
+	}
 
 	s = SecretString("http://192.168.1.123/cgi?user=admin&pwd=pa$$word")
-	require.Equal(t, "http://192.168.1.123/cgi?user=***&pwd=***", s)
+	if got := s; got != "http://192.168.1.123/cgi?user=***&pwd=***" {
+		t.Fatalf("s = %q, want %q", got, "http://192.168.1.123/cgi?user=***&pwd=***")
+	}
 }
 
 func TestStripUserinfo(t *testing.T) {
@@ -60,11 +67,17 @@ func TestStripUserinfo(t *testing.T) {
     - ffmpeg:rtsp://10.1.2.3:554/stream1@#video=copy
 `
 	s = SecretString(s)
-	require.Equal(t, `streams:
+	if got := s; got != `streams:
   test:
     - ffmpeg:rtsp://***@10.1.2.3:554/stream1
     - ffmpeg:rtsp://10.1.2.3:554/stream1@#video=copy
-`, s)
+` {
+		t.Fatalf("s = %q, want %q", got, `streams:
+  test:
+    - ffmpeg:rtsp://***@10.1.2.3:554/stream1
+    - ffmpeg:rtsp://10.1.2.3:554/stream1@#video=copy
+`)
+	}
 }
 
 type recordWriter struct {
@@ -87,13 +100,19 @@ func TestSecretWriterSingleWrite(t *testing.T) {
 	b := []byte(`{"level":"info","message":"url rtsp://admin:pa$$word@host/stream token pa$$word end"}` + "\n")
 	n, err := w.Write(b)
 
-	require.NoError(t, err)
-	require.Equal(t, len(b), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, got := len(b), n; got != want {
+		t.Fatalf("n = %v, want %v", got, want)
+	}
 
 	// zerolog expects exactly one complete event per Write call.
-	require.Equal(t, []string{
+	if want, got := []string{
 		`{"level":"info","message":"url rtsp://***@host/stream token *** end"}` + "\n",
-	}, rec.writes)
+	}, rec.writes; !((got == nil) == (want == nil) && slices.Equal(got, want)) {
+		t.Fatalf("rec.writes = %v, want %v", got, want)
+	}
 }
 
 func TestSecretWriterZerolog(t *testing.T) {
@@ -107,9 +126,15 @@ func TestSecretWriterZerolog(t *testing.T) {
 
 	logger.Info().Str("token", "pa$$word").Msg("secret pa$$word in message")
 
-	require.Contains(t, out.String(), "secret *** in message")
-	require.Contains(t, out.String(), "token=***")
-	require.NotContains(t, out.String(), "pa$$word")
+	if got, part := out.String(), "secret *** in message"; !strings.Contains(got, part) {
+		t.Fatalf("out.String() = %q, want to contain %q", got, part)
+	}
+	if got, part := out.String(), "token=***"; !strings.Contains(got, part) {
+		t.Fatalf("out.String() = %q, want to contain %q", got, part)
+	}
+	if got, part := out.String(), "pa$$word"; strings.Contains(got, part) {
+		t.Fatalf("out.String() = %q, want to not contain %q", got, part)
+	}
 }
 
 func TestSecretResponse(t *testing.T) {
@@ -122,9 +147,15 @@ func TestSecretResponse(t *testing.T) {
 
 	n, err := SecretResponse(rec).Write(b)
 
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Write must return the original input length, not the masked length.
-	require.Equal(t, len(b), n)
-	require.Equal(t, "*** ***", rec.Body.String())
+	if want, got := len(b), n; got != want {
+		t.Fatalf("n = %v, want %v", got, want)
+	}
+	if got := rec.Body.String(); got != "*** ***" {
+		t.Fatalf("rec.Body.String() = %q, want %q", got, "*** ***")
+	}
 }

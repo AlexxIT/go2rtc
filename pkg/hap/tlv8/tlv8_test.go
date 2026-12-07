@@ -1,11 +1,11 @@
 package tlv8
 
 import (
+	bytespkg "bytes"
 	"encoding/hex"
+	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestMarshal(t *testing.T) {
@@ -30,13 +30,19 @@ func TestMarshal(t *testing.T) {
 	}
 
 	b, err := Marshal(src)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var dst Struct
 	err = Unmarshal(b, &dst)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, src, dst)
+	if want, got := src, dst; !(reflect.DeepEqual(got, want)) {
+		t.Fatalf("dst = %v, want %v", got, want)
+	}
 }
 
 func TestBytes(t *testing.T) {
@@ -53,14 +59,22 @@ func TestBytes(t *testing.T) {
 	}
 
 	b, err := Marshal(src)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var dst Struct
 	err = Unmarshal(b, &dst)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, src, dst)
-	require.Equal(t, bytes, []byte(dst.String))
+	if want, got := src, dst; got != want {
+		t.Fatalf("dst = %v, want %v", got, want)
+	}
+	if want, got := bytes, []byte(dst.String); !((got == nil) == (want == nil) && bytespkg.Equal(got, want)) {
+		t.Fatalf("[]byte(dst.String) = %x, want %x", got, want)
+	}
 }
 
 func TestVideoCodecParams(t *testing.T) {
@@ -73,17 +87,25 @@ func TestVideoCodecParams(t *testing.T) {
 	}
 
 	src, err := hex.DecodeString("0101010201000000020102030100040100")
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var v VideoCodecParams
 	err = Unmarshal(src, &v)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	dst, err := Marshal(v)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Unmarshal accepts 0x00 separator, Marshal writes 0xFF
-	require.Equal(t, "010101020100ff00020102030100040100", hex.EncodeToString(dst))
+	if got := hex.EncodeToString(dst); got != "010101020100ff00020102030100040100" {
+		t.Fatalf("hex.EncodeToString(dst) = %q, want %q", got, "010101020100ff00020102030100040100")
+	}
 }
 
 func TestInterface(t *testing.T) {
@@ -97,17 +119,25 @@ func TestInterface(t *testing.T) {
 	var v1 any = &src
 
 	b, err := Marshal(v1)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, []byte{1, 1, 1}, b)
+	if want, got := []byte{1, 1, 1}, b; !((got == nil) == (want == nil) && bytespkg.Equal(got, want)) {
+		t.Fatalf("b = %x, want %x", got, want)
+	}
 
 	var dst Struct
 	var v2 any = &dst
 
 	err = Unmarshal(b, v2)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, src, dst)
+	if want, got := src, dst; got != want {
+		t.Fatalf("dst = %v, want %v", got, want)
+	}
 }
 
 func TestSlice1(t *testing.T) {
@@ -121,17 +151,27 @@ func TestSlice1(t *testing.T) {
 
 	s := `030b010280070202380403011e ff00 030b010200050202d00203011e`
 	b1, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	err = Unmarshal(b1, &v)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Len(t, v.VideoAttrs, 2)
+	if got := len(v.VideoAttrs); got != 2 {
+		t.Fatalf("len(v.VideoAttrs) = %v, want %v", got, 2)
+	}
 
 	b2, err := Marshal(v)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, b1, b2)
+	if want, got := b1, b2; !((got == nil) == (want == nil) && bytespkg.Equal(got, want)) {
+		t.Fatalf("b2 = %x, want %x", got, want)
+	}
 }
 
 func TestSlice2(t *testing.T) {
@@ -143,15 +183,25 @@ func TestSlice2(t *testing.T) {
 
 	s := `010280070202380403011e ff00 010200050202d00203011e`
 	b1, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	err = Unmarshal(b1, &v)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Len(t, v, 2)
+	if got := len(v); got != 2 {
+		t.Fatalf("len(v) = %v, want %v", got, 2)
+	}
 
 	b2, err := Marshal(v)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, b1, b2)
+	if want, got := b1, b2; !((got == nil) == (want == nil) && bytespkg.Equal(got, want)) {
+		t.Fatalf("b2 = %x, want %x", got, want)
+	}
 }

@@ -5,8 +5,6 @@ import (
 	"net"
 	"testing"
 	"time"
-
-	"github.com/stretchr/testify/require"
 )
 
 // https://github.com/AlexxIT/go2rtc/issues/2690
@@ -29,7 +27,9 @@ func TestGetTrackAfterStart(t *testing.T) {
 
 	select {
 	case err := <-done:
-		require.Error(t, err)
+		if (err) == nil {
+			t.Fatalf("expected an error from err")
+		}
 	case <-time.After(time.Second):
 		t.Fatal("GetTrack blocked on conn1 while Handle is reading it")
 	}

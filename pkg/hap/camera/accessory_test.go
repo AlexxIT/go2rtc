@@ -7,15 +7,18 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/hap"
-	"github.com/stretchr/testify/require"
 )
 
 func TestNilCharacter(t *testing.T) {
 	var res SetupEndpointsRequest
 	char := &hap.Character{}
 	err := char.ReadTLV8(&res)
-	require.NotNil(t, err)
-	require.NotNil(t, strings.Contains(err.Error(), "can't read value"))
+	if got := err; got == nil {
+		t.Fatalf("err = %v, want non-nil", got)
+	}
+	if !(strings.Contains(err.Error(), "can't read value")) {
+		t.Fatalf("strings.Contains(err.Error(), \"can't read value\") is false")
+	}
 }
 
 type testTLV8 struct {
@@ -33,13 +36,19 @@ func (test testTLV8) run(t *testing.T) {
 
 	src := &hap.Character{Value: test.value, Format: hap.FormatTLV8}
 	err := src.ReadTLV8(test.actual)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, test.expect, test.actual)
+	if want, got := test.expect, test.actual; !(reflect.DeepEqual(got, want)) {
+		t.Fatalf("test.actual = %v, want %v", got, want)
+	}
 
 	dst := &hap.Character{Format: hap.FormatTLV8}
 	err = dst.Write(test.actual)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	a, _ := base64.StdEncoding.DecodeString(test.value)
 	b, _ := base64.StdEncoding.DecodeString(dst.Value.(string))
@@ -47,13 +56,19 @@ func (test testTLV8) run(t *testing.T) {
 	t.Logf("%x\n", b)
 
 	if !test.noequal {
-		require.Equal(t, test.value, dst.Value)
+		if want, got := test.value, dst.Value; !(reflect.DeepEqual(got, want)) {
+			t.Fatalf("dst.Value = %v, want %v", got, want)
+		}
 	}
 
 	// the encoded value must still decode to the same structure
 	again := reflect.New(reflect.TypeOf(test.actual).Elem()).Interface()
-	require.Nil(t, dst.ReadTLV8(again))
-	require.Equal(t, test.expect, again)
+	if err := dst.ReadTLV8(again); err != nil {
+		t.Fatal(err)
+	}
+	if want, got := test.expect, again; !(reflect.DeepEqual(got, want)) {
+		t.Fatalf("again = %v, want %v", got, want)
+	}
 }
 
 func TestAqaraG3(t *testing.T) {

@@ -6,8 +6,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/stretchr/testify/require"
 )
 
 func requireKeyframe(t *testing.T, calls <-chan struct{}) {
@@ -56,7 +54,9 @@ func TestRequestKeyframeMoveNode(t *testing.T) {
 
 	sender.RequestKeyframe()
 	requireKeyframe(t, newCalls)
-	require.Empty(t, oldCalls)
+	if got := len(oldCalls); got != 0 {
+		t.Fatalf("len(oldCalls) = %v, want %v", got, 0)
+	}
 }
 
 // requests run in the RTCP goroutine, while other goroutines bind and close
@@ -96,7 +96,9 @@ func TestRequestKeyframeConcurrent(t *testing.T) {
 	for range 1000 {
 		requireKeyframe(t, calls)
 	}
-	require.Empty(t, calls)
+	if got := len(calls); got != 0 {
+		t.Fatalf("len(calls) = %v, want %v", got, 0)
+	}
 }
 
 func TestNodeChildrenSnapshot(t *testing.T) {

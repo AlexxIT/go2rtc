@@ -1,24 +1,33 @@
 package h264
 
 import (
+	"bytes"
 	"encoding/hex"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestDecodeConfig(t *testing.T) {
 	s := "01640033ffe1000c67640033ac1514a02800f19001000468ee3cb0"
 	src, err := hex.DecodeString(s)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	profile, sps, pps := DecodeConfig(src)
-	require.NotNil(t, profile)
-	require.NotNil(t, sps)
-	require.NotNil(t, pps)
+	if got := profile; got == nil {
+		t.Fatalf("profile = %v, want non-nil", got)
+	}
+	if got := sps; got == nil {
+		t.Fatalf("sps = %v, want non-nil", got)
+	}
+	if got := pps; got == nil {
+		t.Fatalf("pps = %v, want non-nil", got)
+	}
 
 	dst := EncodeConfig(sps, pps)
-	require.Equal(t, src, dst)
+	if want, got := src, dst; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("dst = %x, want %x", got, want)
+	}
 }
 
 func TestDecodeConfigMissingPPSCount(t *testing.T) {

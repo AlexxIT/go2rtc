@@ -1,12 +1,12 @@
 package webrtc
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/ice/v4"
 	"github.com/pion/sdp/v3"
-	"github.com/stretchr/testify/require"
 )
 
 func TestCandidateHostPriority(t *testing.T) {
@@ -15,10 +15,18 @@ func TestCandidateHostPriority(t *testing.T) {
 			first := CandidateHostPriority(network, 1)
 			second := CandidateHostPriority(network, 2)
 
-			require.Greater(t, first, second)
-			require.Equal(t, uint32(1<<8), first-second)
-			require.Equal(t, uint32(0xFF), first&0xFF)
-			require.Equal(t, uint32(0xFF), second&0xFF)
+			if got, want := first, second; got <= want {
+				t.Fatalf("first = %v, want > %v", got, want)
+			}
+			if got := first - second; got != uint32(1<<8) {
+				t.Fatalf("first-second = %v, want %v", got, uint32(1<<8))
+			}
+			if got := first & 0xFF; got != uint32(0xFF) {
+				t.Fatalf("first&0xFF = %v, want %v", got, uint32(0xFF))
+			}
+			if got := second & 0xFF; got != uint32(0xFF) {
+				t.Fatalf("second&0xFF = %v, want %v", got, uint32(0xFF))
+			}
 
 			// Compare with Pion's actual host candidate priorities, not
 			// hardcoded values that may change in a future ICE release.
@@ -34,17 +42,27 @@ func TestCandidateHostPriority(t *testing.T) {
 				}
 
 				candidate, err := ice.NewCandidateHost(config)
-				require.NoError(t, err)
-				require.Greater(t, candidate.Priority(), first, "%s %s", network, address)
-				require.Equal(t, candidate.Priority()>>24, first>>24)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := candidate.Priority(), first; got <= want {
+					t.Fatalf("candidate.Priority() = %v, want > %v; %s", got, want, fmt.Sprintf("%s %s", network, address))
+				}
+				if want, got := candidate.Priority()>>24, first>>24; got != want {
+					t.Fatalf("first>>24 = %v, want %v", got, want)
+				}
 				if network == "tcp" {
-					require.Equal(t, candidate.Priority()>>21, first>>21)
+					if want, got := candidate.Priority()>>21, first>>21; got != want {
+						t.Fatalf("first>>21 = %v, want %v", got, want)
+					}
 				}
 			}
 		})
 	}
 
-	require.Greater(t, CandidateHostPriority("udp", 1), CandidateHostPriority("tcp", 1))
+	if got, want := CandidateHostPriority("udp", 1), CandidateHostPriority("tcp", 1); got <= want {
+		t.Fatalf("CandidateHostPriority(\"udp\", 1) = %v, want > %v", got, want)
+	}
 }
 
 func TestSendRecvFiltersNonMediaCodecs(t *testing.T) {

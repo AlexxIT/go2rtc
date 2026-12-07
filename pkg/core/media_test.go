@@ -3,11 +3,10 @@ package core
 import (
 	"fmt"
 	"net/url"
+	"reflect"
 	"testing"
 
 	"github.com/pion/sdp/v3"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestSDP(t *testing.T) {
@@ -19,17 +18,23 @@ func TestSDP(t *testing.T) {
 	}}
 
 	data, err := MarshalSDP("go2rtc/1.0.0", medias)
-	assert.Empty(t, err)
+	if got := err; got != nil {
+		t.Errorf("err = %v, want nil", got)
+	}
 
 	sd := &sdp.SessionDescription{}
 	err = sd.Unmarshal(data)
-	assert.Empty(t, err)
+	if got := err; got != nil {
+		t.Errorf("err = %v, want nil", got)
+	}
 }
 
 func TestParseQuery(t *testing.T) {
 	u, _ := url.Parse("rtsp://localhost:8554/camera1")
 	medias := ParseQuery(u.Query())
-	assert.Nil(t, medias)
+	if got := medias; got != nil {
+		t.Errorf("medias = %v, want nil", got)
+	}
 
 	for _, rawULR := range []string{
 		"rtsp://localhost:8554/camera1?video",
@@ -38,9 +43,11 @@ func TestParseQuery(t *testing.T) {
 	} {
 		u, _ = url.Parse(rawULR)
 		medias = ParseQuery(u.Query())
-		assert.Equal(t, []*Media{
+		if want, got := []*Media{
 			{Kind: KindVideo, Direction: DirectionSendonly, Codecs: []*Codec{{Name: CodecAny}}},
-		}, medias)
+		}, medias; !(reflect.DeepEqual(got, want)) {
+			t.Errorf("medias = %v, want %v", got, want)
+		}
 	}
 }
 
@@ -56,9 +63,13 @@ func TestClone(t *testing.T) {
 
 	p1 := fmt.Sprintf("%p", media1)
 	p2 := fmt.Sprintf("%p", media2)
-	require.NotEqualValues(t, p1, p2)
+	if want, got := p1, p2; got == want {
+		t.Fatalf("p2 = %q, want different from %q", got, want)
+	}
 
 	p3 := fmt.Sprintf("%p", media1.Codecs[0])
 	p4 := fmt.Sprintf("%p", media2.Codecs[0])
-	require.NotEqualValues(t, p3, p4)
+	if want, got := p3, p4; got == want {
+		t.Fatalf("p4 = %q, want different from %q", got, want)
+	}
 }

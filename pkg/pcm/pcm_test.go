@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
 func TestTranscode(t *testing.T) {
@@ -74,7 +73,9 @@ func TestTranscode(t *testing.T) {
 			b, _ := hex.DecodeString(test.source)
 			b = f(b)
 			s := fmt.Sprintf("%X", b)
-			require.Equal(t, test.expect, s)
+			if want, got := test.expect, s; got != want {
+				t.Fatalf("s = %q, want %q", got, want)
+			}
 		})
 	}
 }

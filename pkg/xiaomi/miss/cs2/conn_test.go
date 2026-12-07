@@ -1,13 +1,12 @@
 package cs2
 
 import (
+	"bytes"
 	"encoding/binary"
 	"io"
 	"net"
 	"testing"
 	"time"
-
-	"github.com/stretchr/testify/require"
 )
 
 const testTimeout = 2 * time.Second
@@ -48,18 +47,26 @@ func newTestConn(t *testing.T, isTCP bool) (*Conn, net.Conn) {
 func writeConn(t *testing.T, conn net.Conn, b []byte) {
 	t.Helper()
 
-	require.NoError(t, conn.SetDeadline(time.Now().Add(testTimeout)))
+	if err := conn.SetDeadline(time.Now().Add(testTimeout)); err != nil {
+		t.Fatal(err)
+	}
 	_, err := conn.Write(b)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func readConn(t *testing.T, conn net.Conn, n int) []byte {
 	t.Helper()
 
-	require.NoError(t, conn.SetDeadline(time.Now().Add(testTimeout)))
+	if err := conn.SetDeadline(time.Now().Add(testTimeout)); err != nil {
+		t.Fatal(err)
+	}
 	buf := make([]byte, n)
 	_, err := io.ReadFull(conn, buf)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return buf
 }
 
@@ -83,18 +90,28 @@ func TestWorkerUnknownChannelUDP(t *testing.T) {
 
 		if i == 0 {
 			// First packet triggers the 1s keepalive PING.
-			require.Equal(t, []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4))
+			if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+				t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
+			}
 		}
 
 		ack := readConn(t, conn, 10)
-		require.Equal(t, byte(magic), ack[0])
-		require.Equal(t, byte(msgDrwAck), ack[1])
-		require.Equal(t, ch, ack[5])
+		if got := ack[0]; got != byte(magic) {
+			t.Fatalf("ack[0] = %v, want %v", got, byte(magic))
+		}
+		if got := ack[1]; got != byte(msgDrwAck) {
+			t.Fatalf("ack[1] = %v, want %v", got, byte(msgDrwAck))
+		}
+		if want, got := ch, ack[5]; got != want {
+			t.Fatalf("ack[5] = %v, want %v", got, want)
+		}
 	}
 
 	// Worker must still be alive after the unknown channels.
 	writeConn(t, conn, []byte{magic, msgPing, 0, 0})
-	require.Equal(t, []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4))
+	if want, got := []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
+	}
 }
 
 func TestWorkerUnknownChannelTCP(t *testing.T) {
@@ -103,11 +120,15 @@ func TestWorkerUnknownChannelTCP(t *testing.T) {
 	writeConn(t, conn, drwFrame(3, 1, []byte("junk")))
 
 	// TCP worker sends a keepalive PING before dropping the packet.
-	require.Equal(t, []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4))
+	if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
+	}
 
 	// No ACK must follow: the next message is the reply to our PING.
 	writeConn(t, conn, []byte{magic, msgPing, 0, 0})
-	require.Equal(t, []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4))
+	if want, got := []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
+	}
 }
 
 func TestWorkerKnownChannelUDP(t *testing.T) {
@@ -120,13 +141,23 @@ func TestWorkerKnownChannelUDP(t *testing.T) {
 
 	writeConn(t, conn, drwFrame(0, 0, body))
 
-	require.Equal(t, []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4))
+	if want, got := []byte{magic, msgPing, 0, 0}, readConn(t, conn, 4); !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
+	}
 
 	ack := readConn(t, conn, 10)
-	require.Equal(t, byte(msgDrwAck), ack[1])
-	require.Equal(t, byte(0), ack[5])
+	if got := ack[1]; got != byte(msgDrwAck) {
+		t.Fatalf("ack[1] = %v, want %v", got, byte(msgDrwAck))
+	}
+	if got := ack[5]; got != byte(0) {
+		t.Fatalf("ack[5] = %v, want %v", got, byte(0))
+	}
 
 	got, ok := c.channels[0].Pop()
-	require.True(t, ok)
-	require.Equal(t, payload, got)
+	if !(ok) {
+		t.Fatalf("ok = false, want true")
+	}
+	if want, got := payload, got; !((got == nil) == (want == nil) && bytes.Equal(got, want)) {
+		t.Fatalf("got = %x, want %x", got, want)
+	}
 }
