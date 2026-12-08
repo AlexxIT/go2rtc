@@ -79,7 +79,57 @@ homekit:
     name: Dahua camera      # custom camera name, default: generated from stream ID
     device_id: dahua1       # custom ID, default: generated from stream ID
     device_private: dahua1  # custom key, default: generated from stream ID
+    speaker: true           # enable two-way audio if the camera has a speaker
 ```
+
+### HomeKit Secure Video
+
+Use HKSV to record motion clips in Apple Home. You need a home hub, an iCloud+ plan with camera recording, and a stream with H264 video.
+
+```yaml
+streams:
+  front_door: rtsp://user:password@192.0.2.10/sub
+  front_door_main: rtsp://user:password@192.0.2.10/main
+
+homekit:
+  front_door:
+    hksv: true
+    recording_stream: front_door_main  # optional, default: front_door
+    motion: pixels                    # FFmpeg required
+```
+
+Pair the camera in Apple Home and select **Stream & Allow Recording**. The stream named under `homekit` provides live video and snapshots. `recording_stream` can use a separate H264 stream for clips. go2rtc packages the recording stream without re-encoding video. Enable recording audio in Apple Home if you want to include compatible AAC-LC audio.
+
+**Motion**
+
+- `pixels`: detect motion from a downscaled video stream with FFmpeg. Use `motion_stream` to select a separate H264/H265 input (default: the HomeKit stream). Increase `motion_pixel_threshold` if detection is too sensitive (default: 0.015).
+- `onvif`: use motion events from the camera. Set `onvif_url` if none of the stream sources is an `onvif://` URL. Use `onvif_topic` to select a topic or list of topics.
+- `api`: use an external detector. Set a unique `motion_token` for the camera.
+- `detect`: estimate motion from H264 frame sizes without decoding the video.
+- `continuous`: keep the motion sensor active. The home hub still decides what to save.
+
+```yaml
+homekit:
+  front_door:
+    hksv: true
+    motion: onvif
+    onvif_url: onvif://user:password@192.0.2.10:80
+```
+
+For `motion: api`, send POST to set motion or DELETE to clear it. GET returns the current state.
+
+```bash
+curl -X POST -H "X-Go2rtc-Motion-Token: $MOTION_TOKEN" \
+  "http://localhost:1984/api/homekit/motion?id=front_door"
+```
+
+**Other options**
+
+- `prebuffer_seconds`: pre-recording buffer in seconds (default: 4). Clip lead-in also depends on keyframe spacing and stream bitrate.
+- `recording_resolution`: advertise a custom recording size, for example `1200x1600` for a portrait camera. Does not resize the stream.
+- `hds_ports`: list of TCP ports for recording sessions. By default the OS picks a port. If a firewall separates the hub and go2rtc, allow the hub to reach the listed ports as well as the HomeKit port. Use different ports for different cameras.
+
+See [HKSV testing](HKSV_ACCEPTANCE.md) for a check with an Apple home hub.
 
 **Proxy HomeKit camera**
 
