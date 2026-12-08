@@ -103,19 +103,8 @@ func (s *Stream) stopProducers() {
 		return
 	}
 
-producers:
 	for _, producer := range s.producers {
-		for _, track := range producer.receivers {
-			if len(track.Senders()) > 0 {
-				continue producers
-			}
-		}
-		for _, track := range producer.senders {
-			if len(track.Senders()) > 0 {
-				continue producers
-			}
-		}
-		producer.stop()
+		producer.stopUnused()
 	}
 }
 
