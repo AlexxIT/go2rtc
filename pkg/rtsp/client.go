@@ -34,7 +34,9 @@ func NewClient(uri string) *Conn {
 
 func (c *Conn) Dial() (err error) {
 	// A new connection must negotiate its own transports.
+	// Do not carry the previous session's PLAY acknowledgement over.
 	c.setupChannels = nil
+	c.playOK.Store(false)
 	if c.URL, err = url.Parse(c.uri); err != nil {
 		return
 	}

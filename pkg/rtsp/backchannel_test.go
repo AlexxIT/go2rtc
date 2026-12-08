@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,13 +29,23 @@ const backchannelSDP = "v=0\r\n" +
 	"a=control:trackID=1\r\n" +
 	"a=sendonly\r\n"
 
+// Use a different channel than the client requests (2) to ensure that
+// the server's SETUP response, rather than the media index, controls RTP.
+const fakeBackchannelChannel = 10
+
+type fakeRTP struct {
+	session int
+	channel byte
+	data    []byte
+}
+
 // fakeCamera - RTSP server that records the methods of each session
 type fakeCamera struct {
 	ln       net.Listener
 	mu       sync.Mutex
 	sessions [][]string
-	played   chan int    // session index after PLAY
-	rtp      chan []byte // backchannel RTP received by the camera
+	played   chan int     // session index after PLAY
+	rtp      chan fakeRTP // backchannel RTP received by the camera
 
 	rejectSetup int // session index that fails on SETUP, -1 for none
 }
@@ -45,7 +56,7 @@ func newFakeCamera(t *testing.T, rejectSetup int) *fakeCamera {
 		t.Fatal(err)
 	}
 
-	cam := &fakeCamera{ln: ln, played: make(chan int, 10), rtp: make(chan []byte, 10), rejectSetup: rejectSetup}
+	cam := &fakeCamera{ln: ln, played: make(chan int, 10), rtp: make(chan fakeRTP, 10), rejectSetup: rejectSetup}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -87,7 +98,7 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 			if _, err = io.ReadFull(r, data); err != nil {
 				return
 			}
-			cam.rtp <- data
+			cam.rtp <- fakeRTP{session: i, channel: header[1], data: data}
 			continue
 		}
 
@@ -108,8 +119,12 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 			res += "Content-Type: application/sdp\r\nContent-Length: " +
 				strconv.Itoa(len(backchannelSDP)) + "\r\n\r\n" + backchannelSDP
 		case req.Method == MethodSetup:
-			res += "Session: " + strconv.Itoa(i+1) + ";timeout=60\r\nTransport: " +
-				req.Header.Get("Transport") + "\r\n\r\n"
+			transport := req.Header.Get("Transport")
+			if strings.HasSuffix(req.URL.Path, "trackID=1") {
+				transport = "RTP/AVP/TCP;unicast;interleaved=" +
+					strconv.Itoa(fakeBackchannelChannel) + "-" + strconv.Itoa(fakeBackchannelChannel+1)
+			}
+			res += "Session: " + strconv.Itoa(i+1) + ";timeout=60\r\nTransport: " + transport + "\r\n\r\n"
 		default:
 			res += "\r\n"
 		}
@@ -131,6 +146,36 @@ func waitPlayed(t *testing.T, cam *fakeCamera) int {
 		t.Fatal("PLAY timeout")
 	}
 	return -1
+}
+
+// waitBackchannelRTP verifies the negotiated channel on the wire, including
+// which RTSP session carries the packet. Retry while PLAY is being processed.
+func waitBackchannelRTP(t *testing.T, cam *fakeCamera, mic *core.Receiver, session int) {
+	t.Helper()
+
+	for seq := range uint16(200) {
+		mic.WriteRTP(&rtp.Packet{
+			Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(seq) * 160},
+			Payload: make([]byte, 160),
+		})
+
+		select {
+		case frame := <-cam.rtp:
+			if frame.session != session || frame.channel != fakeBackchannelChannel {
+				t.Fatalf("RTP session/channel = %d/%d, want %d/%d", frame.session, frame.channel, session, fakeBackchannelChannel)
+			}
+			var packet rtp.Packet
+			if err := packet.Unmarshal(frame.data); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(packet.Payload); got != 160 {
+				t.Fatalf("payload size = %d, want 160", got)
+			}
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	t.Fatal("backchannel RTP timeout")
 }
 
 // TestBackchannelSeparateSession - adding a backchannel to a playing stream
@@ -196,32 +241,9 @@ func TestBackchannelSeparateSession(t *testing.T) {
 		t.Fatalf("cam.methods(1) = %v, want %v", got, want)
 	}
 
-	// 3. Audio from the client is sent to the camera with the backchannel session
-	for seq := uint16(0); ; seq++ {
-		mic.WriteRTP(&rtp.Packet{
-			Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(seq) * 160},
-			Payload: make([]byte, 160),
-		})
+	// 3. Audio must use the channel negotiated in the separate session.
+	waitBackchannelRTP(t, cam, mic, 1)
 
-		select {
-		case data := <-cam.rtp:
-			packet := &rtp.Packet{}
-			if err := packet.Unmarshal(data); err != nil {
-				t.Fatal(err)
-			}
-			if got := len(packet.Payload); got != 160 {
-				t.Fatalf("len(packet.Payload) = %v, want %v", got, 160)
-			}
-			goto stop
-		case <-time.After(20 * time.Millisecond):
-		}
-
-		if seq > 200 {
-			t.Fatal("backchannel RTP timeout")
-		}
-	}
-
-stop:
 	// Cleanup must leave a session with an attached microphone running.
 	client.StopUnusedTracks()
 	if client.backchannel == nil {
@@ -376,31 +398,8 @@ func TestBackchannelFallback(t *testing.T) {
 		t.Fatalf("main session changed: %v, want %v", got, want)
 	}
 
-	// Verify the reused channel carries RTP, not just that AddTrack succeeds.
-	// Retry while the asynchronous PLAY response is being processed.
-	var data []byte
-	for seq := range uint16(200) {
-		mic2.WriteRTP(&rtp.Packet{
-			Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(seq) * 160},
-			Payload: make([]byte, 160),
-		})
-		select {
-		case data = <-cam.rtp:
-		case <-time.After(20 * time.Millisecond):
-			continue
-		}
-		break
-	}
-	if data == nil {
-		t.Fatal("backchannel RTP timeout")
-	}
-	var packet rtp.Packet
-	if err := packet.Unmarshal(data); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(packet.Payload); got != 160 {
-		t.Fatalf("payload size = %d, want 160", got)
-	}
+	// The reused transport must use the server's channel in the main session.
+	waitBackchannelRTP(t, cam, mic2, 2)
 
 	// Cleanup must keep an attached sender and its transport.
 	activeSender := client.Senders[0]
@@ -474,10 +473,16 @@ func TestReconnectUnusedSenders(t *testing.T) {
 	}
 	activeSender := client.Senders[1]
 
+	// Simulate the previous session having received its PLAY response.
+	client.playOK.Store(true)
+
 	// Both microphones share one RTSP transport. Reconnect must restore it
 	// once, while keeping both senders attached.
 	if err := client.Reconnect(); err != nil {
 		t.Fatal(err)
+	}
+	if client.playOK.Load() {
+		t.Fatal("new session inherited the previous PLAY response")
 	}
 	if !slices.Equal(client.Senders, []*core.Sender{sender, activeSender}) {
 		t.Fatal("reconnect did not retain both active senders")
@@ -517,5 +522,76 @@ func TestReconnectUnusedSenders(t *testing.T) {
 	}
 	if want, got := []string{MethodDescribe, MethodSetup}, cam.methods(3); !slices.Equal(got, want) {
 		t.Fatalf("reconnect methods = %v, want %v", got, want)
+	}
+}
+
+// A negotiated channel belongs to one RTSP session, not to the Conn itself.
+func TestSetupChannelsReset(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		reset func(*Conn) error
+	}{
+		{"Teardown", (*Conn).Teardown},
+		{"Close", (*Conn).Close},
+		{"Dial", func(c *Conn) error {
+			// Close the underlying socket without clearing RTSP state. This
+			// isolates Dial's reset from the reset performed by Close.
+			if err := c.conn.Close(); err != nil {
+				return err
+			}
+			return c.Dial()
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cam := newFakeCamera(t, -1)
+			defer cam.ln.Close()
+
+			client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+			client.Backchannel = true
+			if err := client.Dial(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = client.conn.Close() }()
+			if err := client.Describe(); err != nil {
+				t.Fatal(err)
+			}
+			media := client.GetMedias()[1]
+			if _, err := client.SetupMedia(media); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := client.setupChannels[media]; !ok || got != fakeBackchannelChannel {
+				t.Fatalf("cached channel = %d, present = %t, want %d", got, ok, fakeBackchannelChannel)
+			}
+			if err := tt.reset(client); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.setupChannels) != 0 {
+				t.Fatal("stale channels after session reset")
+			}
+		})
+	}
+}
+
+func TestSetupChannelsFailedSetup(t *testing.T) {
+	cam := newFakeCamera(t, 0)
+	defer cam.ln.Close()
+
+	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+	client.Backchannel = true
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A failed SETUP must not make AddTrack think the transport is ready.
+	media := client.GetMedias()[1]
+	if _, err := client.SetupMedia(media); err == nil {
+		t.Fatal("SETUP should fail")
+	}
+	if _, ok := client.setupChannels[media]; ok {
+		t.Fatal("failed SETUP was cached")
 	}
 }
