@@ -1,0 +1,168 @@
+package ufanet
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/AlexxIT/go2rtc/internal/api"
+	"github.com/AlexxIT/go2rtc/internal/streams"
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/ufanet"
+)
+
+const cameraRef = "6a476e5f4fb75a1d5e43a323"
+
+type testClient struct {
+	catalog []ufanet.Camera
+	link    string
+	err     error
+	ref     string
+}
+
+func (c *testClient) Cameras(_ context.Context, refresh bool) ([]ufanet.Camera, error) {
+	if !refresh {
+		return nil, errors.New("expected a fresh catalog")
+	}
+	return c.catalog, c.err
+}
+
+func (c *testClient) LiveURL(_ context.Context, ref string) (string, error) {
+	c.ref = ref
+	return c.link, c.err
+}
+
+type testProducer struct {
+	core.Producer
+	url string
+}
+
+func (p *testProducer) SetURL(value string) { p.url = value }
+
+func TestInitRegistersSourceAndCatalog(t *testing.T) {
+	originalMux := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = originalMux })
+
+	Init()
+	if !streams.HasProducer("ufanet://home/" + cameraRef) {
+		t.Fatal("Ufanet source was not registered")
+	}
+	w := httptest.NewRecorder()
+	http.DefaultServeMux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/ufanet", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unconfigured catalog status = %d, want 404", w.Code)
+	}
+}
+
+func TestCatalogReturnsAccountScopedSources(t *testing.T) {
+	camera := ufanet.Camera{Ref: cameraRef, Name: "Front door", Kind: "intercom"}
+	accounts := map[string]account{
+		"work": {client: &testClient{catalog: []ufanet.Camera{camera}}},
+		"home": {client: &testClient{catalog: []ufanet.Camera{camera}}},
+	}
+
+	for _, tt := range []struct {
+		name, method, query string
+		status, length      int
+		first               string
+	}{
+		{"all accounts", http.MethodGet, "", 200, 2, "home"},
+		{"one account", http.MethodGet, "?account=work", 200, 1, "work"},
+		{"unknown account", http.MethodGet, "?account=unknown", 404, 0, ""},
+		{"unsupported method", http.MethodPost, "", 405, 0, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			catalog(accounts, w, httptest.NewRequest(tt.method, "/api/ufanet"+tt.query, nil))
+			if w.Code != tt.status {
+				t.Fatalf("status = %d, want %d", w.Code, tt.status)
+			}
+			if tt.status != 200 {
+				return
+			}
+			var body struct{ Sources []api.Source }
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if len(body.Sources) != tt.length {
+				t.Fatalf("sources = %+v, want %d", body.Sources, tt.length)
+			}
+			first := body.Sources[0]
+			if first.URL != "ufanet://"+tt.first+"/"+cameraRef ||
+				first.ID != "ufanet_"+tt.first+"_"+cameraRef || first.Name != camera.Name {
+				t.Fatalf("unexpected source: %+v", first)
+			}
+		})
+	}
+
+	w := httptest.NewRecorder()
+	accounts["home"] = account{client: &testClient{err: errors.New("private upstream error")}}
+	catalog(accounts, w, httptest.NewRequest(http.MethodGet, "/api/ufanet?account=home", nil))
+	if w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "private upstream") {
+		t.Fatalf("unexpected upstream failure response: %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestDialResolvesAndRedactsLiveURL(t *testing.T) {
+	const signedURL = "https://media.example.test/1/index.m3u8?token=fixture"
+	const source = "ufanet://home/" + cameraRef
+	client := &testClient{link: signedURL}
+	accounts := map[string]account{"home": {client: client}}
+
+	var opened string
+	open := func(value string) (core.Producer, error) {
+		opened = value
+		return &testProducer{}, nil
+	}
+	streams.HandleFunc("https", open)
+	streams.HandleFunc("ffmpeg", open)
+	for _, tt := range []struct {
+		ffmpeg bool
+		opened string
+	}{
+		{false, signedURL},
+		{true, "ffmpeg:" + signedURL + "#video=copy#audio=copy"},
+	} {
+		accounts["home"] = account{client: client, ffmpeg: tt.ffmpeg}
+		p, err := dial(accounts, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opened != tt.opened || client.ref != cameraRef || p.(*testProducer).url != source {
+			t.Fatalf("unexpected dial: opened %q, reference %q, exposed URL %q",
+				opened, client.ref, p.(*testProducer).url)
+		}
+	}
+
+	for _, invalid := range []string{
+		"ufanet://%",
+		"https://home/" + cameraRef,
+		"ufanet://user:password@home/" + cameraRef,
+		source + "?token=private",
+		source + "#private",
+		"ufanet://home/invalid",
+		"ufanet://unknown/" + cameraRef,
+	} {
+		if _, err := dial(accounts, invalid); err == nil {
+			t.Errorf("dial accepted invalid source %q", invalid)
+		}
+	}
+
+	accounts["home"] = account{client: client}
+	client.err = errors.New("catalog unavailable")
+	if _, err := dial(accounts, source); !errors.Is(err, client.err) {
+		t.Fatalf("dial returned %v, want provider failure", err)
+	}
+	client.err = nil
+	streams.HandleFunc("https", func(_ string) (core.Producer, error) {
+		return nil, errors.New(signedURL)
+	})
+	if _, err := dial(accounts, source); err == nil || strings.Contains(err.Error(), signedURL) {
+		t.Fatalf("dial did not redact signed URL from the player error: %v", err)
+	}
+}

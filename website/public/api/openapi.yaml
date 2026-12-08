@@ -273,9 +273,14 @@ paths:
           required: false
           schema: { type: string }
           example: camera1
+        - name: If-None-Match
+          in: header
+          description: Use `*` to create the stream only when the name is unused.
+          schema: { type: string, enum: ["*"] }
       responses:
-        default:
-          description: ""
+        "200": { description: Stream saved }
+        "400": { description: Invalid source or configuration could not be saved }
+        "412": { description: Stream name already in use }
     patch:
       summary: Update stream source
       tags: [ Streams list ]
@@ -945,6 +950,22 @@ paths:
         "404":
           description: No cameras found
   
+  /api/ufanet:
+    get:
+      summary: Ufanet and UCAMS camera discovery
+      description: Returns live stream sources for configured Ufanet accounts.
+      tags: [ Discovery ]
+      parameters:
+        - name: account
+          in: query
+          description: Account alias from the Ufanet configuration
+          schema: { type: string }
+          example: home
+      responses:
+        "200": { $ref: "#/components/responses/discovery" }
+        "404": { description: No cameras found or account is not configured }
+        "502": { description: Provider discovery failed }
+
   /api/hass:
     get:
       summary: Home Assistant cameras discovery

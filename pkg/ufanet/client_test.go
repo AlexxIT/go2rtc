@@ -1,0 +1,144 @@
+package ufanet
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func testToken() string {
+	claims := fmt.Sprintf(`{"exp":%d}`, time.Now().Add(time.Hour).Unix())
+	return "fixture." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".fixture"
+}
+
+func TestCatalogAndLiveURL(t *testing.T) {
+	var logins, refreshes, exchanges, liveRequests atomic.Int32
+	access, bearer := testToken(), testToken()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/api/v1/auth/auth_by_contract/":
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil ||
+				body["contract"] != "example-contract" || body["password"] != "example-password" ||
+				r.Method != http.MethodPost || auth != "" {
+				t.Error("invalid login request")
+			}
+			logins.Add(1)
+			fmt.Fprintf(w, `{"token":{"access":%q,"refresh":"fixture-refresh"}}`, access)
+		case "/api/v1/auth/refresh/":
+			refreshes.Add(1)
+			fmt.Fprintf(w, `{"access":%q,"refresh":"fixture-refresh"}`, access)
+		case "/api/v0/auth/":
+			if auth != "JWT "+access || r.Method != http.MethodPost || r.URL.Query().Get("ttl") != "20800" {
+				t.Error("invalid UCAMS exchange")
+			}
+			exchanges.Add(1)
+			fmt.Fprintf(w, `{"token":%q}`, bearer)
+		case "/api/v0/skud/shared/", "/api/v0/skud/":
+			if auth != "JWT "+access || r.Method != http.MethodGet {
+				t.Error("invalid intercom list request")
+			}
+			if r.URL.Path == "/api/v0/skud/shared/" {
+				fmt.Fprint(w, `[{"custom_name":"Door","cctv_number":12}]`)
+			} else {
+				fmt.Fprint(w, `[{"string_view":"Porch","cctv_number":"0043"},{"cctv_number":null}]`)
+			}
+		case "/api/v0/cameras/my/":
+			var body struct{ Page int }
+			if auth != "Bearer "+bearer || json.NewDecoder(r.Body).Decode(&body) != nil {
+				t.Error("invalid cached UCAMS inventory request")
+			}
+			switch body.Page {
+			case 1:
+				fmt.Fprint(w, `{"results":[{"number":"12","title":"Duplicate"},{"number":"yard","title":"Yard"}],"page":{"next":2}}`)
+			case 2:
+				fmt.Fprint(w, `{"results":[{"number":"side","title":"Side"}],"page":{"next":null}}`)
+			default:
+				t.Errorf("unexpected camera page %d", body.Page)
+			}
+		case "/api/v0/cameras/this/":
+			var body struct {
+				Numbers []string
+			}
+			if auth != "Bearer "+bearer || json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Numbers) != 1 {
+				t.Error("invalid live source request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			fmt.Fprintf(w, `{"results":[{"number":%q,"token_l":"media+%d","server":{"domain":"media.example.test"}}]}`,
+				body.Numbers[0], liveRequests.Add(1))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	c := New("example-contract", "example-password")
+	c.accountURL, c.cameraURL = server.URL, server.URL
+	ctx := context.Background()
+
+	cameras, err := c.Cameras(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cameras) != 4 || cameras[0].Name != "Door" || cameras[0].Kind != "intercom" || cameras[3].Name != "Yard" {
+		t.Fatalf("unexpected camera catalog: %+v", cameras)
+	}
+
+	next := func(ref, path, token string) {
+		t.Helper()
+		source, err := c.LiveURL(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(source)
+		if err != nil || u.Host != "media.example.test" || u.Scheme != "https" ||
+			u.Path != path || u.Query().Get("token") != token || u.Query().Get("tracks") != "v1a1" {
+			t.Fatalf("unexpected live URL: %q", source)
+		}
+	}
+	next(cameras[0].Ref, "/12/index.m3u8", "media+1")
+	next(cameras[3].Ref, "/yard/index.m3u8", "media+2")
+	next(cameras[0].Ref, "/12/index.m3u8", "media+3")
+	if _, err = c.LiveURL(ctx, "another-account-camera"); err == nil || liveRequests.Load() != 3 {
+		t.Fatal("an unknown source must be rejected before requesting a live token")
+	}
+	if logins.Load() != 1 || exchanges.Load() != 1 {
+		t.Fatal("opening multiple cameras should reuse the account session")
+	}
+
+	c.access, c.ucams = accessToken{}, accessToken{}
+	if _, err = c.Cameras(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if refreshes.Load() != 1 || logins.Load() != 1 || exchanges.Load() != 2 {
+		t.Fatal("an expired access token should refresh the account session")
+	}
+}
+
+func TestRepeatedCatalogPageIsRejected(t *testing.T) {
+	var pages atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v0/cameras/my/" {
+			pages.Add(1)
+			fmt.Fprint(w, `{"results":[],"page":{"next":1}}`)
+			return
+		}
+		fmt.Fprint(w, `[]`)
+	}))
+	defer server.Close()
+	c := New("example", "example")
+	c.accountURL, c.cameraURL = server.URL, server.URL
+	c.access, c.ucams = parseAccessToken(testToken()), parseAccessToken(testToken())
+	if _, err := c.Cameras(context.Background(), true); err == nil || pages.Load() != 1 {
+		t.Fatal("repeated page should stop the discovery request")
+	}
+}
