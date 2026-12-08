@@ -102,9 +102,9 @@ func TestVideoCodecParams(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Unmarshal accepts 0x00 separator, Marshal writes 0xFF
-	if got := hex.EncodeToString(dst); got != "010101020100ff00020102030100040100" {
-		t.Fatalf("hex.EncodeToString(dst) = %q, want %q", got, "010101020100ff00020102030100040100")
+	// Unmarshal accepts 0x00 separator, Marshal writes 0x00
+	if got := hex.EncodeToString(dst); got != "0101010201000000020102030100040100" {
+		t.Fatalf("hex.EncodeToString(dst) = %q, want %q", got, "0101010201000000020102030100040100")
 	}
 }
 
@@ -149,7 +149,7 @@ func TestSlice1(t *testing.T) {
 		} `tlv8:"3"`
 	}
 
-	s := `030b010280070202380403011e ff00 030b010200050202d00203011e`
+	s := `030b010280070202380403011e 0000 030b010200050202d00203011e`
 	b1, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestSlice2(t *testing.T) {
 		Framerate uint8  `tlv8:"3"`
 	}
 
-	s := `010280070202380403011e ff00 010200050202d00203011e`
+	s := `010280070202380403011e 0000 010200050202d00203011e`
 	b1, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
 	if err != nil {
 		t.Fatal(err)
@@ -228,4 +228,84 @@ func FuzzUnmarshal(f *testing.F) {
 		}
 		_ = Unmarshal(data, &dst)
 	})
+}
+
+func TestBigStruct(t *testing.T) {
+	// A nested struct whose body runs past 255 bytes must be split across
+	// fragments sharing the same tag. Writing the length as a single byte
+	// truncated it modulo 256 and silently corrupted the payload.
+	type inner struct {
+		Data string `tlv8:"1"`
+	}
+	type outer struct {
+		Inner inner `tlv8:"9"`
+	}
+
+	v := outer{Inner: inner{Data: strings.Repeat("A", 300)}}
+
+	b, err := Marshal(v)
+	if err := err; err != nil {
+		t.Fatalf("NoError: %v", err)
+	}
+
+	// inner body is 300 bytes of string split as 255+45, plus two 2-byte
+	// headers = 304; the outer struct then splits that as 255+49.
+	if want, got := byte(9), b[0]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+	if want, got := byte(255), b[1]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+	if want, got := byte(9), b[257]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+	if want, got := byte(49), b[258]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+
+	var out outer
+	if err := Unmarshal(b, &out); err != nil {
+		t.Fatalf("NoError: %v", err)
+	}
+	if want, got := v.Inner.Data, out.Inner.Data; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+}
+
+func TestBigArray(t *testing.T) {
+	// Same truncation applied to fixed-size byte arrays.
+	type payload struct {
+		Key [300]byte `tlv8:"1"`
+	}
+
+	var v payload
+	for i := range v.Key {
+		v.Key[i] = byte(i)
+	}
+
+	b, err := Marshal(v)
+	if err := err; err != nil {
+		t.Fatalf("NoError: %v", err)
+	}
+
+	if want, got := byte(1), b[0]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+	if want, got := byte(255), b[1]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+	if want, got := byte(1), b[257]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+	if want, got := byte(45), b[258]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
+
+	var out payload
+	if err := Unmarshal(b, &out); err != nil {
+		t.Fatalf("NoError: %v", err)
+	}
+	if want, got := v.Key, out.Key; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Equal: got %#v, want %#v", got, want)
+	}
 }
