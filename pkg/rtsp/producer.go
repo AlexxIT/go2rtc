@@ -3,6 +3,7 @@ package rtsp
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
@@ -118,8 +119,26 @@ func (c *Conn) MarshalJSON() ([]byte, error) {
 	return json.Marshal(c.Connection)
 }
 
+// pruneSenders closes and forgets detached senders in the main session.
+// Closing a receiver detaches its children but does not close their queues.
+// Keep the negotiated transport: it can be reused until the session ends.
+// Caller must serialize track changes, as for AddTrack and Reconnect.
+func (c *Conn) pruneSenders() {
+	c.Senders = slices.DeleteFunc(c.Senders, func(sender *core.Sender) bool {
+		if sender.HasParent() {
+			return false
+		}
+		sender.Close()
+		return true
+	})
+}
+
 func (c *Conn) Reconnect() error {
 	c.Fire("RTSP reconnect")
+
+	// Restore only tracks that are still attached. In particular, do not
+	// reserve the camera speaker again for a disconnected microphone.
+	c.pruneSenders()
 
 	// close current session
 	_ = c.Close()

@@ -27,6 +27,9 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		c.stateMu.Lock()
 		defer c.stateMu.Unlock()
 
+		// A new microphone may arrive before the stream cleans up the old one.
+		c.pruneSenders()
+
 		// A previous fallback may have configured the backchannel in the
 		// main session. Disconnecting the microphone does not undo that SETUP.
 		// Channel zero is valid, so check for the presence of the map entry.

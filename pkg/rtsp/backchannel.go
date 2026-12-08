@@ -88,11 +88,15 @@ func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.
 }
 
 // StopUnusedTracks releases resources no longer used by attached tracks.
-// Only the separate backchannel session can currently be stopped independently.
+// In the main session, unused backchannel senders can be removed locally,
+// but their RTSP transport stays configured until the session ends.
 func (c *Conn) StopUnusedTracks() {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 
+	if c.mode == core.ModeActiveProducer {
+		c.pruneSenders()
+	}
 	c.stopUnusedBackchannel()
 }
 

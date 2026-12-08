@@ -350,8 +350,15 @@ func TestBackchannelFallback(t *testing.T) {
 	}
 
 	// A subsequent microphone should reuse the transport in the main session.
+	oldSender := client.Senders[0]
 	mic.Close()
 	client.StopUnusedTracks()
+	if got := len(client.Senders); got != 0 {
+		t.Fatalf("len(client.Senders) = %d, want 0", got)
+	}
+	if got := oldSender.State(); got != "closed" {
+		t.Fatalf("oldSender.State() = %q, want closed", got)
+	}
 	mic2 := core.NewReceiver(mic.Media, mic.Codec)
 	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic2); err != nil {
 		t.Fatal(err)
@@ -395,6 +402,29 @@ func TestBackchannelFallback(t *testing.T) {
 		t.Fatalf("payload size = %d, want 160", got)
 	}
 
+	// Cleanup must keep an attached sender and its transport.
+	activeSender := client.Senders[0]
+	client.StopUnusedTracks()
+	if len(client.Senders) != 1 || client.Senders[0] != activeSender {
+		t.Fatal("active sender was removed")
+	}
+
+	// A new microphone may arrive before StopUnusedTracks is called.
+	mic2.Close()
+	mic3 := core.NewReceiver(mic.Media, mic.Codec)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic3); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.Senders) != 1 || client.Senders[0] == activeSender {
+		t.Fatal("detached sender was not replaced")
+	}
+	if got := activeSender.State(); got != "closed" {
+		t.Fatalf("activeSender.State() = %q, want closed", got)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2); !slices.Equal(got, want) {
+		t.Fatalf("main session changed: %v, want %v", got, want)
+	}
+
 	// failed backchannel session and old main session are closed
 	{
 		check := func() bool {
@@ -408,5 +438,72 @@ func TestBackchannelFallback(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+// Reconnect must not restore transports for detached senders, even if the
+// stream has not yet called StopUnusedTracks.
+func TestReconnectUnusedSenders(t *testing.T) {
+	cam := newFakeCamera(t, -1)
+	defer cam.ln.Close()
+
+	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+	client.Backchannel = true
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Stop()
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
+
+	video, backchannel := client.GetMedias()[0], client.GetMedias()[1]
+	if _, err := client.GetTrack(video, video.Codecs[0]); err != nil {
+		t.Fatal(err)
+	}
+
+	// Set up backchannel in the main session before PLAY.
+	mic := core.NewReceiver(nil, backchannel.Codecs[0])
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+	sender := client.Senders[0]
+	mic2 := core.NewReceiver(nil, mic.Codec)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic2); err != nil {
+		t.Fatal(err)
+	}
+	activeSender := client.Senders[1]
+
+	// Only the remaining microphone should be restored on reconnect.
+	mic.Close()
+	if err := client.Reconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.Senders) != 1 || client.Senders[0] != activeSender {
+		t.Fatal("reconnect did not retain only the active sender")
+	}
+	if got := sender.State(); got != "closed" {
+		t.Fatalf("sender.State() = %q, want closed", got)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup}, cam.methods(1); !slices.Equal(got, want) {
+		t.Fatalf("reconnect methods = %v, want %v", got, want)
+	}
+
+	// The next session needs only video, not the unused backchannel.
+	mic2.Close()
+	if err := client.Reconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(client.Senders); got != 0 {
+		t.Fatalf("len(client.Senders) = %d, want 0", got)
+	}
+	if got := activeSender.State(); got != "closed" {
+		t.Fatalf("activeSender.State() = %q, want closed", got)
+	}
+	if _, ok := client.setupChannels[backchannel]; ok {
+		t.Fatal("unused backchannel transport was restored")
+	}
+	if want, got := []string{MethodDescribe, MethodSetup}, cam.methods(2); !slices.Equal(got, want) {
+		t.Fatalf("reconnect methods = %v, want %v", got, want)
 	}
 }
