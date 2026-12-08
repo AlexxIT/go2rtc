@@ -38,10 +38,15 @@ func mainCode() int {
 	artifacts := flag.String("artifacts", envDefault("GO2RTC_ARTIFACTS", os.TempDir()), "directory for logs and media samples")
 	filter := flag.String("run", ".", "regular expression selecting scenario names")
 	list := flag.Bool("list", false, "list matching scenarios without running them")
-	failfast := flag.Bool("failfast", false, "stop after the first failed scenario")
+	parallel := flag.Int("parallel", 1, "maximum number of concurrent scenarios")
+	failfast := flag.Bool("failfast", false, "stop starting scenarios after the first failure")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
+		return 2
+	}
+	if *parallel < 1 {
+		fmt.Fprintln(os.Stderr, "-parallel must be at least 1")
 		return 2
 	}
 	pattern, err := regexp.Compile(*filter)
@@ -83,11 +88,7 @@ func mainCode() int {
 			return 2
 		}
 	}
-	bins := []string{"ffmpeg", "ffprobe"}
-	if needBinary {
-		bins = append(bins, "ps")
-	}
-	for _, bin := range bins {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
 		if _, err = exec.LookPath(bin); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
@@ -115,28 +116,13 @@ func mainCode() int {
 		return 1
 	}
 	start := time.Now()
-	passed, failed := 0, 0
+	var cases []testCase
 	for _, tc := range scenarios(root, *binary) {
-		if !pattern.MatchString(tc.name) {
-			continue
-		}
-		fmt.Println("RUN ", tc.name)
-		ts := time.Now()
-		errs := runCase(tc)
-		if len(errs) == 0 {
-			passed++
-			fmt.Printf("PASS %s (%s)\n", tc.name, time.Since(ts).Round(time.Millisecond))
-		} else {
-			failed++
-			fmt.Printf("FAIL %s (%s)\n", tc.name, time.Since(ts).Round(time.Millisecond))
-			for _, err := range errs {
-				fmt.Println(err)
-			}
-			if *failfast {
-				break
-			}
+		if pattern.MatchString(tc.name) {
+			cases = append(cases, tc)
 		}
 	}
+	passed, failed := runCases(cases, *parallel, *failfast)
 	fmt.Printf("%d passed, %d failed, %d not run (%s)\n", passed, failed, selected-passed-failed, time.Since(start).Round(time.Millisecond))
 	if failed != 0 {
 		return 1

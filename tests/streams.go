@@ -116,7 +116,7 @@ func selfTranscode(t *scenario, root, binary string, video bool) {
 		}
 	}})
 	// The native client is kept connected when the transcoding client arrives.
-	native := s.capture(t, "native", s.rtspInput("self?video=h264&audio=aac"), mediaSpec{"h264", "aac", 160, 120, 48000}, 18)
+	native := s.capture(t, "native", s.rtspInput("self?video=h264&audio=aac"), mediaSpec{"h264", "aac", 160, 120, 48000}, 0)
 	eventually(t, waitTimeout, "native client", func() bool {
 		native.alive(t)
 		v, e := s.info("self")
@@ -132,7 +132,7 @@ func selfTranscode(t *scenario, root, binary string, video bool) {
 	require(t, len(s.children(t)) == 2, "expected original and transcoder processes: %v", s.children(t))
 	p.success(t)
 	eventually(t, 5*time.Second, "transcoder stopped while native client is still active", func() bool { native.alive(t); return len(s.children(t)) == 1 })
-	native.success(t)
+	native.finishRecording(t)
 	s.validate(t, "converted", spec)
 	s.validate(t, "native", mediaSpec{"h264", "aac", 160, 120, 48000})
 }

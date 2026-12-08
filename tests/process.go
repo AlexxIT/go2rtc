@@ -78,6 +78,7 @@ func makeFixture(t *scenario, dir string) {
 // Process is reaped exactly once; done publishes the exit status to all readers.
 type process struct {
 	cmd    *exec.Cmd
+	stdin  io.WriteCloser
 	done   chan struct{}
 	err    error
 	log    string
@@ -85,6 +86,10 @@ type process struct {
 }
 
 func start(t *scenario, dir, label, bin string, timeout time.Duration, args ...string) *process {
+	return startProcess(t, dir, label, bin, timeout, false, args...)
+}
+
+func startProcess(t *scenario, dir, label, bin string, timeout time.Duration, interactive bool, args ...string) *process {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
@@ -98,12 +103,24 @@ func start(t *scenario, dir, label, bin string, timeout time.Duration, args ...s
 	fmt.Fprintln(log, cmd.Args)
 	cmd.Stdout = log
 	cmd.Stderr = log
+	var stdin io.WriteCloser
+	if interactive {
+		stdin, err = cmd.StdinPipe()
+		if err != nil {
+			log.Close()
+			cancel()
+			t.fail(err)
+		}
+	}
 	if err = cmd.Start(); err != nil {
+		if stdin != nil {
+			stdin.Close()
+		}
 		log.Close()
 		cancel()
 		t.fail(err)
 	}
-	p := &process{cmd: cmd, done: make(chan struct{}), log: path, cancel: cancel}
+	p := &process{cmd: cmd, stdin: stdin, done: make(chan struct{}), log: path, cancel: cancel}
 	go func() { p.err = cmd.Wait(); _ = log.Close(); close(p.done); cancel() }()
 	t.cleanup(p.stop)
 	return p
@@ -152,20 +169,12 @@ func (p *process) success(t *scenario) {
 }
 
 func ports(t *scenario) []string {
-	var listeners []net.Listener
-	defer func() {
-		for _, l := range listeners {
-			_ = l.Close()
-		}
-	}()
-	var addrs []string
-	for i := 0; i < 3; i++ {
-		l, err := net.Listen("tcp4", "127.0.0.1:0")
-		must(t, err)
-		listeners = append(listeners, l)
-		addrs = append(addrs, l.Addr().String())
+	first := allocatePorts(t, 3)
+	return []string{
+		net.JoinHostPort("127.0.0.1", strconv.Itoa(first)),
+		net.JoinHostPort("127.0.0.1", strconv.Itoa(first+1)),
+		net.JoinHostPort("127.0.0.1", strconv.Itoa(first+2)),
 	}
-	return addrs
 }
 
 type server struct {
@@ -267,37 +276,39 @@ func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *s
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(dir, name), b, 0600))
 	s.proc = start(t, dir, "go2rtc", binary, 4*time.Minute, append(append(append([]string{}, opt.beforeConfig...), "-c", name), opt.args...)...)
+	// Cleanups run in reverse order, even after a failed assertion. Keep the
+	// checks separate so a failure cannot prevent shutdown or hide another one.
 	t.cleanup(func() {
-		// Check after shutdown even if the scenario itself failed. Go2rtc can
-		// be killed deliberately, so its exit status alone is not sufficient.
-		s.proc.stop()
 		require(t, !s.proc.running(), "go2rtc failed to exit: %s", s.proc.log)
 		b, err := os.ReadFile(s.proc.log)
 		must(t, err)
 		require(t, !bytes.Contains(b, []byte("WARNING: DATA RACE")), "race detector report in %s", s.proc.log)
-		if !s.proc.running() {
-			if e, ok := s.proc.err.(*exec.ExitError); ok {
-				require(t, e.ExitCode() != 66, "race detector exit status 66: %s", s.proc.log)
-			}
+		if e, ok := s.proc.err.(*exec.ExitError); ok {
+			require(t, e.ExitCode() != 66, "race detector exit status 66: %s", s.proc.log)
 		}
 	})
-	// Registered after process cleanup: runs first, while server is still alive.
 	t.cleanup(func() {
-		defer func() {
-			s.proc.stop()
-			for _, pid := range s.workPIDs() {
-				id, _, err := readPID(pid)
-				if err == nil && pidState(id) != "gone" && pidState(id) != "unknown" {
-					cwd, e := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
-					if e == nil && cwd == s.dir {
-						if p, e := os.FindProcess(pid); e == nil {
-							_ = p.Kill()
-						}
-					}
+		s.proc.stop()
+		for _, pid := range s.workPIDs() {
+			id, _, err := readPID(pid)
+			if err != nil {
+				continue
+			}
+			state := pidState(id)
+			if state == "gone" || state == "unknown" {
+				continue
+			}
+			cwd, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+			if err == nil && cwd == s.dir {
+				if p, err := os.FindProcess(pid); err == nil {
+					_ = p.Kill()
 				}
 			}
-			eventually(t, 5*time.Second, "failure cleanup to remove remaining processes", func() bool { return len(s.workPIDs()) == 0 })
-		}()
+		}
+		eventually(t, 5*time.Second, "failure cleanup to remove remaining processes", func() bool { return len(s.workPIDs()) == 0 })
+	})
+	// Verify natural source shutdown before stopping go2rtc itself.
+	t.cleanup(func() {
 		if t.failed {
 			return
 		}
@@ -345,16 +356,26 @@ func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *s
 	return s
 }
 func (s *server) children(t *scenario) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	b, err := exec.CommandContext(ctx, "ps", "-o", "pid=,stat=,args=", "--ppid", strconv.Itoa(s.proc.cmd.Process.Pid)).Output()
-	if err != nil {
-		e, ok := err.(*exec.ExitError)
-		if !ok || e.ExitCode() != 1 || ctx.Err() != nil {
-			t.failf("ps: %v", err)
+	entries, err := os.ReadDir("/proc")
+	must(t, err)
+	parent := strconv.Itoa(s.proc.cmd.Process.Pid)
+	var children []string
+	for _, e := range entries {
+		pid := e.Name()
+		if _, err := strconv.Atoi(pid); err != nil {
+			continue
 		}
+		// Inspect PPid rather than cwd: a child may change its directory,
+		// and zombies have no cwd but must still be counted.
+		f, err := procStat(pid)
+		if err != nil || f[1] != parent {
+			continue
+		}
+		b, _ := os.ReadFile(filepath.Join("/proc", pid, "cmdline"))
+		args := strings.ReplaceAll(strings.TrimRight(string(b), "\x00"), "\x00", " ")
+		children = append(children, strings.TrimSpace(pid+" "+f[0]+" "+args))
 	}
-	return strings.FieldsFunc(strings.TrimSpace(string(b)), func(r rune) bool { return r == '\n' })
+	return children
 }
 func (s *server) workPIDs() []int {
 	entries, err := os.ReadDir("/proc")

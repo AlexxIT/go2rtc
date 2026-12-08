@@ -20,7 +20,7 @@ func frigateMicrophoneProbe(t *scenario, root, binary string) {
 	cam := newCompatibilityCamera(t, root)
 	s := newConfiguredServer(t, root, binary, serverOptions{configure: func(_ *server, c map[string]any) { streamsConfig(c)["camera"] = cam.url("stream") }})
 	av := mediaSpec{"h264", "aac", 160, 120, 48000}
-	recording := s.capture(t, "recording", s.rtspInput("camera"), av, 16)
+	recording := s.capture(t, "recording", s.rtspInput("camera"), av, 0)
 	eventually(t, waitTimeout, "Frigate recording from camera", func() bool {
 		recording.alive(t)
 		played, video, _, frames := cam.state("stream")
@@ -38,7 +38,7 @@ func frigateMicrophoneProbe(t *scenario, root, binary string) {
 			return p == 1 && v == 1 && b == 0 && f >= frames+5 && err == nil && len(info.Consumers) == 1
 		})
 	}
-	recording.success(t)
+	recording.finishRecording(t)
 	s.validate(t, "recording", av)
 	eventually(t, waitTimeout, "camera sessions released", func() bool { p, v, b, _ := cam.state("stream"); return p == 1 && v == 0 && b == 0 })
 }
@@ -176,32 +176,7 @@ func frigateMSECodecs(t *scenario, root, binary string, tc frigateMSECase) {
 	require(t, gotVideo && gotAudio == (tc.audio != ""), "%s: wrong negotiated MIME %s", tc.name, contentType)
 	target := tc.name + ".mp4"
 	must(t, os.WriteFile(filepath.Join(s.dir, target), data, 0644))
-	tracks := probe(t, s.dir, tc.name, target)
-	video, audio := false, false
-	for _, tr := range tracks {
-		switch tr.Kind {
-		case "video":
-			require(t, !video && tr.Codec == tc.video, "%s: unexpected video %+v", tc.name, tr)
-			checkVideo(t, s.dir, tc.name, target, tr, 160, 120)
-			video = true
-		case "audio":
-			require(t, !audio && tr.Codec == tc.audio, "%s: unexpected audio %+v", tc.name, tr)
-			if tr.Codec == "opus" && tr.Channels == 2 { // Opus RTP commonly advertises stereo even for a mono source.
-				require(t, tr.Rate == "48000", "unexpected Opus clock: %+v", tr)
-				wav := tc.name + "-mono.wav"
-				ffmpeg(t, s.dir, tc.name+"-mono", "-xerror", "-i", target, "-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", wav)
-				decoded := probe(t, s.dir, tc.name+"-mono", wav)
-				require(t, len(decoded) == 1, "unexpected decoded Opus tracks")
-				checkAudio(t, s.dir, tc.name, wav, decoded[0], tc.rate)
-			} else {
-				checkAudio(t, s.dir, tc.name, target, tr, tc.rate)
-			}
-			audio = true
-		default:
-			t.failf("%s: unexpected MP4 track %+v", tc.name, tr)
-		}
-	}
-	require(t, video && audio == (tc.audio != ""), "%s: wrong MP4 tracks %+v", tc.name, tracks)
+	validateMedia(t, s.dir, tc.name, target, mediaSpec{tc.video, tc.audio, 160, 120, tc.rate})
 	eventually(t, waitTimeout, "MSE source stopped: "+tc.name, func() bool {
 		v, err := s.info(tc.name)
 		return err == nil && activeProducers(v) == 0 && len(v.Consumers) == 0 && len(s.children(t)) == 0
@@ -253,7 +228,7 @@ func frigateTwoWayAudio(t *scenario, root, binary string) {
 		streamsConfig(c)["camera_talk"] = []string{cam.url("stream"), "ffmpeg:camera_talk#audio=pcma"}
 	})
 	av := mediaSpec{"h264", "aac", 160, 120, 48000}
-	recording := s.capture(t, "recording", s.rtspInput("camera"), av, 20)
+	recording := s.capture(t, "recording", s.rtspInput("camera"), av, 0)
 	eventually(t, waitTimeout, "Frigate recording started", func() bool { recording.alive(t); p, v, _, f := cam.state("stream"); return p == 1 && v == 1 && f >= 10 })
 	pc := webRTCNewPeer(t, pion.Configuration{})
 	defer pc.Close()
@@ -313,7 +288,7 @@ func frigateTwoWayAudio(t *scenario, root, binary string) {
 		p, v, b, f := cam.state("stream")
 		return p == 2 && v == 1 && b == 0 && f >= frames+10
 	})
-	recording.success(t)
+	recording.finishRecording(t)
 	s.validate(t, "recording", av)
 	eventually(t, waitTimeout, "all camera sessions released", func() bool { _, v, b, _ := cam.state("stream"); return v == 0 && b == 0 })
 }

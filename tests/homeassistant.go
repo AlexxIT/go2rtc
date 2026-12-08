@@ -59,6 +59,7 @@ func homeAssistant(t *scenario, root, binary string) {
 		yamlConfig: true,
 		configure: func(_ *server, c map[string]any) {
 			c["app"] = map[string]any{"modules": []string{"api", "exec", "ffmpeg", "http", "mjpeg", "onvif", "rtmp", "rtsp", "srtp", "webrtc", "ws"}}
+			c["srtp"] = map[string]string{"listen": fmt.Sprintf(":%d", allocatePorts(t, 1))}
 			c["api"] = map[string]any{
 				"listen": "", "unix_listen": socket, "local_auth": true,
 				"username": user, "password": password,

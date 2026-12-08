@@ -25,21 +25,31 @@ type fixturePID struct {
 	Start uint64 `json:"start"`
 }
 
-func readPID(pid int) (fixturePID, string, error) {
-	b, e := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if e != nil {
-		return fixturePID{}, "", e
+// Return the stat fields starting at state (field 3). The process name in
+// parentheses can contain spaces and closing parentheses.
+func procStat(pid string) ([]string, error) {
+	b, err := os.ReadFile(filepath.Join("/proc", pid, "stat"))
+	if err != nil {
+		return nil, err
 	}
 	i := strings.LastIndexByte(string(b), ')')
 	if i < 0 {
-		return fixturePID{}, "", errors.New("malformed proc stat")
+		return nil, errors.New("malformed proc stat")
 	}
 	f := strings.Fields(string(b[i+1:]))
 	if len(f) < 20 {
-		return fixturePID{}, "", errors.New("short proc stat")
+		return nil, errors.New("short proc stat")
 	}
-	start, e := strconv.ParseUint(f[19], 10, 64)
-	return fixturePID{pid, start}, f[0], e
+	return f, nil
+}
+
+func readPID(pid int) (fixturePID, string, error) {
+	f, err := procStat(strconv.Itoa(pid))
+	if err != nil {
+		return fixturePID{}, "", err
+	}
+	start, err := strconv.ParseUint(f[19], 10, 64)
+	return fixturePID{pid, start}, f[0], err
 }
 func readMarker(path string) (p fixturePID, err error) {
 	b, err := os.ReadFile(path)

@@ -36,7 +36,7 @@ jobs:
       - name: Run app tests
         timeout-minutes: 12
         run: |
-          "$RUNNER_TEMP/go2rtc-test" -bin "$RUNNER_TEMP/go2rtc" -artifacts "$RUNNER_TEMP/reports"
+          "$RUNNER_TEMP/go2rtc-test" -bin "$RUNNER_TEMP/go2rtc" -artifacts "$RUNNER_TEMP/reports" -parallel 2
 
       - name: Upload reports and recordings
         if: ${{ !cancelled() }}
