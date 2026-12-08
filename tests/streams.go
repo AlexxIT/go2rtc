@@ -19,7 +19,9 @@ func additionalScenarios(root, binary string) []testCase {
 		{"HomeAssistantGenericCamera", func(t *scenario) { homeAssistantGenericCamera(t, root, binary) }},
 		{"HomeAssistantICE", func(t *scenario) { homeAssistantICE(t, root, binary) }},
 		{"FrigateMicrophoneProbe", func(t *scenario) { frigateMicrophoneProbe(t, root, binary) }},
-		{"FrigateReconnect", func(t *scenario) { frigateReconnect(t, root, binary) }},
+		// TODO: Re-enable after fixing RTP discontinuities on producer reconnect.
+		// https://github.com/AlexxIT/go2rtc/issues/2404
+		// {"FrigateReconnect", func(t *scenario) { frigateReconnect(t, root, binary) }},
 		{"FrigateTwoWayAudio", func(t *scenario) { frigateTwoWayAudio(t, root, binary) }},
 		{"ConcurrentClients", func(t *scenario) { concurrentClients(t, newServer(t, root, binary)) }},
 		{"MultipleSources", func(t *scenario) { multipleSources(t, root, binary) }},

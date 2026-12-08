@@ -44,9 +44,15 @@ The suite is also available through the **App tests** GitHub Actions workflow. I
 - **WebRTC:** ICE over TCP and UDP, STUN/TURN, candidate filtering and priorities, two-way audio, renegotiation, NACK recovery and PLI forwarding.
 - **API and streams:** authentication, CORS, allowed paths, module and listener configuration, preload, config precedence, unsafe source rejection and shared producers with concurrent consumers.
 - **Home Assistant:** single managed configuration, Unix socket, Basic auth, startup marker, API version and response formats, dynamic streams, credential masking, preload lifecycle, resized snapshots, Trickle ICE and non-loopback ICE with local STUN/TURN, video-only and generic cameras, concurrent viewers and independent preload requests.
-- **Frigate:** multiple configuration files, persistent API updates, healthcheck, CORS, RTSP recording during microphone probes, camera reconnects and two-way audio; MSE playback and codec negotiation across H.264/H.265, AAC, Opus and G.711-to-FLAC combinations.
+- **Frigate:** multiple configuration files, persistent API updates, healthcheck, CORS, RTSP recording during microphone probes and two-way audio; MSE playback and codec negotiation across H.264/H.265, AAC, Opus and G.711-to-FLAC combinations.
 
 Compatibility scenarios reproduce the external API and protocol contracts of Home Assistant and Frigate without running the applications themselves. Their WebSocket client is independent of go2rtc's implementation. Real browser playback, hardware acceleration and camera-specific protocols are outside the scope of this suite.
+
+## Known issues
+
+The following regression scenarios are temporarily disabled until the underlying issues are fixed:
+
+- **`FrigateReconnect`** ([#2404](https://github.com/AlexxIT/go2rtc/issues/2404)): after a producer reconnects, new RTP sequence numbers and timestamps can disrupt existing RTSP consumers, causing recording failures or audio/video timeline discontinuities.
 
 ## Validation and artifacts
 
