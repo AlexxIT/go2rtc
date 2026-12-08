@@ -93,6 +93,13 @@ func NewCloud(apiKey, keyID string) *Cloud {
 	}
 }
 
+// SetAuth gives the client an access token and phone ID obtained elsewhere,
+// for example saved by an earlier Login, so that no new login is needed.
+func (c *Cloud) SetAuth(accessToken, phoneID string) {
+	c.accessToken = accessToken
+	c.phoneID = phoneID
+}
+
 func (c *Cloud) Login(email, password string) error {
 	payload := map[string]string{
 		"email":    strings.TrimSpace(email),
