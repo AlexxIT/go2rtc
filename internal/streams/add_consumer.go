@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/probe"
 )
 
 func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
@@ -89,6 +90,14 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
 
 				case core.DirectionSendonly:
 					log.Trace().Msgf("[streams] match cons=%d => prod=%d", consN, prodN)
+
+					// Frigate probes the microphone for metadata only. Don't open a
+					// backchannel or reconnect an already running producer.
+					// https://github.com/AlexxIT/go2rtc/issues/2505
+					// TODO: This is a workaround that should be replaced in the future.
+					if _, ok := cons.(*probe.Probe); ok {
+						break
+					}
 
 					// Step 4. Get recvonly track from consumer (backchannel)
 					if track, err = cons.(core.Producer).GetTrack(consMedia, consCodec); err != nil {

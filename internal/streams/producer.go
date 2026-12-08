@@ -1,6 +1,7 @@
 package streams
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -140,7 +141,24 @@ func (p *Producer) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 
 func (p *Producer) MarshalJSON() ([]byte, error) {
 	if conn := p.conn; conn != nil {
-		return json.Marshal(conn)
+		b, err := json.Marshal(conn)
+		if err != nil || b[0] != '{' || bytes.Contains(b, []byte(`"url":`)) {
+			return b, err
+		}
+
+		// go2rtc-client 0.4.0, used by Home Assistant, requires a "url" field
+		// for every producer in the /api/streams response. A missing field
+		// causes deserialization of the entire streams list to fail, preventing
+		// Home Assistant from opening even unrelated camera streams.
+		// https://github.com/home-assistant-libs/python-go2rtc-client/blob/0.4.0/go2rtc_client/models.py
+		b = b[:len(b)-1]
+		if len(b) > 1 {
+			b = append(b, ',')
+		}
+		u, _ := json.Marshal(p.url)
+		b = append(b, `"url":`...)
+		b = append(b, u...)
+		return append(b, '}'), nil
 	}
 	info := map[string]string{"url": p.url}
 	return json.Marshal(info)
