@@ -12,6 +12,9 @@ import (
 // session (video and audio from the camera) is not interrupted by a reconnect.
 // Used when two-way audio is enabled for an already playing stream.
 func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.Receiver) (err error) {
+	// A new consumer may arrive before the stream has cleaned up the old one.
+	c.stopUnusedBackchannel()
+
 	if c.backchannel != nil {
 		return errors.New("rtsp: backchannel session already exists")
 	}
@@ -90,6 +93,11 @@ func (c *Conn) StopUnusedTracks() {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 
+	c.stopUnusedBackchannel()
+}
+
+// Caller holds c.stateMu.
+func (c *Conn) stopUnusedBackchannel() {
 	if c.backchannel == nil {
 		return
 	}

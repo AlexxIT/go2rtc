@@ -256,18 +256,38 @@ stop:
 		t.Fatalf("main session changed: %v, want %v", got, want)
 	}
 
-	// 6. Stop closes the main session and the new backchannel session.
+	// 6. A new microphone can arrive before stream cleanup runs.
+	mic2.Close()
+	mic3 := core.NewReceiver(mic.Media, mic.Codec)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic3); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitPlayed(t, cam); got != 3 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want 3", got)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(0); !slices.Equal(got, want) {
+		t.Fatalf("main session changed: %v, want %v", got, want)
+	}
+	deadline = time.Now().Add(time.Second)
+	for !slices.Equal(cam.methods(2), []string{MethodDescribe, MethodSetup, MethodPlay, MethodTeardown}) {
+		if !time.Now().Before(deadline) {
+			t.Fatalf("previous backchannel was not released: %v", cam.methods(2))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// 7. Stop closes the main session and the new backchannel session.
 	if err := client.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	{
 		check := func() bool {
-			return len(cam.methods(0)) == 4 && len(cam.methods(2)) == 4
+			return len(cam.methods(0)) == 4 && len(cam.methods(3)) == 4
 		}
 		deadline := time.Now().Add(time.Second)
 		for !check() {
 			if !time.Now().Before(deadline) {
-				t.Fatalf("condition not met within %v; %v", time.Second, cam.methods(2))
+				t.Fatalf("condition not met within %v; %v", time.Second, cam.methods(3))
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -275,8 +295,8 @@ stop:
 	if got := cam.methods(0)[len(cam.methods(0))-1]; got != MethodTeardown {
 		t.Fatalf("cam.methods(0)[len(cam.methods(0))-1] = %q, want %q", got, MethodTeardown)
 	}
-	if got := cam.methods(2)[3]; got != MethodTeardown {
-		t.Fatalf("cam.methods(2)[3] = %q, want %q", got, MethodTeardown)
+	if got := cam.methods(3)[3]; got != MethodTeardown {
+		t.Fatalf("cam.methods(3)[3] = %q, want %q", got, MethodTeardown)
 	}
 }
 
