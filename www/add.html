@@ -561,72 +561,7 @@
         <p id="ufanet-status" role="status"></p>
         <ul id="ufanet-cameras"></ul>
     </div>
-    <script>
-        const ufanetOpen = document.getElementById('ufanet');
-        const ufanetImport = document.getElementById('ufanet-import');
-        const ufanetStatus = document.getElementById('ufanet-status');
-        const ufanetList = document.getElementById('ufanet-cameras');
-        let ufanetSources = [];
-
-        ufanetOpen.addEventListener('click', async () => {
-            ufanetOpen.nextElementSibling.style.display = 'grid';
-            ufanetOpen.disabled = true;
-            ufanetImport.disabled = true;
-            ufanetList.replaceChildren();
-            ufanetSources = [];
-            ufanetStatus.textContent = 'Loading cameras…';
-            try {
-                const response = await fetch(new URL('api/ufanet', location.href), {cache: 'no-store'});
-                if (!response.ok) throw new Error(await response.text());
-                ({sources: ufanetSources} = await response.json());
-                for (const source of ufanetSources) {
-                    const row = document.createElement('li');
-                    row.textContent = source.name + ' (' + source.info + ')';
-                    ufanetList.append(row);
-                }
-                ufanetStatus.textContent = ufanetSources.length + ' cameras available';
-            } catch (error) {
-                ufanetStatus.textContent = error.message;
-            } finally {
-                ufanetOpen.disabled = false;
-                ufanetImport.disabled = ufanetSources.length === 0;
-            }
-        });
-
-        ufanetImport.addEventListener('click', async () => {
-            ufanetOpen.disabled = true;
-            ufanetImport.disabled = true;
-            ufanetStatus.textContent = 'Adding cameras…';
-            try {
-                let added = 0;
-                let skipped = 0;
-                const failed = [];
-                for (const source of ufanetSources) {
-                    const url = new URL('api/streams', location.href);
-                    url.searchParams.set('name', source.id);
-                    url.searchParams.set('src', source.url);
-                    try {
-                        const result = await fetch(url, {method: 'PUT', headers: {'If-None-Match': '*'}});
-                        if (result.status === 412) {
-                            skipped++;
-                            continue;
-                        }
-                        if (!result.ok) throw new Error(await result.text());
-                        added++;
-                    } catch (error) {
-                        failed.push(source.name + ' (' + error.message.trim() + ')');
-                    }
-                }
-                ufanetStatus.textContent = 'Added ' + added + ', already present ' + skipped
-                    + (failed.length ? '. Failed to add ' + failed.join(', ') : '');
-            } catch (error) {
-                ufanetStatus.textContent = error.message;
-            } finally {
-                ufanetOpen.disabled = false;
-                ufanetImport.disabled = false;
-            }
-        });
-    </script>
+    <script src="ufanet.js"></script>
 
     <button id="webtorrent">WebTorrent Shares</button>
     <div>

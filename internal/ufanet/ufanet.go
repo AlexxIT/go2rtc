@@ -30,21 +30,26 @@ type account struct {
 var aliasPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 var refPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
+type configuredAccount struct {
+	Contract string `yaml:"contract"`
+	Password string `yaml:"password"`
+	FFmpeg   bool   `yaml:"ffmpeg"`
+}
+
 func Init() {
 	var config struct {
 		Mod struct {
-			Accounts map[string]struct {
-				Contract string `yaml:"contract"`
-				Password string `yaml:"password"`
-				FFmpeg   bool   `yaml:"ffmpeg"`
-			} `yaml:"accounts"`
+			Accounts map[string]configuredAccount `yaml:"accounts"`
 		} `yaml:"ufanet"`
 	}
 	app.LoadConfig(&config)
+	register(config.Mod.Accounts)
+}
 
-	accounts := make(map[string]account, len(config.Mod.Accounts))
+func register(config map[string]configuredAccount) {
+	accounts := make(map[string]account, len(config))
 	log := app.GetLogger("ufanet")
-	for alias, item := range config.Mod.Accounts {
+	for alias, item := range config {
 		if !aliasPattern.MatchString(alias) || item.Contract == "" || item.Password == "" {
 			log.Warn().Msg("Invalid Ufanet account configuration")
 			continue

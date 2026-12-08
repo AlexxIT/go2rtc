@@ -23,6 +23,10 @@ type trackedBody struct {
 	closed bool
 }
 
+func fixtureResponse(status int, content string) *http.Response {
+	return &http.Response{StatusCode: status, Body: &trackedBody{Reader: strings.NewReader(content)}}
+}
+
 func (b *trackedBody) Close() error {
 	b.closed = true
 	return nil
@@ -131,6 +135,133 @@ func TestInvalidAccessTokensAreNotCached(t *testing.T) {
 		if parseAccessToken(token).valid() {
 			t.Errorf("accepted a token without an expiration: %q", token)
 		}
+	}
+}
+
+func TestRequestConstructionAndTransportErrors(t *testing.T) {
+	c := New("fixture", "fixture")
+	unavailable := errors.New("connection failed")
+	c.http = &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+		return nil, unavailable
+	})}
+	ctx := context.Background()
+	for _, tt := range []struct {
+		base string
+		body any
+		want error
+	}{
+		{accountURL, make(chan string), nil},
+		{"https://%", nil, nil},
+		{accountURL, nil, unavailable},
+	} {
+		if err := c.request(ctx, http.MethodPost, tt.base, "/", "", tt.body, nil); err == nil ||
+			(tt.want != nil && !errors.Is(err, tt.want)) {
+			t.Fatalf("request for %q returned %v", tt.base, err)
+		}
+	}
+}
+
+func TestMissingTokensAndCanceledRefresh(t *testing.T) {
+	c := New("fixture", "fixture")
+	c.http = &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+		return fixtureResponse(200, "{}"), nil
+	})}
+	ctx := context.Background()
+	if _, err := c.accountToken(ctx); err == nil {
+		t.Fatal("account login accepted an empty token response")
+	}
+	if err := c.accountRequest(ctx, "/fixture", nil); err == nil {
+		t.Fatal("account request continued without a token")
+	}
+	if err := c.cameraRequest(ctx, "/fixture", nil, nil); err == nil {
+		t.Fatal("camera request continued without an account token")
+	}
+
+	c.access = parseAccessToken(testToken())
+	if _, err := c.cameraToken(ctx); err == nil {
+		t.Fatal("UCAMS exchange accepted an empty token response")
+	}
+	c.access, c.refresh = accessToken{}, "fixture-refresh"
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := c.accountToken(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled refresh fell back to login: %v", err)
+	}
+}
+
+func TestAuthorizationRetryStopsAtSecondRejection(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		path string
+	}{
+		{"account", "/api/v0/skud/"},
+		{"exchange", "/api/v0/auth/"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := New("fixture", "fixture")
+			token := testToken()
+			c.access = parseAccessToken(token)
+			var rejections int
+			c.http = &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == tt.path {
+					rejections++
+					return fixtureResponse(401, ""), nil
+				}
+				return fixtureResponse(200, fmt.Sprintf(`{"token":{"access":%q,"refresh":"fixture"}}`, token)), nil
+			})}
+			var err error
+			if tt.name == "account" {
+				err = c.accountRequest(context.Background(), tt.path, nil)
+			} else {
+				_, err = c.cameraToken(context.Background())
+			}
+			if !errors.Is(err, errUnauthorized) || rejections != 2 {
+				t.Fatalf("retry stopped with %v after %d rejections", err, rejections)
+			}
+		})
+	}
+}
+
+func TestCameraCatalogFailuresAndStableSorting(t *testing.T) {
+	for _, tt := range []struct {
+		name, path, body string
+		status           int
+	}{
+		{"intercom error", "/api/v0/skud/shared/", "", 500},
+		{"standalone error", "/api/v0/cameras/my/", "", 502},
+		{"missing pagination", "/api/v0/cameras/my/", `{"results":[]}`, 200},
+		{"rejected exchange", "/api/v0/auth/", "", 503},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := New("fixture", "fixture")
+			c.access = parseAccessToken(testToken())
+			if tt.name != "rejected exchange" {
+				c.ucams = c.access
+			}
+			c.http = &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == tt.path {
+					return fixtureResponse(tt.status, tt.body), nil
+				}
+				return fixtureResponse(200, "[]"), nil
+			})}
+			if _, err := c.LiveURL(context.Background(), "fixture"); err == nil {
+				t.Fatal("live resolution accepted a failed camera catalog")
+			}
+		})
+	}
+
+	c := New("fixture", "fixture")
+	c.access = parseAccessToken(testToken())
+	c.ucams = c.access
+	c.http = &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/v0/cameras/my/" {
+			return fixtureResponse(200, `{"results":[{"number":"a","title":"Same"},{"number":"b","title":"Same"}],"page":{}}`), nil
+		}
+		return fixtureResponse(200, "[]"), nil
+	})}
+	cameras, err := c.Cameras(context.Background(), true)
+	if err != nil || len(cameras) != 2 || cameras[0].Ref >= cameras[1].Ref {
+		t.Fatalf("camera catalog was not sorted by name and reference: %v", err)
 	}
 }
 

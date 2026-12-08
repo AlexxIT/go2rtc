@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 
-const page = readFileSync(new URL('./add.html', import.meta.url), 'utf8');
-const script = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)]
-    .find((match) => match[1].includes('const ufanetOpen'))[1];
+const filename = fileURLToPath(new URL('./ufanet.js', import.meta.url));
+const script = readFileSync(filename, 'utf8');
 
 function panel(fetch) {
     function element() {
@@ -27,7 +27,7 @@ function panel(fetch) {
     runInNewContext(script, {
         document: {getElementById: (id) => ids[id], createElement: element},
         fetch, URL, location: {href: 'http://example.test/go2rtc/add.html'},
-    });
+    }, {filename});
     return {browse, add, status, list};
 }
 
@@ -73,4 +73,18 @@ test('Ufanet leaves the import disabled when discovery fails', async () => {
     assert.equal(list.children.length, 0);
     assert.equal(add.disabled, true);
     assert.equal(browse.disabled, false);
+});
+
+test('Ufanet accepts an empty catalog and rejects a malformed response', async () => {
+    let reply = response(200, {sources: []});
+    const {browse, add, status, list} = panel(async () => reply);
+    await browse.handlers.click();
+    assert.equal(status.textContent, '0 cameras available');
+    assert.equal(add.disabled, true);
+
+    reply = response(200, {});
+    await browse.handlers.click();
+    assert.equal(status.textContent, 'Invalid camera catalog');
+    assert.equal(list.children.length, 0);
+    assert.equal(add.disabled, true);
 });

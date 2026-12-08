@@ -1,7 +1,14 @@
 # Ufanet / UCAMS
 
-The `ufanet` source discovers live cameras in a Ufanet account, including
-direct and shared intercoms and standalone UCAMS cameras.
+[Русский](README_RU.md)
+
+The `ufanet` source discovers the live cameras accessible to a Ufanet account.
+The catalog includes owned and shared intercoms and standalone UCAMS cameras.
+When the same camera is also linked to an intercom, the catalog lists it once.
+
+## Configuration
+
+Add a Ufanet account to a writable `go2rtc.yaml`.
 
 ```yaml
 ufanet:
@@ -9,19 +16,50 @@ ufanet:
     home:
       contract: "${UFANET_CONTRACT}"
       password: "${UFANET_PASSWORD}"
-      # ffmpeg: true
 ```
 
-Set the environment variables for the go2rtc process. Use a distinct alias for
-each account. Set `ffmpeg: true` for an account whose HLS segments require FFmpeg.
+Set the environment variables for the go2rtc process or provide the credentials
+as quoted YAML strings in the local configuration. Each account needs its own
+alias. Go2rtc substitutes environment variables before parsing YAML, so their
+values must be escaped for the quoting used in the configuration.
 
-Start go2rtc with a writable configuration file. Open **Add → Ufanet / UCAMS**,
-check the camera list and select **Add all cameras**.
-The list comes from `GET /api/ufanet` and accepts an optional `account` query
-parameter. Each entry supplies an ID and a stable source of the form
-`ufanet://home/<camera-ref>`. The web UI registers each selected source with the
-standard streams API and reports successful, existing and failed registrations.
+## Add cameras
 
-The source obtains a fresh UCAMS live URL each time go2rtc connects. Account and
-UCAMS access tokens are reused while valid. Settings keep the account credentials
-separate from stream source strings.
+1. Open **Add → Ufanet / UCAMS**.
+2. Check the catalog and select **Add all cameras**.
+3. Open an imported stream from the main page.
+
+The catalog API is `GET /api/ufanet`. An optional `account=home` query selects
+an account. Each row provides a stream name in `id` and a stable
+`ufanet://home/<camera-ref>` source in `url`. Imports use the standard streams
+API with `If-None-Match: *` to preserve existing names. The panel reports
+additions, existing streams and failures.
+
+## Live transport
+
+Go2rtc obtains a fresh signed UCAMS URL on every connection and reconnect. It
+reuses the account and UCAMS access tokens while they are valid. The default
+source uses go2rtc's built-in HTTPS HLS/MPEG-TS handler and runs in the slim
+image without FFmpeg. Set `ffmpeg: true` on an account to opt into FFmpeg for
+its input streams. This option requires FFmpeg in the runtime.
+
+## Build from source
+
+Build go2rtc with Go 1.26 or newer. From the repository root, build a slim Docker
+image with the following command.
+
+```sh
+docker build --build-arg GO_VERSION=1.26 -f docker/slim.Dockerfile -t go2rtc-ufanet .
+```
+
+## Run the module tests
+
+Run these commands from the repository root with Go 1.26+ and Node.js 22+.
+
+```sh
+go test -cover ./pkg/ufanet ./internal/ufanet
+go test -race ./pkg/ufanet ./internal/ufanet ./internal/streams
+node --test --experimental-test-coverage --test-coverage-include www/ufanet.js \
+  --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 \
+  www/ufanet.test.mjs
+```

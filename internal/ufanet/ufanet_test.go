@@ -59,6 +59,30 @@ func TestInitRegistersSourceAndCatalog(t *testing.T) {
 	}
 }
 
+func TestRegisterValidatesAccounts(t *testing.T) {
+	originalMux := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = originalMux })
+
+	register(map[string]configuredAccount{
+		"home":      {Contract: "fixture", Password: "fixture"},
+		"no-login":  {Password: "fixture"},
+		"no-secret": {Contract: "fixture"},
+		"bad alias": {Contract: "fixture", Password: "fixture"},
+	})
+	for _, alias := range []string{"no-login", "no-secret", "bad%20alias"} {
+		w := httptest.NewRecorder()
+		http.DefaultServeMux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/ufanet?account="+alias, nil))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("incomplete account %q returned status %d", alias, w.Code)
+		}
+	}
+	if _, err := streams.GetProducer("ufanet://home/no-camera-reference"); err == nil ||
+		err.Error() != "invalid Ufanet camera reference" {
+		t.Fatalf("registered source did not validate its reference: %v", err)
+	}
+}
+
 func TestCatalogReturnsAccountScopedSources(t *testing.T) {
 	camera := ufanet.Camera{Ref: cameraRef, Name: "Front door", Kind: "intercom"}
 	accounts := map[string]account{

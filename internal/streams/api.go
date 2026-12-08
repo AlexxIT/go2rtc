@@ -1,6 +1,7 @@
 package streams
 
 import (
+	"maps"
 	"net/http"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
@@ -18,7 +19,7 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 
 	// without source - return all streams list
 	if src == "" && r.Method != "POST" {
-		api.ResponseJSON(w, streams)
+		api.ResponseJSON(w, streamSnapshot())
 		return
 	}
 
@@ -43,7 +44,7 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 
 			stream.RemoveConsumer(cons)
 		} else {
-			api.ResponsePrettyJSON(w, streams[src])
+			api.ResponsePrettyJSON(w, stream)
 		}
 
 	case "PUT":
@@ -108,11 +109,13 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case "DELETE":
-		delete(streams, src)
-
+		streamsMu.Lock()
+		defer streamsMu.Unlock()
 		if err := app.PatchConfig([]string{"streams", src}, nil); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
+		delete(streams, src)
 	}
 }
 
@@ -120,15 +123,16 @@ func apiStreamsDOT(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	dot := make([]byte, 0, 1024)
+	current := streamSnapshot()
 	dot = append(dot, "digraph {\n"...)
 	if query.Has("src") {
 		for _, name := range query["src"] {
-			if stream := streams[name]; stream != nil {
+			if stream := current[name]; stream != nil {
 				dot = AppendDOT(dot, stream)
 			}
 		}
 	} else {
-		for _, stream := range streams {
+		for _, stream := range current {
 			dot = AppendDOT(dot, stream)
 		}
 	}
@@ -137,6 +141,12 @@ func apiStreamsDOT(w http.ResponseWriter, r *http.Request) {
 	dot = []byte(creds.SecretString(string(dot)))
 
 	api.Response(w, dot, "text/vnd.graphviz")
+}
+
+func streamSnapshot() map[string]*Stream {
+	streamsMu.Lock()
+	defer streamsMu.Unlock()
+	return maps.Clone(streams)
 }
 
 func apiPreload(w http.ResponseWriter, r *http.Request) {
