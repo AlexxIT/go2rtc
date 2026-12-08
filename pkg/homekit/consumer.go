@@ -22,10 +22,17 @@ type Consumer struct {
 
 	deadline *time.Timer
 
+	// OnFirstVideoPacket is configured before the consumer is attached.
+	OnFirstVideoPacket func()
+	// OnFirstVideoKeyframe reports the first IDR sent successfully via SRTP.
+	OnFirstVideoKeyframe func()
+
 	sessionID    string
 	videoSession *srtp.Session
 	audioSession *srtp.Session
 	audioRTPTime byte
+
+	backTrack *core.Receiver // backchannel audio (HomeKit viewer → camera)
 }
 
 func NewConsumer(conn net.Conn, server *srtp.Server) *Consumer {
@@ -40,6 +47,13 @@ func NewConsumer(conn net.Conn, server *srtp.Server) *Consumer {
 		{
 			Kind:      core.KindAudio,
 			Direction: core.DirectionSendonly,
+			Codecs: []*core.Codec{
+				{Name: core.CodecOpus},
+			},
+		},
+		{
+			Kind:      core.KindAudio,
+			Direction: core.DirectionRecvonly,
 			Codecs: []*core.Codec{
 				{Name: core.CodecOpus},
 			},
@@ -129,9 +143,30 @@ func (c *Consumer) SetConfig(conf *camera.SelectedStreamConfiguration) bool {
 	return true
 }
 
+func (c *Consumer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, error) {
+	if codec.Kind() != core.KindAudio {
+		return nil, core.ErrCantGetTrack
+	}
+
+	c.backTrack = core.NewReceiver(media, codec)
+
+	c.audioSession.OnReadRTP = func(packet *rtp.Packet) {
+		c.backTrack.WriteRTP(packet)
+		c.Recv += len(packet.Payload)
+	}
+
+	c.Receivers = append(c.Receivers, c.backTrack)
+	return c.backTrack, nil
+}
+
+func (c *Consumer) Start() error {
+	return nil
+}
+
 func (c *Consumer) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
 	var session *srtp.Session
-	if codec.Kind() == core.KindVideo {
+	video := codec.Kind() == core.KindVideo
+	if video {
 		session = c.videoSession
 	} else {
 		session = c.audioSession
@@ -139,26 +174,47 @@ func (c *Consumer) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 
 	sender := core.NewSender(media, track.Codec)
 
-	if c.deadline == nil {
-		c.deadline = time.NewTimer(time.Second * 30)
-
-		sender.Handler = func(packet *rtp.Packet) {
+	first := c.deadline == nil
+	if first {
+		c.deadline = time.NewTimer(30 * time.Second)
+	}
+	firstVideoPacket := c.OnFirstVideoPacket
+	firstVideoKeyframe := c.OnFirstVideoKeyframe
+	var pendingIDR, sentIDR, failedIDR bool
+	sender.Handler = func(packet *rtp.Packet) {
+		if first {
 			c.deadline.Reset(core.ConnDeadline)
-			if n, err := session.WriteRTP(packet); err == nil {
-				c.Send += n
-			}
 		}
-	} else {
-		sender.Handler = func(packet *rtp.Packet) {
-			if n, err := session.WriteRTP(packet); err == nil {
-				c.Send += n
+		n, err := session.WriteRTP(packet)
+		if pendingIDR {
+			sentIDR = sentIDR || (err == nil && n > 0 && packet.Marker)
+			failedIDR = failedIDR || err != nil || n <= 0
+		}
+		if err == nil {
+			c.Send += n
+			if video && n > 0 && firstVideoPacket != nil {
+				firstVideoPacket()
+				firstVideoPacket = nil
 			}
 		}
 	}
 
 	switch codec.Name {
 	case core.CodecH264:
-		sender.Handler = h264.RTPPay(1378, sender.Handler)
+		pay := h264.RTPPay(1378, sender.Handler)
+		sender.Handler = func(packet *rtp.Packet) {
+			if firstVideoKeyframe == nil || !h264.IsKeyframe(packet.Payload) {
+				pay(packet)
+				return
+			}
+			pendingIDR, sentIDR, failedIDR = true, false, false
+			pay(packet)
+			pendingIDR = false
+			if sentIDR && !failedIDR {
+				firstVideoKeyframe()
+				firstVideoKeyframe = nil
+			}
+		}
 		if track.Codec.IsRTP() {
 			sender.Handler = h264.RTPDepay(track.Codec, sender.Handler)
 		} else {
@@ -170,6 +226,9 @@ func (c *Consumer) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 
 	sender.HandleRTP(track)
 	c.Senders = append(c.Senders, sender)
+	if video {
+		go track.RequestKeyframe()
+	}
 	return nil
 }
 
