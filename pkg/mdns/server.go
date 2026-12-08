@@ -51,10 +51,10 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 				appendDNSSD(res, service)
 			} else if equalDNSName(q.name, service) {
 				for _, entry := range entries {
-					appendEntry(res, entry, service, localIP)
+					appendEntry(res, entry, service, b.entryIP(entry, remoteIP, localIP))
 				}
 			} else if entry, ok := names[foldDNSName(q.name)]; ok {
-				appendEntry(res, entry, service, localIP)
+				appendEntry(res, entry, service, b.entryIP(entry, remoteIP, localIP))
 			}
 		}
 
@@ -85,6 +85,20 @@ func (b *Browser) MatchLocalIP(remote net.IP) net.IP {
 	return nil
 }
 
+func (b *Browser) entryIP(entry *ServiceEntry, remoteIP, localIP net.IP) net.IP {
+	if entry.IP == nil || entry.IP.IsUnspecified() {
+		return localIP
+	}
+	// Multiple interface addresses can share a subnet. Prefer the bound address
+	// rather than dropping it because MatchLocalIP selected a different alias.
+	for _, ipn := range b.Nets {
+		if ipn.IP.Equal(entry.IP) && ipn.Contains(remoteIP) {
+			return entry.IP
+		}
+	}
+	return nil
+}
+
 func appendDNSSD(msg *dnsMessage, service string) {
 	msg.answers = append(msg.answers, dnsRecord{
 		name: ServiceDNSSD, typ: dnsTypePTR, class: dnsClassIN, ttl: 4500, ptr: service,
@@ -92,6 +106,9 @@ func appendDNSSD(msg *dnsMessage, service string) {
 }
 
 func appendEntry(msg *dnsMessage, entry *ServiceEntry, service string, ip net.IP) {
+	if ip == nil || (entry.IP != nil && !entry.IP.IsUnspecified() && !entry.IP.Equal(ip)) {
+		return
+	}
 	name := entry.name()
 	ptrName := name + "." + service
 	srvName := name + ".local."

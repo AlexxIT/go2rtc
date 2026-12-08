@@ -196,6 +196,7 @@ type dnsTestPackets struct {
 	net.PacketConn
 	incoming [][]byte
 	outgoing [][]byte
+	remoteIP net.IP
 	writeErr error
 }
 
@@ -205,7 +206,11 @@ func (c *dnsTestPackets) ReadFrom(buf []byte) (int, net.Addr, error) {
 	}
 	n := copy(buf, c.incoming[0])
 	c.incoming = c.incoming[1:]
-	return n, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 20), Port: 5353}, nil
+	ip := c.remoteIP
+	if ip == nil {
+		ip = net.IPv4(192, 0, 2, 20)
+	}
+	return n, &net.UDPAddr{IP: ip, Port: 5353}, nil
 }
 
 func (c *dnsTestPackets) WriteTo(buf []byte, _ net.Addr) (int, error) {
