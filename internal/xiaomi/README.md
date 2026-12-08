@@ -71,3 +71,16 @@ streams:
 ```
 
 These cameras sleep most of the time; the hub wakes them on request, so the first frame can take a few seconds.
+
+## Cloud session recovery
+
+Expired cloud sessions (HTTP 401) are automatically refreshed once per request.
+Requests for the same account share the refreshed session; other accounts can
+log in independently. A network error during login is retried once after one
+second. Other HTTP and API errors do not trigger a session refresh.
+
+Failed logins and repeatedly rejected replacement sessions use a cooldown that
+starts at one minute and increases up to 30 minutes. A session that lasts at
+least one hour resets the refresh cooldown to one minute. Successful requests
+continue normally during a cooldown. Logging in again through the WebUI
+immediately replaces the session and clears its cooldown.

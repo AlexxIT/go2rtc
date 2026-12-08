@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/app"
@@ -51,38 +50,6 @@ func Init() {
 }
 
 var log zerolog.Logger
-
-var tokens map[string]string
-var clouds map[string]*xiaomi.Cloud
-var cloudsMu sync.Mutex
-
-func getCloud(userID string) (*xiaomi.Cloud, error) {
-	cloudsMu.Lock()
-	defer cloudsMu.Unlock()
-
-	if cloud := clouds[userID]; cloud != nil {
-		return cloud, nil
-	}
-
-	cloud := xiaomi.NewCloud(AppXiaomiHome)
-	if err := cloud.LoginWithToken(userID, tokens[userID]); err != nil {
-		return nil, err
-	}
-	if clouds == nil {
-		clouds = map[string]*xiaomi.Cloud{userID: cloud}
-	} else {
-		clouds[userID] = cloud
-	}
-	return cloud, nil
-}
-
-func cloudRequest(userID, region, apiURL, params string) ([]byte, error) {
-	cloud, err := getCloud(userID)
-	if err != nil {
-		return nil, err
-	}
-	return cloud.Request(GetBaseURL(region), apiURL, params, nil)
-}
 
 func cloudUserRequest(user *url.Userinfo, apiURL, params string) ([]byte, error) {
 	userID := user.Username()
@@ -325,15 +292,8 @@ func apiAuth(w http.ResponseWriter, r *http.Request) {
 
 	if err == nil {
 		userID, token := auth.UserToken()
+		setCloudCredentials(userID, token, auth)
 		auth = nil
-
-		cloudsMu.Lock()
-		if tokens == nil {
-			tokens = map[string]string{userID: token}
-		} else {
-			tokens[userID] = token
-		}
-		cloudsMu.Unlock()
 
 		err = app.PatchConfig([]string{"xiaomi", userID}, token)
 	}
