@@ -158,6 +158,11 @@ func (c *Conn) Reconnect() error {
 		}
 	}
 	for _, sender := range c.Senders {
+		// Multiple microphones may share the same backchannel media.
+		// Restore its transport only once in the new session.
+		if _, ok := c.setupChannels[sender.Media]; ok {
+			continue
+		}
 		if _, err := c.SetupMedia(sender.Media); err != nil {
 			return err
 		}

@@ -474,6 +474,18 @@ func TestReconnectUnusedSenders(t *testing.T) {
 	}
 	activeSender := client.Senders[1]
 
+	// Both microphones share one RTSP transport. Reconnect must restore it
+	// once, while keeping both senders attached.
+	if err := client.Reconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(client.Senders, []*core.Sender{sender, activeSender}) {
+		t.Fatal("reconnect did not retain both active senders")
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup}, cam.methods(1); !slices.Equal(got, want) {
+		t.Fatalf("reconnect methods = %v, want %v", got, want)
+	}
+
 	// Only the remaining microphone should be restored on reconnect.
 	mic.Close()
 	if err := client.Reconnect(); err != nil {
@@ -485,7 +497,7 @@ func TestReconnectUnusedSenders(t *testing.T) {
 	if got := sender.State(); got != "closed" {
 		t.Fatalf("sender.State() = %q, want closed", got)
 	}
-	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup}, cam.methods(1); !slices.Equal(got, want) {
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup}, cam.methods(2); !slices.Equal(got, want) {
 		t.Fatalf("reconnect methods = %v, want %v", got, want)
 	}
 
@@ -503,7 +515,7 @@ func TestReconnectUnusedSenders(t *testing.T) {
 	if _, ok := client.setupChannels[backchannel]; ok {
 		t.Fatal("unused backchannel transport was restored")
 	}
-	if want, got := []string{MethodDescribe, MethodSetup}, cam.methods(2); !slices.Equal(got, want) {
+	if want, got := []string{MethodDescribe, MethodSetup}, cam.methods(3); !slices.Equal(got, want) {
 		t.Fatalf("reconnect methods = %v, want %v", got, want)
 	}
 }
