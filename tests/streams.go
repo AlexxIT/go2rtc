@@ -10,7 +10,19 @@ import (
 )
 
 func additionalScenarios(root, binary string) []testCase {
-	return []testCase{
+	return append([]testCase{
+		{"HomeAssistant", func(t *scenario) { homeAssistant(t, root, binary) }},
+		{"Frigate", func(t *scenario) { frigate(t, root, binary) }},
+		{"HomeAssistantVideoOnly", func(t *scenario) { homeAssistantVideoOnly(t, root, binary) }},
+		{"HomeAssistantConcurrentPreload", func(t *scenario) { homeAssistantConcurrentPreload(t, root, binary) }},
+		{"HomeAssistantConcurrentViewers", func(t *scenario) { homeAssistantConcurrentViewers(t, root, binary) }},
+		{"HomeAssistantGenericCamera", func(t *scenario) { homeAssistantGenericCamera(t, root, binary) }},
+		{"HomeAssistantICE", func(t *scenario) { homeAssistantICE(t, root, binary) }},
+		{"FrigateMicrophoneProbe", func(t *scenario) { frigateMicrophoneProbe(t, root, binary) }},
+		// TODO: Re-enable after fixing RTP discontinuities on producer reconnect.
+		// https://github.com/AlexxIT/go2rtc/issues/2404
+		// {"FrigateReconnect", func(t *scenario) { frigateReconnect(t, root, binary) }},
+		{"FrigateTwoWayAudio", func(t *scenario) { frigateTwoWayAudio(t, root, binary) }},
 		{"ConcurrentClients", func(t *scenario) { concurrentClients(t, newServer(t, root, binary)) }},
 		{"MultipleSources", func(t *scenario) { multipleSources(t, root, binary) }},
 		{"SelfAudioTranscode", func(t *scenario) { selfTranscode(t, root, binary, false) }},
@@ -31,7 +43,7 @@ func additionalScenarios(root, binary string) []testCase {
 		{"Modules", func(t *scenario) { modules(t, root, binary) }},
 		{"ConfigOverride", func(t *scenario) { configOverride(t, root, binary) }},
 		{"ExecAllowPaths", func(t *scenario) { execAllowPaths(t, root, binary) }},
-	}
+	}, frigateMSEScenarios(root, binary)...)
 }
 
 func streamsConfig(c map[string]any) map[string]any { return c["streams"].(map[string]any) }

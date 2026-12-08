@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const waitTimeout = 15 * time.Second
@@ -225,6 +227,7 @@ type serverOptions struct {
 	ready        func(*server) bool
 	args         []string
 	beforeConfig []string
+	yamlConfig   bool
 }
 
 func newServer(t *scenario, root, binary string) *server {
@@ -252,10 +255,18 @@ func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *s
 	if opt.configure != nil {
 		opt.configure(s, config)
 	}
-	b, err := json.MarshalIndent(config, "", "  ")
+	name := "go2rtc.json"
+	var b []byte
+	var err error
+	if opt.yamlConfig {
+		name = "go2rtc.yaml"
+		b, err = yaml.Marshal(config)
+	} else {
+		b, err = json.MarshalIndent(config, "", "  ")
+	}
 	must(t, err)
-	must(t, os.WriteFile(filepath.Join(dir, "go2rtc.json"), b, 0600))
-	s.proc = start(t, dir, "go2rtc", binary, 4*time.Minute, append(append(append([]string{}, opt.beforeConfig...), "-c", "go2rtc.json"), opt.args...)...)
+	must(t, os.WriteFile(filepath.Join(dir, name), b, 0600))
+	s.proc = start(t, dir, "go2rtc", binary, 4*time.Minute, append(append(append([]string{}, opt.beforeConfig...), "-c", name), opt.args...)...)
 	t.cleanup(func() {
 		// Check after shutdown even if the scenario itself failed. Go2rtc can
 		// be killed deliberately, so its exit status alone is not sufficient.
