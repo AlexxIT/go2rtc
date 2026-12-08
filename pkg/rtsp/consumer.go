@@ -27,23 +27,41 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		c.stateMu.Lock()
 		defer c.stateMu.Unlock()
 
-		if c.state.Load() == StatePlay {
-			// try a separate session first, so the running session is not interrupted
-			if err = c.addBackchannel(media, codec, track); err == nil {
+		// A new microphone may arrive before the stream cleans up the old one.
+		c.pruneSenders()
+
+		// A previous fallback may have configured the backchannel in the
+		// main session. Disconnecting the microphone does not undo that SETUP.
+		// Channel zero is valid, so check for the presence of the map entry.
+		var configured bool
+		channel, configured = c.setupChannels[media]
+		if !configured && c.state.Load() == StatePlay {
+			// Try a separate session first to avoid interrupting video.
+			err = c.addBackchannel(media, codec, track)
+			if err == nil {
 				return
 			}
 			c.Fire("RTSP backchannel session failed: " + err.Error())
 
+			// Some cameras require backchannel in the main session.
+			// Reconnect restores previously configured tracks before PLAY.
 			if err = c.Reconnect(); err != nil {
+				return
+			}
+			channel, configured = c.setupChannels[media]
+		}
+
+		if !configured {
+			if channel, err = c.SetupMedia(media); err != nil {
 				return
 			}
 		}
 
-		if channel, err = c.SetupMedia(media); err != nil {
-			return
+		// Reusing a transport in a playing session must not trigger another
+		// PLAY. A new or reconnected session still needs to start playing.
+		if c.state.Load() != StatePlay {
+			c.state.Store(StateSetup)
 		}
-
-		c.state.Store(StateSetup)
 
 	case core.ModePassiveConsumer:
 		channel = byte(len(c.Senders)) * 2

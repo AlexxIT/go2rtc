@@ -70,6 +70,16 @@ func (n *Node) children() []*Node {
 	return n.childs
 }
 
+// HasParent reports whether this node is still attached to its parent.
+// Closing a node removes it from the parent's children, but leaves n.parent set.
+func (n *Node) HasParent() bool {
+	n.mu.Lock()
+	parent := n.parent
+	n.mu.Unlock()
+
+	return parent != nil && slices.Contains(parent.children(), n)
+}
+
 func (n *Node) Close() {
 	n.mu.Lock()
 	parent, childs := n.parent, n.childs

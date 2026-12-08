@@ -12,6 +12,9 @@ import (
 // session (video and audio from the camera) is not interrupted by a reconnect.
 // Used when two-way audio is enabled for an already playing stream.
 func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.Receiver) (err error) {
+	// A new consumer may arrive before the stream has cleaned up the old one.
+	c.stopUnusedBackchannel()
+
 	if c.backchannel != nil {
 		return errors.New("rtsp: backchannel session already exists")
 	}
@@ -82,4 +85,40 @@ func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.
 	}()
 
 	return nil
+}
+
+// StopUnusedTracks releases resources no longer used by attached tracks.
+// In the main session, unused backchannel senders can be removed locally,
+// but their RTSP transport stays configured until the session ends.
+func (c *Conn) StopUnusedTracks() {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+
+	if c.mode == core.ModeActiveProducer {
+		c.pruneSenders()
+	}
+	c.stopUnusedBackchannel()
+}
+
+// Caller holds c.stateMu.
+func (c *Conn) stopUnusedBackchannel() {
+	if c.backchannel == nil {
+		return
+	}
+
+	for _, sender := range c.backchannel.Senders {
+		if sender.HasParent() {
+			return
+		}
+	}
+
+	c.stopBackchannel()
+}
+
+// Caller holds c.stateMu.
+func (c *Conn) stopBackchannel() {
+	if c.backchannel != nil {
+		_ = c.backchannel.Stop()
+		c.backchannel = nil
+	}
 }

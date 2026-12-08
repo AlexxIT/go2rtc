@@ -50,6 +50,8 @@ type Conn struct {
 	session     string
 	uri         string
 
+	setupChannels map[*core.Media]byte // RTP channels negotiated by SETUP in this session
+
 	state   atomic.Uint32
 	stateMu sync.Mutex
 	writeMu sync.Mutex
