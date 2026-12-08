@@ -349,6 +349,52 @@ func TestBackchannelFallback(t *testing.T) {
 		t.Fatalf("client.backchannel = %v, want nil", got)
 	}
 
+	// A subsequent microphone should reuse the transport in the main session.
+	mic.Close()
+	client.StopUnusedTracks()
+	mic2 := core.NewReceiver(mic.Media, mic.Codec)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic2); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.state.Load(); got != StatePlay {
+		t.Fatalf("state = %v, want PLAY", got)
+	}
+	cam.mu.Lock()
+	sessions := len(cam.sessions)
+	cam.mu.Unlock()
+	if sessions != 3 {
+		t.Fatalf("sessions = %d, want 3", sessions)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2); !slices.Equal(got, want) {
+		t.Fatalf("main session changed: %v, want %v", got, want)
+	}
+
+	// Verify the reused channel carries RTP, not just that AddTrack succeeds.
+	// Retry while the asynchronous PLAY response is being processed.
+	var data []byte
+	for seq := range uint16(200) {
+		mic2.WriteRTP(&rtp.Packet{
+			Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(seq) * 160},
+			Payload: make([]byte, 160),
+		})
+		select {
+		case data = <-cam.rtp:
+		case <-time.After(20 * time.Millisecond):
+			continue
+		}
+		break
+	}
+	if data == nil {
+		t.Fatal("backchannel RTP timeout")
+	}
+	var packet rtp.Packet
+	if err := packet.Unmarshal(data); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(packet.Payload); got != 160 {
+		t.Fatalf("payload size = %d, want 160", got)
+	}
+
 	// failed backchannel session and old main session are closed
 	{
 		check := func() bool {
