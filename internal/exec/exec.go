@@ -36,6 +36,7 @@ func Init() {
 	rtsp.HandleFunc(offerRTSP)
 
 	streams.HandleFunc("exec", execHandle)
+	initTranscoders()
 	streams.MarkInsecure("exec")
 
 	log = app.GetLogger("exec")
