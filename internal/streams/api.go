@@ -52,14 +52,24 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 			name = src
 		}
 
-		if _, err := New(name, query["src"]...); err != nil {
+		sources := query["src"]
+		stream, err := newValidatedStream(sources)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 
-		if err := app.PatchConfig([]string{"streams", name}, query["src"]); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		streamsMu.Lock()
+		defer streamsMu.Unlock()
+		if r.Header.Get("If-None-Match") == "*" && streams[name] != nil {
+			http.Error(w, "stream already exists", http.StatusPreconditionFailed)
+			return
 		}
+		if err := app.PatchConfig([]string{"streams", name}, sources); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		streams[name] = stream
 
 	case "PATCH":
 		name := query.Get("name")
