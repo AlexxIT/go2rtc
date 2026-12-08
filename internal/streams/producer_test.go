@@ -48,6 +48,49 @@ func TestStopUnusedProducer(t *testing.T) {
 	}
 }
 
+type testTrackCleanupProducer struct {
+	testProducer
+	cleanups int
+}
+
+func (p *testTrackCleanupProducer) StopUnusedTracks() {
+	p.cleanups++
+}
+
+func TestStopUnusedTracks(t *testing.T) {
+	codec := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000}
+	track := core.NewReceiver(nil, codec)
+	viewer := core.NewSender(nil, codec).WithParent(track)
+	defer viewer.Close()
+	conn := &testTrackCleanupProducer{}
+	p := &Producer{
+		conn:      conn,
+		state:     stateStart,
+		receivers: []*core.Receiver{track},
+	}
+
+	// Cleanup is independent of the existence of backchannel tracks.
+	p.stopUnused()
+	if conn.cleanups != 1 || p.state != stateStart {
+		t.Fatal("cleanup not called for a running receive-only producer")
+	}
+
+	mic := core.NewReceiver(nil, codec)
+	sender := core.NewSender(nil, codec).WithParent(mic)
+	defer sender.Close()
+	p.senders = append(p.senders, mic)
+	p.stopUnused()
+	if conn.cleanups != 2 || len(p.senders) != 1 || p.state != stateStart {
+		t.Fatal("cleanup not called with active input tracks")
+	}
+
+	mic.Close()
+	p.stopUnused()
+	if conn.cleanups != 3 || len(p.senders) != 0 || p.state != stateStart {
+		t.Fatal("cleanup not called after closing input tracks")
+	}
+}
+
 func TestStopUnusedProducerWithViewer(t *testing.T) {
 	codec := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000}
 	track := core.NewReceiver(nil, codec)

@@ -272,6 +272,12 @@ func (p *Producer) stopUnused() {
 	// Clean up disconnected microphones even if the stream still has viewers.
 	p.pruneSenders()
 
+	// TODO: Replace this workaround with proper track lifecycle management.
+	// Currently used to release unused RTSP backchannel sessions.
+	if conn, ok := p.conn.(interface{ StopUnusedTracks() }); ok {
+		conn.StopUnusedTracks()
+	}
+
 	// An active backchannel alone is enough to keep the producer running.
 	if len(p.senders) > 0 {
 		return

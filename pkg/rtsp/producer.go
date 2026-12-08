@@ -108,10 +108,7 @@ func (c *Conn) Stop() (err error) {
 		c.state.Store(StateNone)
 		err = c.Close()
 	}
-	if c.backchannel != nil {
-		_ = c.backchannel.Stop()
-		c.backchannel = nil
-	}
+	c.stopBackchannel()
 	c.stateMu.Unlock()
 
 	return

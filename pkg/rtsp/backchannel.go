@@ -83,3 +83,30 @@ func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.
 
 	return nil
 }
+
+// StopUnusedTracks releases resources no longer used by attached tracks.
+// Only the separate backchannel session can currently be stopped independently.
+func (c *Conn) StopUnusedTracks() {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+
+	if c.backchannel == nil {
+		return
+	}
+
+	for _, sender := range c.backchannel.Senders {
+		if sender.HasParent() {
+			return
+		}
+	}
+
+	c.stopBackchannel()
+}
+
+// Caller holds c.stateMu.
+func (c *Conn) stopBackchannel() {
+	if c.backchannel != nil {
+		_ = c.backchannel.Stop()
+		c.backchannel = nil
+	}
+}

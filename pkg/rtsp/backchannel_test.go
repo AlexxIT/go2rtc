@@ -222,18 +222,52 @@ func TestBackchannelSeparateSession(t *testing.T) {
 	}
 
 stop:
-	// 4. Stop closes both sessions
+	// Cleanup must leave a session with an attached microphone running.
+	client.StopUnusedTracks()
+	if client.backchannel == nil {
+		t.Fatal("active backchannel session was stopped")
+	}
+
+	// 4. Disconnect the microphone without stopping the video session.
+	mic.Close()
+	client.StopUnusedTracks()
+	client.StopUnusedTracks() // safe to call again
+
+	deadline := time.Now().Add(time.Second)
+	for !slices.Equal(cam.methods(1), []string{MethodDescribe, MethodSetup, MethodPlay, MethodTeardown}) {
+		if !time.Now().Before(deadline) {
+			t.Fatalf("backchannel was not released: %v", cam.methods(1))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if client.backchannel != nil {
+		t.Fatal("backchannel session was not cleared")
+	}
+
+	// 5. A new microphone gets a new session without reconnecting video.
+	mic2 := core.NewReceiver(mic.Media, mic.Codec)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic2); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitPlayed(t, cam); got != 2 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want 2", got)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(0); !slices.Equal(got, want) {
+		t.Fatalf("main session changed: %v, want %v", got, want)
+	}
+
+	// 6. Stop closes the main session and the new backchannel session.
 	if err := client.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	{
 		check := func() bool {
-			return len(cam.methods(0)) == 4 && len(cam.methods(1)) == 4
+			return len(cam.methods(0)) == 4 && len(cam.methods(2)) == 4
 		}
 		deadline := time.Now().Add(time.Second)
 		for !check() {
 			if !time.Now().Before(deadline) {
-				t.Fatalf("condition not met within %v; %v", time.Second, cam.methods(1))
+				t.Fatalf("condition not met within %v; %v", time.Second, cam.methods(2))
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -241,8 +275,8 @@ stop:
 	if got := cam.methods(0)[len(cam.methods(0))-1]; got != MethodTeardown {
 		t.Fatalf("cam.methods(0)[len(cam.methods(0))-1] = %q, want %q", got, MethodTeardown)
 	}
-	if got := cam.methods(1)[3]; got != MethodTeardown {
-		t.Fatalf("cam.methods(1)[3] = %q, want %q", got, MethodTeardown)
+	if got := cam.methods(2)[3]; got != MethodTeardown {
+		t.Fatalf("cam.methods(2)[3] = %q, want %q", got, MethodTeardown)
 	}
 }
 
