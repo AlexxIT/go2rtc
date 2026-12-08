@@ -18,11 +18,12 @@ import (
 const cameraRef = "6a476e5f4fb75a1d5e43a323"
 
 type testClient struct {
-	catalog []ufanet.Camera
-	link    string
-	err     error
-	ref     string
-	stream  int
+	catalog  []ufanet.Camera
+	link     string
+	err      error
+	ref      string
+	stream   int
+	protocol ufanet.StreamProtocol
 }
 
 func (c *testClient) Cameras(_ context.Context, refresh bool) ([]ufanet.Camera, error) {
@@ -32,8 +33,8 @@ func (c *testClient) Cameras(_ context.Context, refresh bool) ([]ufanet.Camera, 
 	return c.catalog, c.err
 }
 
-func (c *testClient) LiveURL(_ context.Context, ref string, stream int) (string, error) {
-	c.ref, c.stream = ref, stream
+func (c *testClient) LiveURL(_ context.Context, ref string, stream int, protocol ufanet.StreamProtocol) (string, error) {
+	c.ref, c.stream, c.protocol = ref, stream, protocol
 	return c.link, c.err
 }
 
@@ -85,7 +86,7 @@ func TestRegisterValidatesAccounts(t *testing.T) {
 }
 
 func TestCatalogReturnsAccountScopedSources(t *testing.T) {
-	camera := ufanet.Camera{Ref: cameraRef, Name: "Front door", Kind: "intercom", Streams: 1}
+	camera := ufanet.Camera{Ref: cameraRef, Name: "Front door", Kind: "intercom", Location: "Entry", Streams: 1}
 	multiple := camera
 	multiple.Streams = 3
 	accounts := map[string]account{
@@ -98,8 +99,8 @@ func TestCatalogReturnsAccountScopedSources(t *testing.T) {
 		status, length      int
 		first               string
 	}{
-		{"all accounts", http.MethodGet, "", 200, 4, "home"},
-		{"one account", http.MethodGet, "?account=work", 200, 1, "work"},
+		{"all accounts", http.MethodGet, "", 200, 8, "home"},
+		{"one account", http.MethodGet, "?account=work", 200, 2, "work"},
 		{"unknown account", http.MethodGet, "?account=unknown", 404, 0, ""},
 		{"unsupported method", http.MethodPost, "", 405, 0, ""},
 	} {
@@ -121,15 +122,25 @@ func TestCatalogReturnsAccountScopedSources(t *testing.T) {
 			}
 			first := body.Sources[0]
 			if first.URL != "ufanet://"+tt.first+"/"+cameraRef ||
-				first.ID != "ufanet_"+tt.first+"_"+cameraRef || first.Name != camera.Name {
+				first.ID != "ufanet_"+tt.first+"_"+cameraRef || first.Name != camera.Name ||
+				first.Location != camera.Location || !strings.HasSuffix(first.Info, " / HLS v1") {
 				t.Fatalf("unexpected source: %+v", first)
+			}
+			rtsp := body.Sources[1]
+			if rtsp.URL != first.URL+"/rtsp" || rtsp.ID != first.ID+"_rtsp" ||
+				!strings.HasSuffix(rtsp.Info, " / RTSP v1") {
+				t.Fatalf("unexpected RTSP source: %+v", rtsp)
 			}
 			if tt.first == "home" {
 				for i, index := range []string{"2", "3"} {
-					extra := body.Sources[i+1]
+					extra := body.Sources[2*(i+1)]
 					if extra.ID != first.ID+"_v"+index || extra.URL != first.URL+"/"+index ||
-						extra.Name != camera.Name || !strings.HasSuffix(extra.Info, " / v"+index) {
+						extra.Name != camera.Name || !strings.HasSuffix(extra.Info, " / HLS v"+index) {
 						t.Fatalf("unexpected additional source: %+v", extra)
+					}
+					lowLatency := body.Sources[2*(i+1)+1]
+					if lowLatency.URL != extra.URL+"/rtsp" || lowLatency.ID != extra.ID+"_rtsp" {
+						t.Fatalf("unexpected additional RTSP source: %+v", lowLatency)
 					}
 				}
 			}
@@ -144,8 +155,33 @@ func TestCatalogReturnsAccountScopedSources(t *testing.T) {
 	}
 }
 
+func TestCatalogLLHLSOptIn(t *testing.T) {
+	camera := ufanet.Camera{Ref: cameraRef, Name: "Front door", Kind: "intercom", Streams: 1, LLHLS: true}
+	for _, ffmpeg := range []bool{false, true} {
+		w := httptest.NewRecorder()
+		catalog(map[string]account{"home": {client: &testClient{catalog: []ufanet.Camera{camera}}, ffmpeg: ffmpeg}},
+			w, httptest.NewRequest(http.MethodGet, "/api/ufanet", nil))
+		var body struct{ Sources []api.Source }
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if !ffmpeg {
+			if len(body.Sources) != 1 {
+				t.Fatal("catalog offered LL-HLS without explicit FFmpeg configuration")
+			}
+			continue
+		}
+		if len(body.Sources) != 2 || !strings.HasSuffix(body.Sources[1].URL, "/llhls") ||
+			!strings.HasSuffix(body.Sources[1].Info, " / LL-HLS v1") {
+			t.Fatalf("unexpected LL-HLS catalog: %+v", body.Sources)
+		}
+	}
+}
+
 func TestDialResolvesAndRedactsLiveURL(t *testing.T) {
 	const signedURL = "https://media.example.test/1/index.m3u8?token=fixture"
+	const rtspURL = "rtsp://media.example.test/1?token=fixture"
+	const llhlsURL = "https://media.example.test/1/index.ll.m3u8?token=fixture"
 	const source = "ufanet://home/" + cameraRef
 	client := &testClient{link: signedURL}
 	accounts := map[string]account{"home": {client: client}}
@@ -157,22 +193,29 @@ func TestDialResolvesAndRedactsLiveURL(t *testing.T) {
 	}
 	streams.HandleFunc("https", open)
 	streams.HandleFunc("ffmpeg", open)
+	streams.HandleFunc("rtsp", open)
 	for _, tt := range []struct {
-		ffmpeg bool
-		opened string
-		suffix string
-		stream int
+		ffmpeg   bool
+		link     string
+		opened   string
+		suffix   string
+		stream   int
+		protocol ufanet.StreamProtocol
 	}{
-		{false, signedURL, "", 1},
-		{false, signedURL, "/2", 2},
-		{true, "ffmpeg:" + signedURL + "#video=copy#audio=copy", "/3", 3},
+		{false, signedURL, signedURL, "", 1, ufanet.HLS},
+		{false, signedURL, signedURL, "/2", 2, ufanet.HLS},
+		{true, signedURL, "ffmpeg:" + signedURL + "#video=copy#audio=copy", "/3", 3, ufanet.HLS},
+		{true, rtspURL, rtspURL, "/2/rtsp", 2, ufanet.RTSP},
+		{true, llhlsURL, "ffmpeg:" + llhlsURL + "#video=copy#audio=copy", "/llhls", 1, ufanet.LLHLS},
 	} {
 		accounts["home"] = account{client: client, ffmpeg: tt.ffmpeg}
+		client.link = tt.link
 		p, err := dial(accounts, source+tt.suffix)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if opened != tt.opened || client.ref != cameraRef || client.stream != tt.stream || p.(*testProducer).url != source+tt.suffix {
+		if opened != tt.opened || client.ref != cameraRef || client.stream != tt.stream ||
+			client.protocol != tt.protocol || p.(*testProducer).url != source+tt.suffix {
 			t.Fatalf("unexpected dial: opened %q, reference %q, exposed URL %q",
 				opened, client.ref, p.(*testProducer).url)
 		}
@@ -195,6 +238,10 @@ func TestDialResolvesAndRedactsLiveURL(t *testing.T) {
 	}
 
 	accounts["home"] = account{client: client}
+	if _, err := dial(accounts, source+"/llhls"); err == nil {
+		t.Fatal("dial accepted LL-HLS without explicit FFmpeg configuration")
+	}
+	client.link = signedURL
 	client.err = errors.New("catalog unavailable")
 	if _, err := dial(accounts, source); !errors.Is(err, client.err) {
 		t.Fatalf("dial returned %v, want provider failure", err)

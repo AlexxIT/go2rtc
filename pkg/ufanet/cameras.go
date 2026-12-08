@@ -21,13 +21,24 @@ const (
 
 // Camera is an entry in the account's live stream catalog.
 type Camera struct {
-	Ref     string
-	Name    string
-	Kind    string
-	Streams int
+	Ref      string
+	Name     string
+	Kind     string
+	Location string
+	Streams  int
+	LLHLS    bool
 
-	number cameraNumber
+	number     cameraNumber
+	llhlsKnown bool
 }
+
+type StreamProtocol string
+
+const (
+	HLS   StreamProtocol = "hls"
+	RTSP  StreamProtocol = "rtsp"
+	LLHLS StreamProtocol = "llhls"
+)
 
 type cameraNumber string
 
@@ -50,16 +61,32 @@ type intercom struct {
 	View   string       `json:"string_view"`
 }
 
+type cameraDetails struct {
+	Number  cameraNumber `json:"number"`
+	Title   string       `json:"title"`
+	Address string       `json:"address"`
+	Streams int          `json:"streams_count"`
+	LLHLS   *bool        `json:"is_llhls_enabled"`
+}
+
 type cameraPage struct {
-	Results []struct {
-		Number  cameraNumber `json:"number"`
-		Title   string       `json:"title"`
-		Address string       `json:"address"`
-		Streams int          `json:"streams_count"`
-	} `json:"results"`
-	Page *struct {
+	Results []cameraDetails `json:"results"`
+	Page    *struct {
 		Next *int `json:"next"`
 	} `json:"page"`
+}
+
+func (c *Camera) updateDetails(details cameraDetails) {
+	if address := strings.TrimSpace(details.Address); address != "" {
+		c.Location = address
+	}
+	if details.Streams > 0 {
+		c.Streams = details.Streams
+	}
+	if details.LLHLS != nil {
+		c.LLHLS = *details.LLHLS
+		c.llhlsKnown = true
+	}
 }
 
 func makeCamera(number cameraNumber, kind string, names ...string) Camera {
@@ -104,7 +131,7 @@ func (c *Client) loadCameras(ctx context.Context, refresh bool) error {
 	if err := c.loadStandaloneCameras(ctx, found); err != nil {
 		return err
 	}
-	c.loadMissingStreamCounts(ctx, found)
+	c.loadMissingCameraDetails(ctx, found)
 
 	c.cameras = make([]Camera, 0, len(found))
 	for _, cam := range found {
@@ -138,7 +165,7 @@ func (c *Client) loadStandaloneCameras(ctx context.Context, found map[cameraNumb
 		seen[page] = true
 		in := map[string]any{
 			"page": page, "page_size": cameraPageSize, "order_by": "addr_asc",
-			"fields": []string{"number", "title", "address", "streams_count"},
+			"fields": []string{"number", "title", "address", "streams_count", "is_llhls_enabled"},
 		}
 		var out cameraPage
 		if err := c.cameraRequest(ctx, "/api/v0/cameras/my/", in, &out); err != nil {
@@ -155,9 +182,7 @@ func (c *Client) loadStandaloneCameras(ctx context.Context, found map[cameraNumb
 			if !exists {
 				item = makeCamera(cam.Number, "camera", cam.Title, cam.Address)
 			}
-			if cam.Streams > 0 {
-				item.Streams = cam.Streams
-			}
+			item.updateDetails(cam)
 			found[cam.Number] = item
 		}
 		if out.Page.Next == nil {
@@ -167,39 +192,36 @@ func (c *Client) loadStandaloneCameras(ctx context.Context, found map[cameraNumb
 	}
 }
 
-func (c *Client) loadMissingStreamCounts(ctx context.Context, found map[cameraNumber]Camera) {
+func (c *Client) loadMissingCameraDetails(ctx context.Context, found map[cameraNumber]Camera) {
 	var numbers []cameraNumber
 	for number, camera := range found {
-		if camera.Streams <= 0 {
+		if camera.Streams <= 0 || camera.Location == "" || !camera.llhlsKnown {
 			numbers = append(numbers, number)
 		}
 	}
 	slices.Sort(numbers)
 	for batch := range slices.Chunk(numbers, cameraPageSize) {
 		payload := map[string]any{
-			"fields": []string{"number", "streams_count"}, "numbers": batch,
+			"fields": []string{"number", "address", "streams_count", "is_llhls_enabled"}, "numbers": batch,
 		}
 		var details struct {
-			Results []struct {
-				Number  cameraNumber `json:"number"`
-				Streams int          `json:"streams_count"`
-			} `json:"results"`
+			Results []cameraDetails `json:"results"`
 		}
 		if err := c.cameraRequest(ctx, "/api/v0/cameras/this/", payload, &details); err != nil {
 			// The primary stream remains available when metadata is missing.
 			return
 		}
 		for _, row := range details.Results {
-			if camera, ok := found[row.Number]; ok && row.Streams > 0 {
-				camera.Streams = row.Streams
+			if camera, ok := found[row.Number]; ok {
+				camera.updateDetails(row)
 				found[row.Number] = camera
 			}
 		}
 	}
 }
 
-// LiveURL obtains a new HTTPS source URL for a stream in the account catalog.
-func (c *Client) LiveURL(ctx context.Context, ref string, stream int) (string, error) {
+// LiveURL obtains a new source URL for a stream in the account catalog.
+func (c *Client) LiveURL(ctx context.Context, ref string, stream int, protocol StreamProtocol) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.loadCameras(ctx, false); err != nil {
@@ -210,13 +232,28 @@ func (c *Client) LiveURL(ctx context.Context, ref string, stream int) (string, e
 			if stream < 1 || stream > cam.Streams {
 				return "", errors.New("Ufanet camera does not expose the selected stream")
 			}
-			return c.liveURL(ctx, cam.number, stream)
+			if protocol == LLHLS && (!cam.LLHLS || stream != 1) {
+				return "", errors.New("Ufanet camera does not expose LL-HLS for the selected stream")
+			}
+			return c.liveURL(ctx, cam.number, stream, protocol)
 		}
 	}
 	return "", errors.New("Ufanet camera is not available in this account")
 }
 
-func (c *Client) liveURL(ctx context.Context, number cameraNumber, stream int) (string, error) {
+func (c *Client) liveURL(ctx context.Context, number cameraNumber, stream int, protocol StreamProtocol) (string, error) {
+	scheme := "https"
+	var suffix string
+	switch protocol {
+	case HLS:
+		suffix = "/index.m3u8"
+	case LLHLS:
+		suffix = "/index.ll.m3u8"
+	case RTSP:
+		scheme = "rtsp"
+	default:
+		return "", errors.New("invalid Ufanet stream protocol")
+	}
 	in := map[string]any{
 		"fields":  []string{"number", "token_l", "server"},
 		"numbers": []cameraNumber{number}, "token_l_ttl": tokenTTL,
@@ -235,13 +272,13 @@ func (c *Client) liveURL(ctx context.Context, number cameraNumber, stream int) (
 		return "", errors.New("UCAMS did not return a live token for the selected camera")
 	}
 	cam := out.Results[0]
-	media, err := url.Parse("https://" + cam.Server.Domain)
+	media, err := url.Parse(scheme + "://" + cam.Server.Domain)
 	if err != nil || media.Hostname() == "" || media.User != nil ||
 		media.Host != cam.Server.Domain || media.Path != "" || media.RawQuery != "" || media.Fragment != "" {
 		return "", errors.New("UCAMS returned an invalid media host")
 	}
-	media.Path = "/" + string(number) + "/index.m3u8"
-	media.RawPath = "/" + url.PathEscape(string(number)) + "/index.m3u8"
+	media.Path = "/" + string(number) + suffix
+	media.RawPath = "/" + url.PathEscape(string(number)) + suffix
 	media.RawQuery = url.Values{"token": {cam.Token}, "tracks": {"v" + strconv.Itoa(stream) + "a1"}}.Encode()
 	return media.String(), nil
 }

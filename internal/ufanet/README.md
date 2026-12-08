@@ -33,7 +33,8 @@ The catalog API is `GET /api/ufanet`. An optional `account=home` query selects
 an account. Each row provides a stream name in `id` and a stable
 `ufanet://home/<camera-ref>` source in `url`. Imports use the standard streams
 API with `If-None-Match: *` to preserve existing entries. Each new stream stores
-the camera name as a YAML comment beside the source. The panel reports additions,
+the camera name, its location when provided, the camera type and the streaming
+protocol as a YAML comment beside the source. The panel reports additions,
 existing streams and failures.
 
 The first stream keeps its original source and ID. Cameras that advertise more
@@ -44,13 +45,18 @@ stream 3 when the count is three. Each source passes the chosen number as
 `tracks=v1a1`, `v2a1`, or `v3a1`. When the count is unavailable, the catalog
 includes the first stream.
 
-## Live transport
+## Live and low-latency transport
 
 Go2rtc obtains a fresh signed UCAMS URL on every connection and reconnect. It
-reuses the account and UCAMS access tokens while they are valid. The default
-source uses go2rtc's built-in HTTPS HLS/MPEG-TS handler and runs in the slim
-image without FFmpeg. Set `ffmpeg: true` on an account to opt into FFmpeg for
-its input streams. This option requires FFmpeg in the runtime.
+reuses the account and UCAMS access tokens while they are valid. Live HLS and
+RTSP use go2rtc's built-in handlers and run in the slim image without FFmpeg.
+
+The Android low-latency setting selects RTSP unless the camera advertises
+`is_llhls_enabled` for the first video stream. The catalog adds RTSP sources
+with a `/rtsp` suffix and an `_rtsp` ID suffix. For a camera that advertises
+LL-HLS, the catalog offers its first low-latency stream as `/llhls` when
+`ffmpeg: true` is set on that account. The same setting uses FFmpeg for
+ordinary HLS. RTSP continues to use the built-in handler.
 
 ## Build from source
 

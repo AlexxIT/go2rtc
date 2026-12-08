@@ -20,7 +20,7 @@ import (
 
 type cameraClient interface {
 	Cameras(context.Context, bool) ([]ufanet.Camera, error)
-	LiveURL(context.Context, string, int) (string, error)
+	LiveURL(context.Context, string, int, ufanet.StreamProtocol) (string, error)
 }
 
 type account struct {
@@ -71,7 +71,14 @@ func dial(accounts map[string]account, source string) (core.Producer, error) {
 		return nil, errors.New("invalid Ufanet source URL")
 	}
 	alias := u.Host
-	ref, suffix, hasSuffix := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+	path := strings.TrimPrefix(u.Path, "/")
+	protocol := ufanet.HLS
+	if base, ok := strings.CutSuffix(path, "/rtsp"); ok {
+		path, protocol = base, ufanet.RTSP
+	} else if base, ok := strings.CutSuffix(path, "/llhls"); ok {
+		path, protocol = base, ufanet.LLHLS
+	}
+	ref, suffix, hasSuffix := strings.Cut(path, "/")
 	if !refPattern.MatchString(ref) {
 		return nil, errors.New("invalid Ufanet camera reference")
 	}
@@ -86,14 +93,17 @@ func dial(accounts map[string]account, source string) (core.Producer, error) {
 	if !ok {
 		return nil, errors.New("Ufanet account is not configured")
 	}
+	if protocol == ufanet.LLHLS && !item.ffmpeg {
+		return nil, errors.New("Ufanet LL-HLS requires ffmpeg for this account")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	location, err := item.client.LiveURL(ctx, ref, stream)
+	location, err := item.client.LiveURL(ctx, ref, stream, protocol)
 	if err != nil {
 		return nil, err
 	}
-	if item.ffmpeg {
+	if item.ffmpeg && protocol != ufanet.RTSP {
 		location = "ffmpeg:" + location + "#video=copy#audio=copy"
 	}
 	producer, err := streams.GetProducer(location)
@@ -104,6 +114,29 @@ func dial(accounts map[string]account, source string) (core.Producer, error) {
 		setter.SetURL(source)
 	}
 	return producer, nil
+}
+
+func cameraSource(alias string, cam ufanet.Camera, stream int, protocol ufanet.StreamProtocol) *api.Source {
+	source := url.URL{Scheme: "ufanet", Host: alias, Path: "/" + cam.Ref}
+	id := "ufanet_" + alias + "_" + cam.Ref
+	index := strconv.Itoa(stream)
+	if stream > 1 {
+		source.Path += "/" + index
+		id += "_v" + index
+	}
+	if protocol != ufanet.HLS {
+		source.Path += "/" + string(protocol)
+		id += "_" + string(protocol)
+	}
+	label := strings.ToUpper(string(protocol))
+	if protocol == ufanet.LLHLS {
+		label = "LL-HLS"
+	}
+	return &api.Source{
+		ID: id, Name: cam.Name, Location: cam.Location,
+		Info: alias + " / " + cam.Kind + " / " + label + " v" + index,
+		URL:  source.String(),
+	}
 }
 
 func catalog(accounts map[string]account, w http.ResponseWriter, r *http.Request) {
@@ -131,25 +164,22 @@ func catalog(accounts map[string]account, w http.ResponseWriter, r *http.Request
 	defer cancel()
 	var sources []*api.Source
 	for _, alias := range aliases {
-		cameras, err := accounts[alias].client.Cameras(ctx, true)
+		item := accounts[alias]
+		cameras, err := item.client.Cameras(ctx, true)
 		if err != nil {
 			http.Error(w, "unable to list Ufanet cameras for "+alias, http.StatusBadGateway)
 			return
 		}
 		for _, cam := range cameras {
 			for stream := 1; stream <= cam.Streams; stream++ {
-				source := url.URL{Scheme: "ufanet", Host: alias, Path: "/" + cam.Ref}
-				id := "ufanet_" + alias + "_" + cam.Ref
-				info := alias + " / " + cam.Kind
-				if stream > 1 {
-					index := strconv.Itoa(stream)
-					source.Path += "/" + index
-					id += "_v" + index
-					info += " / v" + index
+				sources = append(sources, cameraSource(alias, cam, stream, ufanet.HLS))
+				if stream == 1 && cam.LLHLS {
+					if item.ffmpeg {
+						sources = append(sources, cameraSource(alias, cam, stream, ufanet.LLHLS))
+					}
+				} else {
+					sources = append(sources, cameraSource(alias, cam, stream, ufanet.RTSP))
 				}
-				sources = append(sources, &api.Source{
-					ID: id, Name: cam.Name, Info: info, URL: source.String(),
-				})
 			}
 		}
 	}

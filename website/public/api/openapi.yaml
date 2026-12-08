@@ -962,7 +962,7 @@ paths:
   /api/ufanet:
     get:
       summary: Ufanet and UCAMS camera discovery
-      description: Returns live sources for each available video stream in the configured Ufanet accounts.
+      description: Returns live and low-latency sources, with camera names and available locations, for configured Ufanet accounts.
       tags: [ Discovery ]
       parameters:
         - name: account

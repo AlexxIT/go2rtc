@@ -5,6 +5,10 @@
     const list = document.getElementById('ufanet-cameras');
     let sources = [];
 
+    function sourceDescription(source) {
+        return [...new Set([source.name, source.location, source.info].filter(Boolean))].join(' · ');
+    }
+
     browse.addEventListener('click', async () => {
         browse.nextElementSibling.style.display = 'grid';
         browse.disabled = true;
@@ -19,7 +23,7 @@
             if (!Array.isArray(cameras)) throw new Error('Invalid camera catalog');
             for (const camera of cameras) {
                 const row = document.createElement('li');
-                row.textContent = camera.name + ' (' + camera.info + ')';
+                row.textContent = sourceDescription(camera);
                 list.append(row);
             }
             sources = cameras;
@@ -48,7 +52,7 @@
                     const response = await fetch(url, {
                         method: 'PUT',
                         headers: {'If-None-Match': '*'},
-                        body: new URLSearchParams({comment: source.name}),
+                        body: new URLSearchParams({comment: sourceDescription(source)}),
                     });
                     if (response.status === 412) {
                         skipped++;

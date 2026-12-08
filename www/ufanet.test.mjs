@@ -37,8 +37,8 @@ function response(status, data) {
 
 test('Ufanet imports through a base path, preserves existing sources and retries failures', async () => {
     const items = [
-        {id: 'door', name: '<img src=x>', info: 'home / intercom', url: 'ufanet://home/door'},
-        {id: 'yard', name: 'Yard', info: 'home / camera', url: 'ufanet://home/yard'},
+        {id: 'door', name: '<img src=x>', location: 'Entrance', info: 'home / intercom / RTSP v1', url: 'ufanet://home/door/rtsp'},
+        {id: 'yard', name: 'Yard', location: 'Yard', info: 'home / camera / HLS v1', url: 'ufanet://home/yard'},
     ];
     let yardAttempts = 0;
     const {browse, add, status, list} = panel(async (url, init) => {
@@ -54,13 +54,14 @@ test('Ufanet imports through a base path, preserves existing sources and retries
         const camera = items.find((item) => item.id === id);
         assert.equal(url.searchParams.get('src'), camera.url);
         assert.equal(url.searchParams.has('comment'), false);
-        assert.equal(init.body.get('comment'), camera.name);
+        assert.equal(init.body.get('comment'), id === 'door' ?
+            '<img src=x> · Entrance · home / intercom / RTSP v1' : 'Yard · home / camera / HLS v1');
         if (id === 'door') return response(412, 'stream already exists');
         return ++yardAttempts === 1 ? response(400, 'config not writable\n') : response(200, '');
     });
 
     await browse.handlers.click();
-    assert.equal(list.children[0].textContent, '<img src=x> (home / intercom)');
+    assert.equal(list.children[0].textContent, '<img src=x> · Entrance · home / intercom / RTSP v1');
     assert.equal(add.disabled, false);
     await add.handlers.click();
     assert.equal(status.textContent, 'Added 0, already present 1. Failed to add Yard (config not writable)');

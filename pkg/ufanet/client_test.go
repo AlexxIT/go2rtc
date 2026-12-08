@@ -59,9 +59,9 @@ func TestCatalogAndLiveURL(t *testing.T) {
 			}
 			switch body.Page {
 			case 1:
-				fmt.Fprint(w, `{"results":[{"number":"12","title":"Duplicate","streams_count":2},{"number":"yard","title":"Yard"}],"page":{"next":2}}`)
+				fmt.Fprint(w, `{"results":[{"number":"12","title":"Duplicate","address":"Entrance","streams_count":2,"is_llhls_enabled":false},{"number":"yard","title":"Yard"}],"page":{"next":2}}`)
 			case 2:
-				fmt.Fprint(w, `{"results":[{"number":"side","title":"Side","streams_count":4},{"number":null}],"page":{"next":null}}`)
+				fmt.Fprint(w, `{"results":[{"number":"side","title":"Side","address":"North wall","streams_count":4,"is_llhls_enabled":false},{"number":null}],"page":{"next":null}}`)
 			default:
 				t.Errorf("unexpected camera page %d", body.Page)
 			}
@@ -80,7 +80,7 @@ func TestCatalogAndLiveURL(t *testing.T) {
 				if !slices.Equal(body.Numbers, []string{"0043", "yard"}) || slices.Contains(body.Fields, "token_l") {
 					t.Errorf("unexpected stream count lookup: %+v", body)
 				}
-				fmt.Fprint(w, `{"results":[{"number":"0043","streams_count":3},{"number":"yard","streams_count":0},{"number":"unknown","streams_count":3}]}`)
+				fmt.Fprint(w, `{"results":[{"number":"0043","streams_count":3,"address":"Porch address","is_llhls_enabled":true},{"number":"yard","streams_count":0},{"number":"unknown","streams_count":3}]}`)
 				return
 			}
 			if len(body.Numbers) != 1 {
@@ -108,27 +108,44 @@ func TestCatalogAndLiveURL(t *testing.T) {
 		cameras[0].Streams != 2 || cameras[1].Streams != 3 || cameras[2].Streams != 2 || cameras[3].Streams != 1 {
 		t.Fatalf("unexpected camera catalog: %+v", cameras)
 	}
+	if cameras[0].Location != "Entrance" || cameras[1].Location != "Porch address" ||
+		cameras[0].LLHLS || !cameras[1].LLHLS {
+		t.Fatal("camera locations and capabilities were not merged")
+	}
 
-	next := func(ref, path, token, tracks string, stream int) {
+	next := func(ref, scheme, path, token, tracks string, stream int, protocol StreamProtocol) {
 		t.Helper()
-		source, err := c.LiveURL(ctx, ref, stream)
+		source, err := c.LiveURL(ctx, ref, stream, protocol)
 		if err != nil {
 			t.Fatal(err)
 		}
 		u, err := url.Parse(source)
-		if err != nil || u.Host != "media.example.test" || u.Scheme != "https" ||
+		if err != nil || u.Host != "media.example.test" || u.Scheme != scheme ||
 			u.Path != path || u.Query().Get("token") != token || u.Query().Get("tracks") != tracks {
 			t.Fatalf("unexpected live URL: %q", source)
 		}
 	}
-	next(cameras[0].Ref, "/12/index.m3u8", "media+1", "v1a1", 1)
-	next(cameras[0].Ref, "/12/index.m3u8", "media+2", "v2a1", 2)
-	next(cameras[1].Ref, "/0043/index.m3u8", "media+3", "v3a1", 3)
-	if _, err = c.LiveURL(ctx, "another-account-camera", 1); err == nil || liveRequests.Load() != 3 {
+	next(cameras[0].Ref, "https", "/12/index.m3u8", "media+1", "v1a1", 1, HLS)
+	next(cameras[0].Ref, "rtsp", "/12", "media+2", "v2a1", 2, RTSP)
+	next(cameras[1].Ref, "https", "/0043/index.m3u8", "media+3", "v3a1", 3, HLS)
+	next(cameras[1].Ref, "https", "/0043/index.ll.m3u8", "media+4", "v1a1", 1, LLHLS)
+	if _, err = c.LiveURL(ctx, "another-account-camera", 1, HLS); err == nil || liveRequests.Load() != 4 {
 		t.Fatal("an unknown source must be rejected before requesting a live token")
 	}
-	if _, err = c.LiveURL(ctx, cameras[0].Ref, 3); err == nil || liveRequests.Load() != 3 {
+	if _, err = c.LiveURL(ctx, cameras[0].Ref, 3, RTSP); err == nil || liveRequests.Load() != 4 {
 		t.Fatal("an unavailable stream must be rejected before requesting a live token")
+	}
+	for _, invalid := range []struct {
+		camera, stream int
+		protocol       StreamProtocol
+	}{
+		{0, 1, LLHLS},
+		{1, 2, LLHLS},
+		{0, 1, "invalid"},
+	} {
+		if _, err = c.LiveURL(ctx, cameras[invalid.camera].Ref, invalid.stream, invalid.protocol); err == nil || liveRequests.Load() != 4 {
+			t.Fatal("an unavailable protocol must be rejected before requesting a live token")
+		}
 	}
 	if logins.Load() != 1 || exchanges.Load() != 1 || metadataRequests.Load() != 1 {
 		t.Fatal("opening multiple cameras should reuse the account session")

@@ -244,7 +244,7 @@ func TestCameraCatalogFailuresAndStableSorting(t *testing.T) {
 				}
 				return fixtureResponse(200, "[]"), nil
 			})}
-			if _, err := c.LiveURL(context.Background(), "fixture", 1); err == nil {
+			if _, err := c.LiveURL(context.Background(), "fixture", 1, HLS); err == nil {
 				t.Fatal("live resolution accepted a failed camera catalog")
 			}
 		})
@@ -289,7 +289,7 @@ func TestLiveURLRejectsInvalidProviderResponse(t *testing.T) {
 				}
 				return &http.Response{StatusCode: tt.status, Body: &trackedBody{Reader: strings.NewReader(tt.body)}}, nil
 			})}
-			if url, err := c.LiveURL(context.Background(), cam.Ref, 1); url != "" || err == nil {
+			if url, err := c.LiveURL(context.Background(), cam.Ref, 1, HLS); url != "" || err == nil {
 				t.Fatal("invalid provider response produced a stream URL")
 			}
 		})
