@@ -19,6 +19,11 @@ type Conn struct {
 
 	Mode core.Mode `json:"mode"`
 
+	// KeyframeInterval is how often an active producer is asked for a keyframe
+	// without consumer requests: 0 means DefaultKeyframeInterval, < 0 disables it.
+	// Set it before the connection receives tracks.
+	KeyframeInterval time.Duration `json:"-"`
+
 	pc *webrtc.PeerConnection
 
 	offer    string
@@ -97,6 +102,41 @@ func NewConn(pc *webrtc.PeerConnection) *Conn {
 				for range time.NewTicker(time.Second * 2).C {
 					if err := pc.WriteRTCP(pkts); err != nil {
 						return
+					}
+				}
+			}()
+		}
+
+		// Active producers (sources that go2rtc dials, e.g. Nest, Ring, Home Assistant)
+		// can send keyframes very rarely (Nest: about every 14 s). Ask the source for a
+		// keyframe with PLI when a consumer requests one, e.g. a new consumer joins a
+		// running stream, so it can start decoding right away.
+		// Also ask every KeyframeInterval, like passive producers above, so
+		// consumers that keep one long connection (NVRs recording 24/7) can start
+		// live view or recover from loss quickly.
+		if c.Mode == core.ModeActiveProducer && remote.Kind() == webrtc.RTPCodecTypeVideo {
+			requestKeyframe := newPLIRequester(pc, uint32(remote.SSRC()))
+			track.OnKeyframe(requestKeyframe)
+
+			interval := c.KeyframeInterval
+			if interval == 0 {
+				interval = DefaultKeyframeInterval
+			}
+			// stops when this OnTrack handler returns (the read loop below ends)
+			done := make(chan struct{})
+			defer close(done)
+			go func() {
+				if interval < 0 {
+					return
+				}
+				ticker := time.NewTicker(interval)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-done:
+						return
+					case <-ticker.C:
+						requestKeyframe()
 					}
 				}
 			}()

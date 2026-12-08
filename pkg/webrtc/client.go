@@ -58,22 +58,21 @@ func (c *Conn) CreateCompleteOffer(medias []*core.Media) (string, error) {
 }
 
 func (c *Conn) SetAnswer(answer string) (err error) {
-	desc := webrtc.SessionDescription{
-		Type: webrtc.SDPTypeAnswer,
-		SDP:  fakeFormatsInAnswer(c.pc.LocalDescription().SDP, answer),
-	}
-	if err = c.pc.SetRemoteDescription(desc); err != nil {
-		return err
-	}
-
 	sd := &sdp.SessionDescription{}
 	if err = sd.Unmarshal([]byte(answer)); err != nil {
 		return err
 	}
 
+	// Set Medias before SetRemoteDescription: it starts the transports, and
+	// OnTrack (getMediaCodec) reads Medias from another goroutine. Setting them
+	// afterwards was a data race and could drop a track that arrived early.
 	c.Medias = UnmarshalMedias(sd.MediaDescriptions)
 
-	return nil
+	desc := webrtc.SessionDescription{
+		Type: webrtc.SDPTypeAnswer,
+		SDP:  fakeFormatsInAnswer(c.pc.LocalDescription().SDP, answer),
+	}
+	return c.pc.SetRemoteDescription(desc)
 }
 
 // fakeFormatsInAnswer - fix pion bug with remote SDP parsing:
