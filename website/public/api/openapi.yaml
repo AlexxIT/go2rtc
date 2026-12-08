@@ -277,6 +277,15 @@ paths:
           in: header
           description: Use `*` to create the stream only when the name is unused.
           schema: { type: string, enum: ["*"] }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                comment:
+                  type: string
+                  description: Optional YAML comment beside the first source.
       responses:
         "200": { description: Stream saved }
         "400": { description: Invalid source or configuration could not be saved }
@@ -953,7 +962,7 @@ paths:
   /api/ufanet:
     get:
       summary: Ufanet and UCAMS camera discovery
-      description: Returns live stream sources for configured Ufanet accounts.
+      description: Returns live sources for each available video stream in the configured Ufanet accounts.
       tags: [ Discovery ]
       parameters:
         - name: account

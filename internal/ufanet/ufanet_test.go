@@ -22,6 +22,7 @@ type testClient struct {
 	link    string
 	err     error
 	ref     string
+	stream  int
 }
 
 func (c *testClient) Cameras(_ context.Context, refresh bool) ([]ufanet.Camera, error) {
@@ -31,8 +32,8 @@ func (c *testClient) Cameras(_ context.Context, refresh bool) ([]ufanet.Camera, 
 	return c.catalog, c.err
 }
 
-func (c *testClient) LiveURL(_ context.Context, ref string) (string, error) {
-	c.ref = ref
+func (c *testClient) LiveURL(_ context.Context, ref string, stream int) (string, error) {
+	c.ref, c.stream = ref, stream
 	return c.link, c.err
 }
 
@@ -84,10 +85,12 @@ func TestRegisterValidatesAccounts(t *testing.T) {
 }
 
 func TestCatalogReturnsAccountScopedSources(t *testing.T) {
-	camera := ufanet.Camera{Ref: cameraRef, Name: "Front door", Kind: "intercom"}
+	camera := ufanet.Camera{Ref: cameraRef, Name: "Front door", Kind: "intercom", Streams: 1}
+	multiple := camera
+	multiple.Streams = 3
 	accounts := map[string]account{
 		"work": {client: &testClient{catalog: []ufanet.Camera{camera}}},
-		"home": {client: &testClient{catalog: []ufanet.Camera{camera}}},
+		"home": {client: &testClient{catalog: []ufanet.Camera{multiple}}},
 	}
 
 	for _, tt := range []struct {
@@ -95,7 +98,7 @@ func TestCatalogReturnsAccountScopedSources(t *testing.T) {
 		status, length      int
 		first               string
 	}{
-		{"all accounts", http.MethodGet, "", 200, 2, "home"},
+		{"all accounts", http.MethodGet, "", 200, 4, "home"},
 		{"one account", http.MethodGet, "?account=work", 200, 1, "work"},
 		{"unknown account", http.MethodGet, "?account=unknown", 404, 0, ""},
 		{"unsupported method", http.MethodPost, "", 405, 0, ""},
@@ -120,6 +123,15 @@ func TestCatalogReturnsAccountScopedSources(t *testing.T) {
 			if first.URL != "ufanet://"+tt.first+"/"+cameraRef ||
 				first.ID != "ufanet_"+tt.first+"_"+cameraRef || first.Name != camera.Name {
 				t.Fatalf("unexpected source: %+v", first)
+			}
+			if tt.first == "home" {
+				for i, index := range []string{"2", "3"} {
+					extra := body.Sources[i+1]
+					if extra.ID != first.ID+"_v"+index || extra.URL != first.URL+"/"+index ||
+						extra.Name != camera.Name || !strings.HasSuffix(extra.Info, " / v"+index) {
+						t.Fatalf("unexpected additional source: %+v", extra)
+					}
+				}
 			}
 		})
 	}
@@ -148,16 +160,19 @@ func TestDialResolvesAndRedactsLiveURL(t *testing.T) {
 	for _, tt := range []struct {
 		ffmpeg bool
 		opened string
+		suffix string
+		stream int
 	}{
-		{false, signedURL},
-		{true, "ffmpeg:" + signedURL + "#video=copy#audio=copy"},
+		{false, signedURL, "", 1},
+		{false, signedURL, "/2", 2},
+		{true, "ffmpeg:" + signedURL + "#video=copy#audio=copy", "/3", 3},
 	} {
 		accounts["home"] = account{client: client, ffmpeg: tt.ffmpeg}
-		p, err := dial(accounts, source)
+		p, err := dial(accounts, source+tt.suffix)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if opened != tt.opened || client.ref != cameraRef || p.(*testProducer).url != source {
+		if opened != tt.opened || client.ref != cameraRef || client.stream != tt.stream || p.(*testProducer).url != source+tt.suffix {
 			t.Fatalf("unexpected dial: opened %q, reference %q, exposed URL %q",
 				opened, client.ref, p.(*testProducer).url)
 		}
@@ -169,6 +184,8 @@ func TestDialResolvesAndRedactsLiveURL(t *testing.T) {
 		"ufanet://user:password@home/" + cameraRef,
 		source + "?token=private",
 		source + "#private",
+		source + "/4",
+		source + "/",
 		"ufanet://home/invalid",
 		"ufanet://unknown/" + cameraRef,
 	} {

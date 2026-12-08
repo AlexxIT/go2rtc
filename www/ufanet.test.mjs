@@ -26,7 +26,7 @@ function panel(fetch) {
     const ids = {'ufanet': browse, 'ufanet-import': add, 'ufanet-status': status, 'ufanet-cameras': list};
     runInNewContext(script, {
         document: {getElementById: (id) => ids[id], createElement: element},
-        fetch, URL, location: {href: 'http://example.test/go2rtc/add.html'},
+        fetch, URL, URLSearchParams, location: {href: 'http://example.test/go2rtc/add.html'},
     }, {filename});
     return {browse, add, status, list};
 }
@@ -51,7 +51,10 @@ test('Ufanet imports through a base path, preserves existing sources and retries
         assert.equal(init.method, 'PUT');
         assert.equal(init.headers['If-None-Match'], '*');
         const id = url.searchParams.get('name');
-        assert.equal(url.searchParams.get('src'), items.find((item) => item.id === id).url);
+        const camera = items.find((item) => item.id === id);
+        assert.equal(url.searchParams.get('src'), camera.url);
+        assert.equal(url.searchParams.has('comment'), false);
+        assert.equal(init.body.get('comment'), camera.name);
         if (id === 'door') return response(412, 'stream already exists');
         return ++yardAttempts === 1 ? response(400, 'config not writable\n') : response(200, '');
     });
@@ -79,7 +82,7 @@ test('Ufanet accepts an empty catalog and rejects a malformed response', async (
     let reply = response(200, {sources: []});
     const {browse, add, status, list} = panel(async () => reply);
     await browse.handlers.click();
-    assert.equal(status.textContent, '0 cameras available');
+    assert.equal(status.textContent, '0 streams available');
     assert.equal(add.disabled, true);
 
     reply = response(200, {});

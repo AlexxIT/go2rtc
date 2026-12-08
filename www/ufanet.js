@@ -23,7 +23,7 @@
                 list.append(row);
             }
             sources = cameras;
-            status.textContent = sources.length + ' cameras available';
+            status.textContent = sources.length + ' streams available';
         } catch (error) {
             status.textContent = error.message;
         } finally {
@@ -45,7 +45,11 @@
                     const url = new URL('api/streams', location.href);
                     url.searchParams.set('name', source.id);
                     url.searchParams.set('src', source.url);
-                    const response = await fetch(url, {method: 'PUT', headers: {'If-None-Match': '*'}});
+                    const response = await fetch(url, {
+                        method: 'PUT',
+                        headers: {'If-None-Match': '*'},
+                        body: new URLSearchParams({comment: source.name}),
+                    });
                     if (response.status === 412) {
                         skipped++;
                         continue;

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 
 type cameraClient interface {
 	Cameras(context.Context, bool) ([]ufanet.Camera, error)
-	LiveURL(context.Context, string) (string, error)
+	LiveURL(context.Context, string, int) (string, error)
 }
 
 type account struct {
@@ -69,9 +70,17 @@ func dial(accounts map[string]account, source string) (core.Producer, error) {
 	if err != nil || u.Scheme != "ufanet" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("invalid Ufanet source URL")
 	}
-	alias, ref := u.Host, strings.TrimPrefix(u.Path, "/")
+	alias := u.Host
+	ref, suffix, hasSuffix := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
 	if !refPattern.MatchString(ref) {
 		return nil, errors.New("invalid Ufanet camera reference")
+	}
+	stream := 1
+	if hasSuffix {
+		if suffix != "2" && suffix != "3" {
+			return nil, errors.New("invalid Ufanet stream number")
+		}
+		stream, _ = strconv.Atoi(suffix)
 	}
 	item, ok := accounts[alias]
 	if !ok {
@@ -80,7 +89,7 @@ func dial(accounts map[string]account, source string) (core.Producer, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	location, err := item.client.LiveURL(ctx, ref)
+	location, err := item.client.LiveURL(ctx, ref, stream)
 	if err != nil {
 		return nil, err
 	}
@@ -128,13 +137,20 @@ func catalog(accounts map[string]account, w http.ResponseWriter, r *http.Request
 			return
 		}
 		for _, cam := range cameras {
-			source := url.URL{Scheme: "ufanet", Host: alias, Path: "/" + cam.Ref}
-			sources = append(sources, &api.Source{
-				ID:   "ufanet_" + alias + "_" + cam.Ref,
-				Name: cam.Name,
-				Info: alias + " / " + cam.Kind,
-				URL:  source.String(),
-			})
+			for stream := 1; stream <= cam.Streams; stream++ {
+				source := url.URL{Scheme: "ufanet", Host: alias, Path: "/" + cam.Ref}
+				id := "ufanet_" + alias + "_" + cam.Ref
+				info := alias + " / " + cam.Kind
+				if stream > 1 {
+					index := strconv.Itoa(stream)
+					source.Path += "/" + index
+					id += "_v" + index
+					info += " / v" + index
+				}
+				sources = append(sources, &api.Source{
+					ID: id, Name: cam.Name, Info: info, URL: source.String(),
+				})
+			}
 		}
 	}
 	api.ResponseSources(w, sources)

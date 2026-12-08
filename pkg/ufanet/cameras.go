@@ -21,9 +21,10 @@ const (
 
 // Camera is an entry in the account's live stream catalog.
 type Camera struct {
-	Ref  string
-	Name string
-	Kind string
+	Ref     string
+	Name    string
+	Kind    string
+	Streams int
 
 	number cameraNumber
 }
@@ -54,6 +55,7 @@ type cameraPage struct {
 		Number  cameraNumber `json:"number"`
 		Title   string       `json:"title"`
 		Address string       `json:"address"`
+		Streams int          `json:"streams_count"`
 	} `json:"results"`
 	Page *struct {
 		Next *int `json:"next"`
@@ -102,9 +104,19 @@ func (c *Client) loadCameras(ctx context.Context, refresh bool) error {
 	if err := c.loadStandaloneCameras(ctx, found); err != nil {
 		return err
 	}
+	c.loadMissingStreamCounts(ctx, found)
 
 	c.cameras = make([]Camera, 0, len(found))
 	for _, cam := range found {
+		// The Android player offers a second stream for a count above one
+		// and a third stream when the provider advertises exactly three.
+		switch {
+		case cam.Streams == 3:
+		case cam.Streams > 1:
+			cam.Streams = 2
+		default:
+			cam.Streams = 1
+		}
 		c.cameras = append(c.cameras, cam)
 	}
 	slices.SortFunc(c.cameras, func(a, b Camera) int {
@@ -126,7 +138,7 @@ func (c *Client) loadStandaloneCameras(ctx context.Context, found map[cameraNumb
 		seen[page] = true
 		in := map[string]any{
 			"page": page, "page_size": cameraPageSize, "order_by": "addr_asc",
-			"fields": []string{"number", "title", "address"},
+			"fields": []string{"number", "title", "address", "streams_count"},
 		}
 		var out cameraPage
 		if err := c.cameraRequest(ctx, "/api/v0/cameras/my/", in, &out); err != nil {
@@ -136,9 +148,17 @@ func (c *Client) loadStandaloneCameras(ctx context.Context, found map[cameraNumb
 			return errors.New("invalid UCAMS camera catalog")
 		}
 		for _, cam := range out.Results {
-			if _, exists := found[cam.Number]; cam.Number != "" && !exists {
-				found[cam.Number] = makeCamera(cam.Number, "camera", cam.Title, cam.Address)
+			if cam.Number == "" {
+				continue
 			}
+			item, exists := found[cam.Number]
+			if !exists {
+				item = makeCamera(cam.Number, "camera", cam.Title, cam.Address)
+			}
+			if cam.Streams > 0 {
+				item.Streams = cam.Streams
+			}
+			found[cam.Number] = item
 		}
 		if out.Page.Next == nil {
 			return nil
@@ -147,8 +167,39 @@ func (c *Client) loadStandaloneCameras(ctx context.Context, found map[cameraNumb
 	}
 }
 
-// LiveURL obtains a new HTTPS source URL for a camera in the account catalog.
-func (c *Client) LiveURL(ctx context.Context, ref string) (string, error) {
+func (c *Client) loadMissingStreamCounts(ctx context.Context, found map[cameraNumber]Camera) {
+	var numbers []cameraNumber
+	for number, camera := range found {
+		if camera.Streams <= 0 {
+			numbers = append(numbers, number)
+		}
+	}
+	slices.Sort(numbers)
+	for batch := range slices.Chunk(numbers, cameraPageSize) {
+		payload := map[string]any{
+			"fields": []string{"number", "streams_count"}, "numbers": batch,
+		}
+		var details struct {
+			Results []struct {
+				Number  cameraNumber `json:"number"`
+				Streams int          `json:"streams_count"`
+			} `json:"results"`
+		}
+		if err := c.cameraRequest(ctx, "/api/v0/cameras/this/", payload, &details); err != nil {
+			// The primary stream remains available when metadata is missing.
+			return
+		}
+		for _, row := range details.Results {
+			if camera, ok := found[row.Number]; ok && row.Streams > 0 {
+				camera.Streams = row.Streams
+				found[row.Number] = camera
+			}
+		}
+	}
+}
+
+// LiveURL obtains a new HTTPS source URL for a stream in the account catalog.
+func (c *Client) LiveURL(ctx context.Context, ref string, stream int) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.loadCameras(ctx, false); err != nil {
@@ -156,13 +207,16 @@ func (c *Client) LiveURL(ctx context.Context, ref string) (string, error) {
 	}
 	for _, cam := range c.cameras {
 		if cam.Ref == ref {
-			return c.liveURL(ctx, cam.number)
+			if stream < 1 || stream > cam.Streams {
+				return "", errors.New("Ufanet camera does not expose the selected stream")
+			}
+			return c.liveURL(ctx, cam.number, stream)
 		}
 	}
 	return "", errors.New("Ufanet camera is not available in this account")
 }
 
-func (c *Client) liveURL(ctx context.Context, number cameraNumber) (string, error) {
+func (c *Client) liveURL(ctx context.Context, number cameraNumber, stream int) (string, error) {
 	in := map[string]any{
 		"fields":  []string{"number", "token_l", "server"},
 		"numbers": []cameraNumber{number}, "token_l_ttl": tokenTTL,
@@ -188,6 +242,6 @@ func (c *Client) liveURL(ctx context.Context, number cameraNumber) (string, erro
 	}
 	media.Path = "/" + string(number) + "/index.m3u8"
 	media.RawPath = "/" + url.PathEscape(string(number)) + "/index.m3u8"
-	media.RawQuery = url.Values{"token": {cam.Token}, "tracks": {"v1a1"}}.Encode()
+	media.RawQuery = url.Values{"token": {cam.Token}, "tracks": {"v" + strconv.Itoa(stream) + "a1"}}.Encode()
 	return media.String(), nil
 }

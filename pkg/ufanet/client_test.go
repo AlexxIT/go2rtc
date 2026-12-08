@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func testToken() string {
 }
 
 func TestCatalogAndLiveURL(t *testing.T) {
-	var logins, refreshes, exchanges, liveRequests atomic.Int32
+	var logins, refreshes, exchanges, liveRequests, metadataRequests atomic.Int32
 	access, bearer := testToken(), testToken()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
@@ -58,17 +59,31 @@ func TestCatalogAndLiveURL(t *testing.T) {
 			}
 			switch body.Page {
 			case 1:
-				fmt.Fprint(w, `{"results":[{"number":"12","title":"Duplicate"},{"number":"yard","title":"Yard"}],"page":{"next":2}}`)
+				fmt.Fprint(w, `{"results":[{"number":"12","title":"Duplicate","streams_count":2},{"number":"yard","title":"Yard"}],"page":{"next":2}}`)
 			case 2:
-				fmt.Fprint(w, `{"results":[{"number":"side","title":"Side"}],"page":{"next":null}}`)
+				fmt.Fprint(w, `{"results":[{"number":"side","title":"Side","streams_count":4},{"number":null}],"page":{"next":null}}`)
 			default:
 				t.Errorf("unexpected camera page %d", body.Page)
 			}
 		case "/api/v0/cameras/this/":
 			var body struct {
 				Numbers []string
+				Fields  []string
 			}
-			if auth != "Bearer "+bearer || json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Numbers) != 1 {
+			if auth != "Bearer "+bearer || json.NewDecoder(r.Body).Decode(&body) != nil {
+				t.Error("invalid UCAMS detail request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if slices.Contains(body.Fields, "streams_count") {
+				metadataRequests.Add(1)
+				if !slices.Equal(body.Numbers, []string{"0043", "yard"}) || slices.Contains(body.Fields, "token_l") {
+					t.Errorf("unexpected stream count lookup: %+v", body)
+				}
+				fmt.Fprint(w, `{"results":[{"number":"0043","streams_count":3},{"number":"yard","streams_count":0},{"number":"unknown","streams_count":3}]}`)
+				return
+			}
+			if len(body.Numbers) != 1 {
 				t.Error("invalid live source request")
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -89,29 +104,33 @@ func TestCatalogAndLiveURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cameras) != 4 || cameras[0].Name != "Door" || cameras[0].Kind != "intercom" || cameras[3].Name != "Yard" {
+	if len(cameras) != 4 || cameras[0].Name != "Door" || cameras[0].Kind != "intercom" || cameras[3].Name != "Yard" ||
+		cameras[0].Streams != 2 || cameras[1].Streams != 3 || cameras[2].Streams != 2 || cameras[3].Streams != 1 {
 		t.Fatalf("unexpected camera catalog: %+v", cameras)
 	}
 
-	next := func(ref, path, token string) {
+	next := func(ref, path, token, tracks string, stream int) {
 		t.Helper()
-		source, err := c.LiveURL(ctx, ref)
+		source, err := c.LiveURL(ctx, ref, stream)
 		if err != nil {
 			t.Fatal(err)
 		}
 		u, err := url.Parse(source)
 		if err != nil || u.Host != "media.example.test" || u.Scheme != "https" ||
-			u.Path != path || u.Query().Get("token") != token || u.Query().Get("tracks") != "v1a1" {
+			u.Path != path || u.Query().Get("token") != token || u.Query().Get("tracks") != tracks {
 			t.Fatalf("unexpected live URL: %q", source)
 		}
 	}
-	next(cameras[0].Ref, "/12/index.m3u8", "media+1")
-	next(cameras[3].Ref, "/yard/index.m3u8", "media+2")
-	next(cameras[0].Ref, "/12/index.m3u8", "media+3")
-	if _, err = c.LiveURL(ctx, "another-account-camera"); err == nil || liveRequests.Load() != 3 {
+	next(cameras[0].Ref, "/12/index.m3u8", "media+1", "v1a1", 1)
+	next(cameras[0].Ref, "/12/index.m3u8", "media+2", "v2a1", 2)
+	next(cameras[1].Ref, "/0043/index.m3u8", "media+3", "v3a1", 3)
+	if _, err = c.LiveURL(ctx, "another-account-camera", 1); err == nil || liveRequests.Load() != 3 {
 		t.Fatal("an unknown source must be rejected before requesting a live token")
 	}
-	if logins.Load() != 1 || exchanges.Load() != 1 {
+	if _, err = c.LiveURL(ctx, cameras[0].Ref, 3); err == nil || liveRequests.Load() != 3 {
+		t.Fatal("an unavailable stream must be rejected before requesting a live token")
+	}
+	if logins.Load() != 1 || exchanges.Load() != 1 || metadataRequests.Load() != 1 {
 		t.Fatal("opening multiple cameras should reuse the account session")
 	}
 

@@ -26,14 +26,23 @@ values must be escaped for the quoting used in the configuration.
 ## Add cameras
 
 1. Open **Add → Ufanet / UCAMS**.
-2. Check the catalog and select **Add all cameras**.
+2. Check the catalog and select **Add all streams**.
 3. Open an imported stream from the main page.
 
 The catalog API is `GET /api/ufanet`. An optional `account=home` query selects
 an account. Each row provides a stream name in `id` and a stable
 `ufanet://home/<camera-ref>` source in `url`. Imports use the standard streams
-API with `If-None-Match: *` to preserve existing names. The panel reports
-additions, existing streams and failures.
+API with `If-None-Match: *` to preserve existing entries. Each new stream stores
+the camera name as a YAML comment beside the source. The panel reports additions,
+existing streams and failures.
+
+The first stream keeps its original source and ID. Cameras that advertise more
+streams get separate `/2` and `/3` sources and corresponding `_v2` and `_v3`
+IDs. UCAMS supplies `streams_count` in the camera catalog or details. The
+Android 4.4.0 player offers streams 1 and 2 when the count exceeds one, and
+stream 3 when the count is three. Each source passes the chosen number as
+`tracks=v1a1`, `v2a1`, or `v3a1`. When the count is unavailable, the catalog
+includes the first stream.
 
 ## Live transport
 
