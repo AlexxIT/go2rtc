@@ -179,6 +179,7 @@
               "roborock",
               "tapo",
               "tuya",
+              "ufanet",
               "xiaomi",
               "yandex",
               "debug",
@@ -587,6 +588,25 @@
             "type": "null"
           }
         ]
+      }
+    },
+    "ufanet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accounts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["contract", "password"],
+            "additionalProperties": false,
+            "properties": {
+              "contract": { "type": "string" },
+              "password": { "type": "string" },
+              "ffmpeg": { "type": "boolean" }
+            }
+          }
+        }
       }
     },
     "xiaomi": {

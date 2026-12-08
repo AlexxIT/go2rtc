@@ -51,6 +51,19 @@ func Init() {
 }
 
 func New(name string, sources ...string) (*Stream, error) {
+	stream, err := newValidatedStream(sources)
+	if err != nil {
+		return nil, err
+	}
+
+	streamsMu.Lock()
+	streams[name] = stream
+	streamsMu.Unlock()
+
+	return stream, nil
+}
+
+func newValidatedStream(sources []string) (*Stream, error) {
 	for _, source := range sources {
 		if !HasProducer(source) {
 			return nil, errors.New("streams: source not supported")
@@ -61,13 +74,7 @@ func New(name string, sources ...string) (*Stream, error) {
 		}
 	}
 
-	stream := NewStream(sources)
-
-	streamsMu.Lock()
-	streams[name] = stream
-	streamsMu.Unlock()
-
-	return stream, nil
+	return NewStream(sources), nil
 }
 
 func Patch(name string, source string) (*Stream, error) {
