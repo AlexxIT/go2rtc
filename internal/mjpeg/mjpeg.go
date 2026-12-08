@@ -14,11 +14,9 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/api/ws"
 	"github.com/AlexxIT/go2rtc/internal/app"
-	"github.com/AlexxIT/go2rtc/internal/ffmpeg"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/ascii"
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
@@ -41,7 +39,6 @@ var log zerolog.Logger
 
 const keyframeTimeout = 15 * time.Second
 
-// noinspection DuplicatedCode
 func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	stream, _ := streams.GetOrPatch(query)
@@ -81,47 +78,18 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cons := magic.NewKeyframe()
-	cons.WithRequest(r)
-
-	if err := stream.AddConsumer(cons); err != nil {
-		log.Error().Err(err).Caller().Send()
-		return
-	}
-
-	ctx := r.Context() // handle when the client drops the connection
-
+	ctx := r.Context()
 	if timeout := core.ParseDuration(query.Get("timeout"), keyframeTimeout); timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 
-	go func() {
-		<-ctx.Done()
-		stream.RemoveConsumer(cons)
-	}()
-
-	once := &core.OnceBuffer{} // init and first frame
-	_, _ = cons.WriteTo(once)
-	b = once.Buffer()
-
-	if len(b) == 0 {
-		http.Error(w, "can't get frame", http.StatusInternalServerError)
+	var err error
+	b, err = CaptureJPEG(ctx, stream, r, query, nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-
-	switch cons.CodecName() {
-	case core.CodecH264, core.CodecH265:
-		ts := time.Now()
-		var err error
-		if b, err = ffmpeg.JPEGWithQuery(b, query); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		log.Debug().Msgf("[mjpeg] transcoding time=%s", time.Since(ts))
-	case core.CodecJPEG:
-		b = mjpeg.FixJPEG(b)
 	}
 
 	writeJPEGResponse(w, b)
