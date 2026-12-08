@@ -54,6 +54,13 @@ Different cameras may support different options. Some cameras may not support an
 - `#keyframe=resetup` / `#keyframe=replay` - sends `SETUP` or `PLAY` over a separate RTSP connection (which triggers a frame update on the main connection). Works with some UniFi Protect cameras.
 - `#keyframe=pli` / `#keyframe=fir` - request a keyframe with RTCP PLI or FIR, for cameras that follow RTCP feedback.
 
+Many cameras start a new RTSP session only from their next keyframe, so the stream starts with a delay up to the keyframe interval. If the camera supports ONVIF with the same login and password, go2rtc can ask it for a keyframe right after `PLAY`. This is a global setting with the ONVIF ports to try:
+
+```yaml
+rtsp:
+  onvif_keyframe: [80, 8000]
+```
+
 ### RTSP over WebSocket
 
 ```yaml
