@@ -69,7 +69,7 @@ func frigate(t *scenario, root, executable string) {
 	// A Frigate FFmpeg recording and a browser live view must share the same
 	// producer. Exercise the actual MSE WebSocket protocol, not HTTP MP4.
 	av := mediaSpec{"h264", "aac", 160, 120, 48000}
-	recording := s.capture(t, "recording", s.rtspInput("camera"), av, 20)
+	recording := s.capture(t, "recording", s.rtspInput("camera"), av, 0)
 	eventually(t, waitTimeout, "Frigate RTSP recording", func() bool {
 		recording.alive(t)
 		v, err := s.info("camera")
@@ -132,22 +132,7 @@ func frigate(t *scenario, root, executable string) {
 	require(t, boxes["ftyp"] == 1 && boxes["moov"] == 1 && boxes["moof"] > 0 && boxes["mdat"] > 0, "invalid fragmented MP4 stream: %v", boxes)
 	target := "mse.mp4"
 	must(t, os.WriteFile(filepath.Join(s.dir, target), data.Bytes(), 0644))
-	tracks := probe(t, s.dir, "mse", target)
-	require(t, len(tracks) == 2, "unexpected Frigate MSE tracks: %+v", tracks)
-	var video, audio bool
-	for _, tr := range tracks {
-		switch tr.Kind {
-		case "video":
-			require(t, tr.Codec == "h264", "unexpected MSE video: %+v", tr)
-			checkVideo(t, s.dir, "mse", target, tr, 160, 120)
-			video = true
-		case "audio":
-			require(t, tr.Codec == "aac", "unexpected MSE audio: %+v", tr)
-			checkAudio(t, s.dir, "mse", target, tr, 48000)
-			audio = true
-		}
-	}
-	require(t, video && audio, "Frigate MSE missing tracks: %+v", tracks)
-	recording.success(t)
+	validateMedia(t, s.dir, "mse", target, av)
+	recording.finishRecording(t)
 	s.validate(t, "recording", av)
 }

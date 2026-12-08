@@ -4,10 +4,9 @@ Black-box tests of the go2rtc executable using synthetic video and audio, local 
 
 ## Requirements
 
-- Linux with IPv4 and IPv6 loopback and a non-loopback IPv4 interface
+- Linux with IPv4 and IPv6 loopback, a non-loopback IPv4 interface and `/proc`
 - Go version specified in `go.mod`
 - FFmpeg 5+ with libx264, libx265 and libopus, and FFprobe
-- `ps` (procps)
 
 ## Run
 
@@ -24,6 +23,7 @@ Run selected scenarios or list available tests:
 go run ./tests -list
 go run ./tests -bin /tmp/go2rtc -run '^(HomeAssistant|Frigate)'
 go run ./tests -bin /tmp/go2rtc -run 'WebRTC' -failfast
+go run ./tests -bin /tmp/go2rtc -parallel 2
 ```
 
 | Option | Description | Default |
@@ -32,7 +32,10 @@ go run ./tests -bin /tmp/go2rtc -run 'WebRTC' -failfast
 | `-artifacts` | Directory for test artifacts | `$GO2RTC_ARTIFACTS` or the OS temp directory |
 | `-run` | Regular expression matching scenario names | `.` (all) |
 | `-list` | List matching scenarios without running them | `false` |
-| `-failfast` | Stop after the first failure | `false` |
+| `-parallel` | Maximum number of concurrent scenarios | `1` |
+| `-failfast` | Stop starting new scenarios after a failure; wait for running scenarios and cleanup | `false` |
+
+Each scenario has its own server process, ports and artifacts. Increase `-parallel` cautiously on machines with limited CPU resources.
 
 The suite is also available through the **App tests** GitHub Actions workflow. It is not executed by `go test ./...`. Exit codes: `0` success, `1` test failure, `2` invalid options or missing prerequisites.
 

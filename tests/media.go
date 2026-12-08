@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"image/jpeg"
 	"math"
 	"os"
 	"path/filepath"
@@ -34,8 +35,14 @@ func probe(t *scenario, dir, label, target string) []track {
 	must(t, json.Unmarshal(b, &info))
 	return info.Streams
 }
+
+// A zero duration records until finishRecording is called. The process
+// timeout still bounds the recording if a scenario fails.
 func (s *server) capture(t *scenario, label string, input []string, spec mediaSpec, duration float64) *process {
 	args := append(append([]string{}, ffmpegArgs...), "-probesize", "500000", "-analyzeduration", "2000000")
+	if duration == 0 {
+		args = append(args, "-stdin")
+	}
 	args = append(args, input...)
 	if spec.video != "" {
 		args = append(args, "-map", "0:v:0")
@@ -43,16 +50,39 @@ func (s *server) capture(t *scenario, label string, input []string, spec mediaSp
 	if spec.audio != "" {
 		args = append(args, "-map", "0:a:0")
 	}
-	args = append(args, "-c", "copy", "-t", strconv.FormatFloat(duration, 'f', -1, 64), "-f", "nut", label+".nut")
-	return start(t, s.dir, label+"-record", "ffmpeg", 45*time.Second, args...)
+	args = append(args, "-c", "copy")
+	if duration > 0 {
+		args = append(args, "-t", strconv.FormatFloat(duration, 'f', -1, 64))
+	}
+	args = append(args, "-f", "nut", label+".nut")
+	return startProcess(t, s.dir, label+"-record", "ffmpeg", 45*time.Second, duration == 0, args...)
 }
+
+// Ask FFmpeg to finish normally, including writing the container trailer.
+// A premature exit or a nonzero exit status is still a test failure.
+func (p *process) finishRecording(t *scenario) {
+	p.alive(t)
+	require(t, p.stdin != nil, "recording has no stdin: %s", p.log)
+	_, err := p.stdin.Write([]byte("q\n"))
+	must(t, err)
+	select {
+	case <-p.done:
+		p.success(t)
+	case <-time.After(5 * time.Second):
+		t.failf("recording did not finish: %s", p.log)
+	}
+}
+
 func (s *server) check(t *scenario, label string, input []string, spec mediaSpec, duration float64) {
 	s.capture(t, label, input, spec, duration).success(t)
 	s.validate(t, label, spec)
 }
 func (s *server) validate(t *scenario, label string, spec mediaSpec) {
-	target := label + ".nut"
-	tracks := probe(t, s.dir, label, target)
+	validateMedia(t, s.dir, label, label+".nut", spec)
+}
+
+func validateMedia(t *scenario, dir, label, target string, spec mediaSpec) {
+	tracks := probe(t, dir, label, target)
 	want := map[string]string{}
 	if spec.video != "" {
 		want["video"] = spec.video
@@ -67,15 +97,44 @@ func (s *server) validate(t *scenario, label string, spec mediaSpec) {
 		delete(want, tr.Kind)
 		switch tr.Kind {
 		case "video":
-			checkVideo(t, s.dir, label, target, tr, spec.width, spec.height)
+			require(t, tr.Width == spec.width && tr.Height == spec.height, "video dimensions %dx%d, want %dx%d", tr.Width, tr.Height, spec.width, spec.height)
 		case "audio":
-			checkAudio(t, s.dir, label, target, tr, spec.rate)
+			// Opus RTP may advertise stereo even for a mono source.
+			require(t, tr.Rate == strconv.Itoa(spec.rate) && (tr.Channels == 1 || tr.Codec == "opus" && tr.Channels == 2), "unexpected audio format: %+v, want %d Hz", tr, spec.rate)
 		}
 	}
+
+	args := []string{"-xerror", "-threads", "1", "-i", target}
+	if spec.video != "" {
+		args = append(args, "-map", "0:v:0", "-an", "-vsync", "0", "-pix_fmt", "gray", "-threads:v", "1", "-f", "rawvideo", "-")
+	}
+	audioOutput := "-"
+	if spec.audio != "" {
+		if spec.video != "" {
+			// Keep video on stdout and use a temporary file for the second output.
+			f, err := os.CreateTemp(dir, "decoded-*.pcm")
+			must(t, err)
+			audioOutput = f.Name()
+			defer os.Remove(audioOutput)
+			must(t, f.Close())
+		}
+		args = append(args, "-map", "0:a:0", "-vn", "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le", audioOutput)
+	}
+	raw := ffmpeg(t, dir, label+"-decode", args...)
+	if spec.video != "" {
+		checkVideo(t, raw, spec.width, spec.height)
+	}
+	if spec.audio != "" {
+		if audioOutput != "-" {
+			var err error
+			raw, err = os.ReadFile(audioOutput)
+			must(t, err)
+		}
+		checkAudio(t, raw, spec.rate)
+	}
 }
-func checkVideo(t *scenario, dir, label, target string, tr track, w, h int) {
-	require(t, tr.Width == w && tr.Height == h, "video dimensions %dx%d, want %dx%d", tr.Width, tr.Height, w, h)
-	raw := ffmpeg(t, dir, label+"-decode-video", "-xerror", "-threads", "1", "-i", target, "-map", "0:v:0", "-an", "-vsync", "0", "-pix_fmt", "gray", "-threads:v", "1", "-f", "rawvideo", "-")
+
+func checkVideo(t *scenario, raw []byte, w, h int) {
 	size := w * h
 	require(t, size > 0 && len(raw)%size == 0 && len(raw)/size >= 10, "unexpected decoded video size: %d bytes", len(raw))
 	hashes := map[[32]byte]bool{}
@@ -94,9 +153,7 @@ func checkVideo(t *scenario, dir, label, target string, tr track, w, h int) {
 	require(t, len(hashes) >= 5, "video frozen or repeated: %d unique frames", len(hashes))
 	require(t, int(hi)-int(lo) > 50, "video has insufficient contrast")
 }
-func checkAudio(t *scenario, dir, label, target string, tr track, rate int) {
-	require(t, tr.Rate == strconv.Itoa(rate) && tr.Channels == 1, "audio format %+v, want %d Hz mono", tr, rate)
-	raw := ffmpeg(t, dir, label+"-decode-audio", "-xerror", "-i", target, "-map", "0:a:0", "-vn", "-c:a", "pcm_s16le", "-f", "s16le", "-")
+func checkAudio(t *scenario, raw []byte, rate int) {
 	require(t, len(raw)%2 == 0 && len(raw)/2 >= rate, "too little decoded audio: %d bytes", len(raw))
 	samples := raw[rate/4*2 : len(raw)-rate/4*2]
 	var sum float64
@@ -122,9 +179,9 @@ func (s *server) snapshot(t *scenario) {
 	require(t, status == 200 && headers.Get("Content-Type") == "image/jpeg", "unexpected snapshot response: %d %v", status, headers)
 	require(t, bytes.HasPrefix(b, []byte{0xff, 0xd8}) && bytes.HasSuffix(b, []byte{0xff, 0xd9}), "invalid JPEG markers")
 	must(t, os.WriteFile(filepath.Join(s.dir, "snapshot.jpg"), b, 0644))
-	tracks := probe(t, s.dir, "snapshot", "snapshot.jpg")
-	require(t, len(tracks) == 1 && tracks[0].Codec == "mjpeg" && tracks[0].Width == 160 && tracks[0].Height == 120, "unexpected snapshot metadata: %+v", tracks)
-	ffmpeg(t, s.dir, "snapshot-decode", "-xerror", "-i", "snapshot.jpg", "-frames:v", "1", "-f", "null", "-")
+	img, err := jpeg.Decode(bytes.NewReader(b))
+	must(t, err)
+	require(t, img.Bounds().Dx() == 160 && img.Bounds().Dy() == 120, "unexpected snapshot dimensions: %v", img.Bounds())
 }
 func (s *server) backchannel(t *scenario) {
 	status, _, b, err := request("POST", s.api("streams", "dst", "speaker", "src", "ffmpeg:fixture.mp4#audio=pcma#raw=finite"), 15*time.Second)
@@ -135,23 +192,10 @@ func (s *server) backchannel(t *scenario) {
 		_, err := os.Stat(filepath.Join(s.dir, target))
 		return err == nil && len(s.children(t)) == 0
 	})
-	tracks := probe(t, s.dir, "backchannel", target)
-	require(t, len(tracks) == 1 && tracks[0].Codec == "pcm_s16le", "unexpected backchannel tracks: %+v", tracks)
-	checkAudio(t, s.dir, "backchannel", target, tracks[0], 8000)
+	validateMedia(t, s.dir, "backchannel", target, mediaSpec{audio: "pcm_s16le", rate: 8000})
 }
 
 // Exercise the independent media validators even without a go2rtc executable.
 func mediaValidators(t *scenario, dir string) {
-	tracks := probe(t, dir, "fixture", "fixture.mp4")
-	require(t, len(tracks) == 2, "unexpected fixture tracks: %+v", tracks)
-	for _, tr := range tracks {
-		switch tr.Kind {
-		case "video":
-			checkVideo(t, dir, "fixture", "fixture.mp4", tr, 160, 120)
-		case "audio":
-			checkAudio(t, dir, "fixture", "fixture.mp4", tr, 48000)
-		default:
-			t.failf("unexpected track: %+v", tr)
-		}
-	}
+	validateMedia(t, dir, "fixture", "fixture.mp4", mediaSpec{"h264", "aac", 160, 120, 48000})
 }
