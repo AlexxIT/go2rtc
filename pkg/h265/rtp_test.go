@@ -407,3 +407,48 @@ func testDepay(codec *core.Codec, aus ...[]*rtp.Packet) (payloads [][]byte) {
 
 	return
 }
+
+// Dahua / CP Plus: the slices of a picture arrive as one NAL unit separated by
+// start codes, parameter sets with a trailing zero byte.
+func TestRTPDepaySplitsStartCodesInNALU(t *testing.T) {
+	var output *rtp.Packet
+	depay := RTPDepay(&core.Codec{}, func(packet *rtp.Packet) {
+		output = packet
+	})
+
+	vps := []byte{0x40, 0x01, 0x0C, 0x01, 0x00}                               // VPS + trailing zero
+	slice1 := []byte{0x26, 0x01, 0xAF, 0x11}                                  // IDR, first slice
+	slice2 := []byte{0x26, 0x01, 0x2F, 0x22}                                  // IDR, second slice
+	idr := append(append(append([]byte{}, slice1...), 0, 0, 0, 1), slice2...) // 4-byte start code inside
+
+	depay(&rtp.Packet{Header: rtp.Header{SequenceNumber: 1}, Payload: vps})
+	depay(&rtp.Packet{Header: rtp.Header{SequenceNumber: 2}, Payload: []byte{0x62, 1, 0x80 | NALUTypeIFrame, idr[2], idr[3], idr[4]}})
+	depay(&rtp.Packet{Header: rtp.Header{SequenceNumber: 3, Marker: true}, Payload: append([]byte{0x62, 1, 0x40 | NALUTypeIFrame}, idr[5:]...)})
+
+	if output == nil {
+		t.Fatal("no output")
+	}
+	want := h264.JoinNALU(vps[:4], slice1, slice2)
+	if !bytes.Equal(output.Payload, want) {
+		t.Fatalf("payload = %x, want %x", output.Payload, want)
+	}
+}
+
+// A well-formed access unit is passed on as it is, also when a length prefix
+// itself contains 00 00 01 (a NAL unit of 256 bytes).
+func TestRTPDepayKeepsWellFormedNALU(t *testing.T) {
+	var output *rtp.Packet
+	depay := RTPDepay(&core.Codec{}, func(packet *rtp.Packet) {
+		output = packet
+	})
+
+	nalu := append([]byte{0x02, 0x01}, bytes.Repeat([]byte{0xAA}, 254)...)
+	depay(&rtp.Packet{Header: rtp.Header{SequenceNumber: 1, Marker: true}, Payload: nalu})
+
+	if output == nil {
+		t.Fatal("no output")
+	}
+	if want := h264.JoinNALU(nalu); !bytes.Equal(output.Payload, want) {
+		t.Fatalf("payload changed: %x", output.Payload[:8])
+	}
+}
