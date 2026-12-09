@@ -1,6 +1,7 @@
 package h265
 
 import (
+	"bytes"
 	"encoding/binary"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -159,12 +160,67 @@ func RTPDepay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 		// Preserve packet metadata and replace its payload with the AVCC access unit.
 		clone := *packet
 		clone.Version = h264.RTPPacketVersionAVC
-		clone.Payload = buf
+		clone.Payload = splitStartCodes(buf)
 
 		buf = buf[:0]
 
 		handler(&clone)
 	}
+}
+
+var startCode = []byte{0, 0, 1}
+
+// splitStartCodes splits NAL units that carry Annex B start codes and drops
+// their trailing zero bytes; neither may occur inside a NAL unit (H.265 7.4.2).
+// Some Dahua / CP Plus cameras send all slices of a picture as one NAL unit,
+// separated by 00 00 01, and parameter sets with a trailing 00: Chrome plays
+// that, Safari fails with "Media failed to decode". Other access units are
+// returned as they are.
+func splitStartCodes(au []byte) []byte {
+	if !hasStartCodes(au) {
+		return au
+	}
+
+	out := make([]byte, 0, len(au)+64)
+	for i := 0; i+4 <= len(au); {
+		size := int(binary.BigEndian.Uint32(au[i:]))
+		if i+4+size > len(au) {
+			return au // malformed: leave it as it was
+		}
+		nalu := au[i+4 : i+4+size]
+		i += 4 + size
+
+		for len(nalu) > 0 {
+			part := nalu
+			if k := bytes.Index(nalu, startCode); k >= 0 {
+				part, nalu = nalu[:k], nalu[k+3:]
+			} else {
+				nalu = nil
+			}
+			if part = bytes.TrimRight(part, "\x00"); len(part) > 0 {
+				out = binary.BigEndian.AppendUint32(out, uint32(len(part)))
+				out = append(out, part...)
+			}
+		}
+	}
+	return out
+}
+
+// hasStartCodes reports whether a well-formed AVCC access unit has a NAL unit
+// with a start code inside or a trailing zero byte.
+func hasStartCodes(au []byte) bool {
+	for i := 0; i+4 <= len(au); {
+		size := int(binary.BigEndian.Uint32(au[i:]))
+		if size == 0 || i+4+size > len(au) {
+			return false
+		}
+		nalu := au[i+4 : i+4+size]
+		if nalu[size-1] == 0 || bytes.Contains(nalu, startCode) {
+			return true
+		}
+		i += 4 + size
+	}
+	return false
 }
 
 // hasVCL reports whether the access unit contains picture data.
