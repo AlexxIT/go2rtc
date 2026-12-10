@@ -111,6 +111,9 @@ func registerInterceptors(m *webrtc.MediaEngine, i *interceptor.Registry) error 
 	if err := webrtc.ConfigureStatsInterceptor(i); err != nil {
 		return err
 	}
+	if err := configurePlayoutDelay(m, i); err != nil {
+		return err
+	}
 	return webrtc.ConfigureTWCCSender(m, i)
 }
 
