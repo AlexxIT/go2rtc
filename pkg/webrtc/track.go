@@ -74,6 +74,10 @@ func (t *Track) WriteRTP(payloadType uint8, packet *rtp.Packet) (err error) {
 		t.sequence++
 
 		header := packet.Header
+		// Extension IDs are negotiated per connection. Don't forward the source's
+		// extensions or let outbound interceptors reuse its backing array.
+		header.ClearExtensions()
+		header.Extensions = nil
 		header.SSRC = t.ssrc
 		header.PayloadType = payloadType
 		header.SequenceNumber = t.sequence
