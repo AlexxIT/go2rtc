@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 )
 
@@ -24,8 +25,10 @@ func newBackchannel(conn net.Conn) *Backchannel {
 					Kind:      core.KindAudio,
 					Direction: core.DirectionSendonly,
 					Codecs: []*core.Codec{
-						{Name: core.CodecPCML, ClockRate: 22050},
+						{Name: core.CodecPCML, ClockRate: 22050, Channels: 1},
 					},
+					// The audio-chunk events below always carry 22.05 kHz mono PCM.
+					AllowTranscode: true,
 				},
 			},
 			Transport: conn,
@@ -49,6 +52,15 @@ func (b *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 		}
 		_ = b.api.WriteEvent(evt)
 	}
+
+	// Keep the event metadata consistent with the transmitted samples.
+	if !pcm.SameFormat(codec, track.Codec) {
+		sender.Handler = pcm.TranscodeHandler(codec, track.Codec, sender.Handler)
+		if sender.Handler == nil {
+			return fmt.Errorf("wyoming: unsupported audio transcoding")
+		}
+	}
+
 	sender.HandleRTP(track)
 	b.Senders = append(b.Senders, sender)
 	return nil
