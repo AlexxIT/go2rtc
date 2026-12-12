@@ -46,7 +46,7 @@ type Conn struct {
 	playErr     error
 	reader      *bufio.Reader
 	redirects   int
-	responses   atomic.Pointer[chan *tcp.Response] // set while doPlaying waits for Handle
+	responses   atomic.Pointer[chan *tcp.Response] // doPlaying waits for Handle here, one at a time (callers hold stateMu)
 	sequence    atomic.Int32
 	session     string
 	uri         string
@@ -110,6 +110,16 @@ func (c *Conn) Handle() (err error) {
 	receivers := c.Receivers
 	udpConns := c.udpConn
 	c.stateMu.Unlock()
+
+	// nobody reads the socket after this, so wake up doPlaying
+	defer func() {
+		if ch := c.responses.Load(); ch != nil {
+			select {
+			case *ch <- nil:
+			default:
+			}
+		}
+	}()
 
 	var timeout time.Duration
 

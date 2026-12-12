@@ -209,6 +209,9 @@ func (c *Conn) doPlaying(req *tcp.Request) (*tcp.Response, error) {
 	for {
 		select {
 		case res := <-ch:
+			if res == nil {
+				return nil, errors.New("rtsp: connection closed")
+			}
 			// skip answers to keepalive
 			if res.Header.Get("CSeq") != req.Header["CSeq"][0] {
 				continue

@@ -61,6 +61,8 @@ type fakeCamera struct {
 	// stray answers the first SETUP in a playing session after a response
 	// that nobody asked for, like the answer to a keepalive request.
 	stray bool
+	// closeOnTeardown closes the connection on TEARDOWN without an answer.
+	closeOnTeardown bool
 
 	holder     int // session that holds the speaker, for dahua
 	lateSetups int
@@ -148,6 +150,10 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 			cam.sessions[i] = append(cam.sessions[i], req.Method)
 		}
 		cam.mu.Unlock()
+
+		if req.Method == MethodTeardown && cam.closeOnTeardown {
+			return
+		}
 
 		res := "RTSP/1.0 200 OK\r\nCSeq: " + cseq + "\r\n"
 		switch {
@@ -644,6 +650,52 @@ func TestBackchannelReconnectBusy(t *testing.T) {
 	}
 	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2); !slices.Equal(got, want) {
 		t.Fatalf("cam.methods(2) = %v, want %v", got, want)
+	}
+	waitBackchannelRTP(t, cam, mic, 2)
+}
+
+// TestBackchannelReconnectClosed - a camera that closes the connection on
+// TEARDOWN instead of answering must not delay the reconnect.
+func TestBackchannelReconnectClosed(t *testing.T) {
+	cam := startFakeCamera(t, &fakeCamera{rejectSetup: 1, closeOnTeardown: true})
+	defer cam.ln.Close()
+
+	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+	client.Backchannel = true
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
+
+	video, backchannel := client.GetMedias()[0], client.GetMedias()[1]
+	if _, err := client.GetTrack(video, video.Codecs[0]); err != nil {
+		t.Fatal(err)
+	}
+
+	go func() { _ = client.Start() }()
+	defer client.Stop()
+
+	if got := waitPlayed(t, cam); got != 0 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 0)
+	}
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	start := time.Now()
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("AddTrack took %v, the TEARDOWN wait did not end with the connection", d)
+	}
+
+	// session 1 is the refused backchannel session, session 2 is the reconnect
+	if got := waitPlayed(t, cam); got != 2 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
 	}
 	waitBackchannelRTP(t, cam, mic, 2)
 }
