@@ -18,23 +18,50 @@ func RTPDepay(handlerFunc core.HandlerFunc) core.HandlerFunc {
 
 		// https://www.rfc-editor.org/rfc/rfc2435#section-3.1
 		b := packet.Payload
+		// A truncated JPEG header makes the current frame unusable.
+		if len(b) < 8 {
+			buf = buf[:0]
+			return
+		}
 
 		// 3.1.  JPEG header
+		offset := uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
 		t := b[4]
 
 		// 3.1.7.  Restart Marker header
 		if 64 <= t && t <= 127 {
+			// Discard the frame if the optional four-byte header is incomplete.
+			if len(b) < 12 {
+				buf = buf[:0]
+				return
+			}
 			b = b[12:] // skip it
 		} else {
 			b = b[8:]
 		}
 
-		if len(buf) == 0 {
+		// Only the first fragment (offset 0) can carry quantization tables.
+		// A later fragment is useful only if we have already seen the start.
+		if offset == 0 {
+			// A new frame replaces any incomplete frame.
+			buf = buf[:0]
+		} else if len(buf) == 0 {
+			// A consumer may join an active RTP stream mid-frame.
+			return
+		}
+
+		if offset == 0 {
 			var lqt, cqt []byte
+
+			// MakeHeaders expects two 64-byte tables. Together with the
+			// four-byte table header, they require at least 132 bytes.
 
 			// 3.1.8.  Quantization Table header
 			q := packet.Payload[5]
 			if q >= 128 {
+				if len(b) < 132 {
+					return
+				}
 				lqt = b[4:68]
 				cqt = b[68:132]
 				b = b[132:]

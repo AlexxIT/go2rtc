@@ -9,6 +9,82 @@ import (
 	"github.com/pion/rtp"
 )
 
+func jpegRTPPacket(offset uint32, timestamp uint32, marker bool, data []byte) *rtp.Packet {
+	payload := []byte{0, byte(offset >> 16), byte(offset >> 8), byte(offset), 1, 255, 80, 60}
+	if offset == 0 {
+		lqt, cqt := MakeTables(50)
+		payload = append(payload, 0, 0, 0, 128)
+		payload = append(payload, lqt...)
+		payload = append(payload, cqt...)
+	}
+	return &rtp.Packet{
+		Header:  rtp.Header{Timestamp: timestamp, Marker: marker},
+		Payload: append(payload, data...),
+	}
+}
+
+func TestRTPDepayJoinMidFrame(t *testing.T) {
+	// A short tail used to panic; a long fragment could be mistaken for tables.
+	for _, n := range []int{70, 1400} {
+		var frames [][]byte
+		depay := RTPDepay(func(packet *rtp.Packet) {
+			frames = append(frames, bytes.Clone(packet.Payload))
+		})
+
+		depay(jpegRTPPacket(14836, 1, true, make([]byte, n)))
+		if len(frames) != 0 {
+			t.Fatal("emitted an incomplete frame")
+		}
+
+		// The next complete frame must be reconstructed without stale data.
+		depay(jpegRTPPacket(0, 2, false, []byte{0x12, 0x34}))
+		depay(jpegRTPPacket(2, 2, true, []byte{0x56}))
+
+		lqt, cqt := MakeTables(50)
+		want := append(MakeHeaders(nil, 1, 640, 480, lqt, cqt), 0x12, 0x34, 0x56, 0xFF, 0xD9)
+		if len(frames) != 1 || !bytes.Equal(frames[0], want) {
+			t.Fatal("failed to recover at the next frame")
+		}
+	}
+}
+
+func TestRTPDepayMalformedHeader(t *testing.T) {
+	for _, payload := range [][]byte{
+		nil,
+		make([]byte, 7),
+		{0, 0, 0, 0, 64, 50, 80, 60},
+		{0, 0, 0, 0, 1, 255, 80, 60},
+	} {
+		n := 0
+		depay := RTPDepay(func(*rtp.Packet) { n++ })
+		depay(jpegRTPPacket(0, 1, false, []byte{1}))
+		// A malformed packet must invalidate the frame already in progress.
+		depay(&rtp.Packet{Header: rtp.Header{Timestamp: 1}, Payload: payload})
+		depay(jpegRTPPacket(1, 1, true, []byte{2}))
+		if n != 0 {
+			t.Fatal("emitted a malformed frame")
+		}
+		depay(jpegRTPPacket(0, 2, true, []byte{3}))
+		if n != 1 {
+			t.Fatal("failed to recover after malformed packet")
+		}
+	}
+}
+
+func TestRTPDepayNewFrame(t *testing.T) {
+	var frame []byte
+	depay := RTPDepay(func(packet *rtp.Packet) { frame = bytes.Clone(packet.Payload) })
+	// The first frame never receives its marker packet.
+	depay(jpegRTPPacket(0, 1, false, []byte{1}))
+	depay(jpegRTPPacket(0, 2, true, []byte{2}))
+
+	lqt, cqt := MakeTables(50)
+	want := append(MakeHeaders(nil, 1, 640, 480, lqt, cqt), 2, 0xFF, 0xD9)
+	if !bytes.Equal(frame, want) {
+		t.Fatal("new frame contains data from the incomplete frame")
+	}
+}
+
 func makeJPEG(t *testing.T, w, h int) []byte {
 	t.Helper()
 
