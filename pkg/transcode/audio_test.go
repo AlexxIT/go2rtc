@@ -79,3 +79,56 @@ func TestMatchCodec(t *testing.T) {
 		t.Fatalf("recvonly match = %v", got)
 	}
 }
+
+func TestMatchMediaConversionPriority(t *testing.T) {
+	pcml := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: 1}
+	pcm := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, PayloadType: 103}
+	pcm48 := &core.Codec{Name: core.CodecPCM, ClockRate: 48000, PayloadType: 104}
+	pcmu48 := &core.Codec{Name: core.CodecPCMU, ClockRate: 48000, PayloadType: 108}
+	pcmu16 := &core.Codec{Name: core.CodecPCMU, ClockRate: 16000, PayloadType: 107}
+	pcma16 := &core.Codec{Name: core.CodecPCMA, ClockRate: 16000, PayloadType: 105}
+	pcmlStereo := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: 2}
+	pcmStereo := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, Channels: 2}
+
+	for _, tt := range []struct {
+		name    string
+		src     *core.Codec
+		outputs []*core.Codec
+		want    *core.Codec
+	}{
+		{"copy first", pcml, []*core.Codec{pcmu48, pcm, pcml}, pcml},
+		// Camera SDP may list G.711 before linear PCM, even at a higher rate.
+		{"lossless byte order", pcml, []*core.Codec{pcmu48, pcmu16, pcma16, pcm}, pcm},
+		{"reverse byte order", pcm, []*core.Codec{pcmu48, pcmu16, pcml}, pcml},
+		// Keeping 16-bit samples outranks keeping the input sample rate.
+		{"preserve width and rate", pcml, []*core.Codec{pcmu16, pcm48, pcm}, pcm},
+		{"preserve width before rate", pcml, []*core.Codec{pcmu16, pcm48}, pcm48},
+		{"preserve rate", pcml, []*core.Codec{pcmu48, pcmu16}, pcmu16},
+		// A-law and mu-law have the same encoded sample width.
+		{"G711 width and rate", pcmu16, []*core.Codec{pcm, pcmu48, pcma16}, pcma16},
+		{"G711 width before rate", pcmu16, []*core.Codec{pcm, pcmu48}, pcmu48},
+		{"prefer advertised order on ties", pcml, []*core.Codec{pcmu48, pcma16, pcmu16}, pcma16},
+		{"resampling fallback", pcml, []*core.Codec{pcmu48}, pcmu48},
+		// The current converter cannot preserve stereo when changing encoding.
+		{"unsupported stereo conversion", pcmlStereo, []*core.Codec{pcmStereo}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
+			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: tt.outputs, AllowTranscode: true}
+			var wantSrc *core.Codec
+			if tt.want != nil {
+				wantSrc = tt.src
+			}
+			// Both stream directions and reconnect must use the same priorities.
+			if a, b := MatchMedia(src, dst); a != wantSrc || b != tt.want {
+				t.Fatalf("forward = %v, %v; want %v, %v", a, b, wantSrc, tt.want)
+			}
+			if a, b := MatchMedia(dst, src); a != tt.want || b != wantSrc {
+				t.Fatalf("backchannel = %v, %v; want %v, %v", a, b, tt.want, wantSrc)
+			}
+			if got := MatchCodec(dst, tt.src); got != tt.want {
+				t.Fatalf("reconnect = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

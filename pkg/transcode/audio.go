@@ -23,8 +23,11 @@ func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
 		return a.MatchMedia(b)
 	}
 
-	// First pass: search the entire pair for a copy-compatible format
-	// before considering any conversions, preserving codec list order.
+	// Copy-compatible formats always win. Otherwise keep the best supported
+	// conversion while searching for an exact match in a single pass.
+	var bestA, bestB *core.Codec
+	var bestScore int
+
 	for _, ac := range a.Codecs {
 		for _, bc := range b.Codecs {
 			dst, src := bc, ac
@@ -41,23 +44,29 @@ func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
 			} else if ac.Match(bc) {
 				return ac, bc
 			}
-		}
-	}
 
-	// Second pass: use the first supported conversion. Return the
-	// advertised codecs unchanged; the destination builds the handler.
-	for _, ac := range a.Codecs {
-		for _, bc := range b.Codecs {
-			dst, src := bc, ac
-			if reverse {
-				dst, src = ac, bc
+			if !pcm.CanTranscode(dst, src) {
+				continue
 			}
-			if pcm.CanTranscode(dst, src) {
-				return ac, bc
+
+			// Preserving sample width takes precedence over preserving the rate.
+			// A nonzero score distinguishes a valid conversion from no match.
+			score := 1
+			if pcm.BytesPerSample(dst) == pcm.BytesPerSample(src) {
+				score += 2
+			}
+			if dst.ClockRate == src.ClockRate {
+				score++
+			}
+
+			// Keep the advertised codec order when the scores are equal.
+			if score > bestScore {
+				bestA, bestB = ac, bc
+				bestScore = score
 			}
 		}
 	}
-	return nil, nil
+	return bestA, bestB
 }
 
 // MatchCodec matches an input track against a destination media, for example
