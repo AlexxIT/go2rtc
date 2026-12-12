@@ -56,3 +56,99 @@ func TestAPISchemesNoDuplicates(t *testing.T) {
 		t.Fatalf("schemes = %v, want %v", schemes, want)
 	}
 }
+
+// testConn implements both core.Consumer and core.Producer
+type testConn struct {
+	core.Connection
+	stopped bool
+}
+
+func (c *testConn) AddTrack(*core.Media, *core.Codec, *core.Receiver) error { return nil }
+func (c *testConn) Start() error                                            { return nil }
+func (c *testConn) Stop() error {
+	c.stopped = true
+	return nil
+}
+
+func deleteConnection(rawQuery string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodDelete, "/api/streams/connection?"+rawQuery, nil)
+	w := httptest.NewRecorder()
+	apiStreamsConnection(w, req)
+	return w
+}
+
+func TestAPIStreamsConnectionConsumer(t *testing.T) {
+	resetTestStreams(t)
+	cons := &testConn{Connection: core.Connection{ID: 123}}
+	streams["test_cons"] = &Stream{consumers: []core.Consumer{cons}}
+
+	if w := deleteConnection("src=test_cons&id=123"); w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	if !cons.stopped {
+		t.Fatal("consumer was not stopped")
+	}
+	if n := len(streams["test_cons"].consumers); n != 0 {
+		t.Fatalf("consumers = %d, want 0", n)
+	}
+}
+
+func TestAPIStreamsConnectionExternalProducer(t *testing.T) {
+	resetTestStreams(t)
+	prod := &testConn{Connection: core.Connection{ID: 456}}
+	stream := &Stream{}
+	stream.AddProducer(prod)
+	streams["test_prod"] = stream
+
+	if w := deleteConnection("src=test_prod&id=456"); w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	if !prod.stopped {
+		t.Fatal("producer was not stopped")
+	}
+	if n := len(stream.producers); n != 0 {
+		t.Fatalf("producers = %d, want 0", n)
+	}
+}
+
+func TestAPIStreamsConnectionSkipConfigProducer(t *testing.T) {
+	resetTestStreams(t)
+	// producer from YAML config must not be stopped by this API
+	prod := &testConn{Connection: core.Connection{ID: 789}}
+	streams["test_config"] = &Stream{
+		producers: []*Producer{{url: "rtsp://camera", conn: prod}},
+	}
+
+	if w := deleteConnection("src=test_config&id=789"); w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusNotFound)
+	}
+	if prod.stopped {
+		t.Fatal("config producer was stopped")
+	}
+}
+
+func TestAPIStreamsConnectionErrors(t *testing.T) {
+	resetTestStreams(t)
+	streams["test_err"] = &Stream{}
+
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"src=test_err", http.StatusBadRequest},
+		{"src=test_err&id=abc", http.StatusBadRequest},
+		{"src=unknown&id=1", http.StatusNotFound},
+		{"src=test_err&id=1", http.StatusNotFound},
+	} {
+		if w := deleteConnection(tc.query); w.Code != tc.want {
+			t.Fatalf("%s: status = %d, want %d", tc.query, w.Code, tc.want)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/streams/connection?src=test_err&id=1", nil)
+	w := httptest.NewRecorder()
+	apiStreamsConnection(w, req)
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusMethodNotAllowed)
+	}
+}
