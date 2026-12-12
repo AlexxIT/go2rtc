@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -26,6 +28,26 @@ type Producer struct {
 	videoDT  uint32
 	audioTS  uint32
 	audioSeq uint16
+
+	keyframeNext atomic.Int64 // earliest time of the next requestKeyframe
+}
+
+const keyframeInterval = time.Second
+
+// requestKeyframe is the keyframe handler of the video track: go2rtc calls it
+// when a new consumer attaches to the running stream. Requests are at least
+// keyframeInterval apart.
+func (c *Producer) requestKeyframe() {
+	now := time.Now().UnixNano()
+	next := c.keyframeNext.Load()
+	if now < next || !c.keyframeNext.CompareAndSwap(next, math.MaxInt64) {
+		return
+	}
+
+	// a failed write means a broken connection: the read loop in Start reports it
+	_ = c.client.ForceIframe()
+
+	c.keyframeNext.Store(time.Now().Add(keyframeInterval).UnixNano())
 }
 
 func (c *Producer) Start() error {
@@ -195,6 +217,7 @@ func (c *Producer) addVideoTrack(mediaCode byte, payload []byte) {
 	c.Medias = append(c.Medias, media)
 
 	c.video = core.NewReceiver(media, codec)
+	c.video.OnKeyframe(c.requestKeyframe)
 	c.Receivers = append(c.Receivers, c.video)
 }
 
