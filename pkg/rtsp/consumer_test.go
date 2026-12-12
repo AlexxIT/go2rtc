@@ -227,3 +227,40 @@ func TestPacketWriterSSRC(t *testing.T) {
 		})
 	}
 }
+
+func TestBackchannelWriterTranscode(t *testing.T) {
+	conn := &interleavedBufferConn{}
+	c := &Conn{conn: conn, mode: core.ModeActiveProducer}
+	c.state.Store(StatePlay)
+	c.playOK.Store(true)
+
+	src := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, PayloadType: core.PayloadTypeRAW}
+	dst := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0}
+	handler := c.backchannelWriter(dst, src, 2)
+	if handler == nil {
+		t.Fatal("missing converter")
+	}
+	// 640 bytes of PCM16 at 16 kHz become 160 bytes of PCMU at 8 kHz.
+	// Two packets verify the output clock advances by 160 samples.
+	for i := range 2 {
+		conn.buf.Reset()
+		packet := &rtp.Packet{Header: rtp.Header{Marker: true}, Payload: make([]byte, 640)}
+		handler(packet)
+		b := conn.buf.Bytes()
+		if len(b) != intHdr+rtpHdr+160 || b[0] != '$' || b[1] != 2 || binary.BigEndian.Uint16(b[2:4]) != rtpHdr+160 {
+			t.Fatalf("invalid interleaved RTP: %x", b)
+		}
+		var got rtp.Packet
+		if err := got.Unmarshal(b[intHdr:]); err != nil {
+			t.Fatal(err)
+		}
+		if got.PayloadType != dst.PayloadType || got.Timestamp != uint32(i)*160 || !bytes.Equal(got.Payload, bytes.Repeat([]byte{0xff}, 160)) {
+			t.Fatalf("unexpected RTP: %+v", got)
+		}
+		// Other consumers may share the same packet. Conversion must not
+		// modify its payload length or timestamp.
+		if len(packet.Payload) != 640 || packet.Timestamp != 0 {
+			t.Fatal("input packet was modified")
+		}
+	}
+}

@@ -595,3 +595,76 @@ func TestSetupChannelsFailedSetup(t *testing.T) {
 		t.Fatal("failed SETUP was cached")
 	}
 }
+
+func TestBackchannelTranscode(t *testing.T) {
+	// Adding a microphone before PLAY uses the main session. Adding it
+	// after PLAY exercises the independently negotiated backchannel.
+	for _, separate := range []bool{false, true} {
+		name := "main session"
+		if separate {
+			name = "separate session"
+		}
+		t.Run(name, func(t *testing.T) {
+			cam := newFakeCamera(t, -1)
+			defer cam.ln.Close()
+			client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+			client.Backchannel = true
+			if err := client.Dial(); err != nil {
+				t.Fatal(err)
+			}
+			defer client.Stop()
+			if err := client.Describe(); err != nil {
+				t.Fatal(err)
+			}
+			video, audio := client.Medias[0], client.Medias[1]
+			if video.AllowTranscode || !audio.AllowTranscode {
+				t.Fatal("only outgoing audio should enable transcoding")
+			}
+			if _, err := client.GetTrack(video, video.Codecs[0]); err != nil {
+				t.Fatal(err)
+			}
+			if separate {
+				go func() { _ = client.Start() }()
+				if got := waitPlayed(t, cam); got != 0 {
+					t.Fatalf("initial PLAY session = %d", got)
+				}
+			}
+			// The fake camera advertises PCMU/8000, not this PCM format.
+			mic := core.NewReceiver(nil, &core.Codec{Name: core.CodecPCML, ClockRate: 16000, PayloadType: core.PayloadTypeRAW})
+			if err := client.AddTrack(audio, audio.Codecs[0], mic); err != nil {
+				t.Fatal(err)
+			}
+			wantSession := 1
+			if !separate {
+				wantSession = 0
+				go func() { _ = client.Start() }()
+			}
+			if got := waitPlayed(t, cam); got != wantSession {
+				t.Fatalf("PLAY session = %d, want %d", got, wantSession)
+			}
+			// Send 20 ms of PCM16 silence per packet. Retry until PLAY is
+			// processed and check the converted RTP on the camera side.
+			for seq := range uint16(200) {
+				mic.Input(&rtp.Packet{Header: rtp.Header{Marker: true, SequenceNumber: seq}, Payload: make([]byte, 640)})
+				select {
+				case frame := <-cam.rtp:
+					var packet rtp.Packet
+					if err := packet.Unmarshal(frame.data); err != nil {
+						t.Fatal(err)
+					}
+					if frame.session != wantSession || frame.channel != fakeBackchannelChannel || packet.PayloadType != 0 || len(packet.Payload) != 160 {
+						t.Fatalf("unexpected backchannel packet: session=%d channel=%d PT=%d size=%d", frame.session, frame.channel, packet.PayloadType, len(packet.Payload))
+					}
+					for _, b := range packet.Payload {
+						if b != 0xff {
+							t.Fatal("expected PCMU silence")
+						}
+					}
+					return
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
+			t.Fatal("backchannel RTP timeout")
+		})
+	}
+}

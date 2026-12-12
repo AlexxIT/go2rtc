@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
 func (s *Stream) Play(urlOrProd any) error {
@@ -139,7 +140,9 @@ func matchMedia(prod core.Producer, cons core.Consumer) bool {
 				continue
 			}
 
-			prodCodec, consCodec := prodMedia.MatchMedia(consMedia)
+			// Temporary sources, such as TTS, follow the same negotiation
+			// rules as live audio. The destination may accept another format.
+			prodCodec, consCodec := transcode.MatchMedia(prodMedia, consMedia)
 			if prodCodec == nil {
 				continue
 			}

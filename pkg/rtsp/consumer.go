@@ -22,6 +22,13 @@ func (c *Conn) GetMedias() []*core.Media {
 func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) (err error) {
 	var channel byte
 
+	// Reject an unsupported PCM conversion before SETUP or reconnect.
+	// AddTrack may also be called directly, outside stream negotiation.
+	if c.mode == core.ModeActiveProducer && pcm.BytesPerSample(codec) != 0 &&
+		!pcm.SameFormat(codec, track.Codec) && !pcm.CanTranscode(codec, track.Codec) {
+		return errors.New("rtsp: unsupported audio transcoding")
+	}
+
 	switch c.mode {
 	case core.ModeActiveProducer: // backchannel
 		c.stateMu.Lock()
@@ -37,7 +44,8 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		channel, configured = c.setupChannels[media]
 		if !configured && c.state.Load() == StatePlay {
 			// Try a separate session first to avoid interrupting video.
-			err = c.addBackchannel(media, codec, track)
+			// The separate session negotiates its own output codec.
+			err = c.addBackchannel(media, track)
 			if err == nil {
 				return
 			}
@@ -77,18 +85,58 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 
 	// save original codec to sender (can have Codec.Name = ANY)
 	sender := core.NewSender(media, codec)
-	// important to send original codec for valid IsRTP check
-	sender.Handler = c.packetWriter(track.Codec, channel, codec.PayloadType)
-
-	if c.mode == core.ModeActiveProducer && track.Codec.Name == core.CodecPCMA {
-		// Fix Reolink Doorbell https://github.com/AlexxIT/go2rtc/issues/331
-		sender.Handler = pcm.RepackG711(true, sender.Handler)
+	// Only the active RTSP client sends transcoded backchannel audio.
+	// The passive RTSP server retains the original packetization path.
+	if c.mode == core.ModeActiveProducer {
+		sender.Handler = c.backchannelWriter(codec, track.Codec, channel)
+		if sender.Handler == nil {
+			return errors.New("rtsp: unsupported backchannel codec")
+		}
+	} else {
+		// important to send original codec for valid IsRTP check
+		sender.Handler = c.packetWriter(track.Codec, channel, codec.PayloadType)
 	}
 
 	sender.HandleRTP(track)
 
 	c.Senders = append(c.Senders, sender)
 	return nil
+}
+
+// backchannelWriter builds the same audio pipeline for the main and separate
+// RTSP sessions. It converts samples only when the destination format differs
+// from the source. The existing sender queue serializes calls to the handler.
+func (c *Conn) backchannelWriter(dst, src *core.Codec, channel byte) core.HandlerFunc {
+	// When copying, packetWriter still needs the source's raw/RTP format.
+	wire := src
+
+	convert := pcm.BytesPerSample(dst) != 0 && !pcm.SameFormat(dst, src)
+	if convert {
+		// The converter produces samples in the destination encoding and
+		// byte order. Mark the clone as raw so packetWriter does not apply
+		// RTP-specific input processing (such as LittleToBig) again.
+		// Do not change the codec advertised by the camera.
+		wire = dst.Clone()
+		wire.PayloadType = core.PayloadTypeRAW
+	}
+
+	// Use the actual sample format for packetization, but always use the
+	// payload type negotiated with the camera for the outgoing RTP header.
+	handler := c.packetWriter(wire, channel, dst.PayloadType)
+
+	// Apply the existing A-law workaround to the output, not the input.
+	if wire.Name == core.CodecPCMA {
+		// Fix Reolink Doorbell https://github.com/AlexxIT/go2rtc/issues/331
+		handler = pcm.RepackG711(true, handler)
+	}
+
+	// Wrap the writer last so samples are converted before repacketization.
+	// TranscodeHandler generates timestamps in the output sample clock.
+	if convert {
+		handler = pcm.TranscodeHandler(dst, src, handler)
+	}
+
+	return handler
 }
 
 const (
