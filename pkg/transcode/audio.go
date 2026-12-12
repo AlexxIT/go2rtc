@@ -61,7 +61,7 @@ const (
 // the asymmetric wildcard rules of core.Codec.Match.
 func matchScore(dst, src *core.Codec, same bool) int {
 	dstWidth := pcm.BytesPerSample(dst)
-	dstRate := dst.ClockRate
+	dstRate := dst.SampleRate()
 
 	if dst.Name == core.CodecFLAC && dstRate == 0 {
 		// An unspecified FLAC format requests the verbatim encoder, not
@@ -75,7 +75,7 @@ func matchScore(dst, src *core.Codec, same bool) int {
 	} else {
 		// Concrete PCM uses zero channels for mono, not a wildcard.
 		// Keep legacy matching for capability queries with unknown rates.
-		if dstWidth != 0 && dstRate != 0 && src.ClockRate != 0 {
+		if (dstWidth != 0 || dst.Name == core.CodecG722) && dst.ClockRate != 0 && src.ClockRate != 0 {
 			same = pcm.SameFormat(dst, src)
 		}
 		if same {
@@ -88,10 +88,13 @@ func matchScore(dst, src *core.Codec, same bool) int {
 
 	// Preserving sample width takes precedence over preserving the rate.
 	score := 1
-	if dstWidth == pcm.BytesPerSample(src) {
+	switch {
+	case dstWidth != 0 && dstWidth == pcm.BytesPerSample(src):
+		score += 2
+	case src.Name == core.CodecG722 && dstWidth == 2:
 		score += 2
 	}
-	if dstRate == src.ClockRate {
+	if dstRate == src.SampleRate() {
 		score++
 	}
 	return score

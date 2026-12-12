@@ -3,6 +3,7 @@ package pcm
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
@@ -80,5 +81,47 @@ func TestTranscodeTimestamps(t *testing.T) {
 		if count != 3 {
 			t.Fatalf("packets: %d", count)
 		}
+	}
+}
+
+func TestG722TranscodeTimestamps(t *testing.T) {
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+	linear := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
+	narrow := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	for _, tc := range []struct {
+		dst, src      *core.Codec
+		input, output int
+		ticks         uint32
+	}{
+		{linear, wide, 160, 640, 320},
+		{narrow, wide, 160, 160, 160},
+		{wide, linear, 640, 160, 160},
+		{wide, narrow, 160, 160, 160},
+	} {
+		var ts uint32
+		n := 0
+		h := TranscodeHandler(tc.dst, tc.src, func(p *rtp.Packet) {
+			if p.Timestamp != ts || len(p.Payload) != tc.output {
+				t.Fatalf("%s -> %s: timestamp=%d size=%d", tc.src, tc.dst, p.Timestamp, len(p.Payload))
+			}
+			ts += tc.ticks
+			n++
+		})
+		for range 3 {
+			h(&rtp.Packet{Payload: make([]byte, tc.input)})
+		}
+		if n != 3 {
+			t.Fatalf("packets: %d", n)
+		}
+	}
+}
+
+func TestBytesPerRTPTickG722(t *testing.T) {
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+	if BytesPerFrame(wide) != 0 || BytesPerRTPTick(wide) != 1 {
+		t.Fatal("G.722 is not a PCM frame format")
+	}
+	if got := BytesPerDuration(wide, 20*time.Millisecond); got != 160 {
+		t.Fatalf("20 ms of G.722: got %d bytes, want 160", got)
 	}
 }
