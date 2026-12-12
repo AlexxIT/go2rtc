@@ -1,0 +1,112 @@
+package transcode
+
+import (
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
+)
+
+// MatchMedia matches media in either direction and prefers copying over
+// transcoding within this pair of media. It returns codec pointers in the
+// original argument order, regardless of which side is the destination.
+// Only a sendonly audio media may opt in to conversion.
+func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
+	// Leave video and other non-audio negotiation unchanged.
+	if a.Kind != core.KindAudio || b.Kind != core.KindAudio {
+		return a.MatchMedia(b)
+	}
+
+	// Stream negotiation may start from either side. Identify the
+	// destination before checking whether it supports conversion.
+	reverse := a.Direction == core.DirectionSendonly && b.Direction == core.DirectionRecvonly && a.AllowTranscode
+	forward := a.Direction == core.DirectionRecvonly && b.Direction == core.DirectionSendonly && b.AllowTranscode
+	if !reverse && !forward {
+		return a.MatchMedia(b)
+	}
+
+	// Copy-compatible formats always win. Otherwise keep the best supported
+	// conversion while searching for an exact match in a single pass.
+	var bestA, bestB *core.Codec
+	var bestScore int
+
+	for _, ac := range a.Codecs {
+		for _, bc := range b.Codecs {
+			dst, src := bc, ac
+			if reverse {
+				dst, src = ac, bc
+			}
+
+			score := matchScore(dst, src, ac.Match(bc))
+			if score == scoreCopy {
+				return ac, bc
+			}
+
+			// Keep the advertised codec order when the scores are equal.
+			if score > bestScore {
+				bestA, bestB = ac, bc
+				bestScore = score
+			}
+		}
+	}
+	return bestA, bestB
+}
+
+const (
+	scoreIncompatible = 0
+	scoreCopy         = 5
+)
+
+// matchScore ranks a pair of audio codecs: zero means incompatible,
+// scoreCopy means no conversion, and intermediate scores rank conversions.
+// The legacy match is evaluated in the original argument order to preserve
+// the asymmetric wildcard rules of core.Codec.Match.
+func matchScore(dst, src *core.Codec, same bool) int {
+	dstWidth := pcm.BytesPerSample(dst)
+	dstRate := dst.ClockRate
+
+	if dst.Name == core.CodecFLAC && dstRate == 0 {
+		// An unspecified FLAC format requests the verbatim encoder, not
+		// native FLAC input. Rank the actual output format.
+		srcFlac := pcm.FLACCodec(src)
+		if srcFlac == nil || !srcFlac.Match(dst) {
+			return scoreIncompatible
+		}
+		dstWidth = 2
+		dstRate = srcFlac.ClockRate
+	} else {
+		// Concrete PCM uses zero channels for mono, not a wildcard.
+		// Keep legacy matching for capability queries with unknown rates.
+		if dstWidth != 0 && dstRate != 0 && src.ClockRate != 0 {
+			same = pcm.SameFormat(dst, src)
+		}
+		if same {
+			return scoreCopy
+		}
+		if !pcm.CanTranscode(dst, src) {
+			return scoreIncompatible
+		}
+	}
+
+	// Preserving sample width takes precedence over preserving the rate.
+	score := 1
+	if dstWidth == pcm.BytesPerSample(src) {
+		score += 2
+	}
+	if dstRate == src.ClockRate {
+		score++
+	}
+	return score
+}
+
+// MatchCodec matches an input track against a destination media, for example
+// when restoring a backchannel after reconnect.
+func MatchCodec(media *core.Media, src *core.Codec) *core.Codec {
+	if !media.AllowTranscode || media.Direction != core.DirectionSendonly {
+		return media.MatchCodec(src)
+	}
+	// The input is already selected, so reuse MatchMedia with one codec
+	// instead of maintaining a second set of conversion rules.
+	codec, _ := MatchMedia(media, &core.Media{
+		Kind: media.Kind, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{src},
+	})
+	return codec
+}

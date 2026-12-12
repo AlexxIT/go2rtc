@@ -247,6 +247,12 @@ func (c *Conn) Describe() error {
 		medias = clone
 	}
 
+	// Only the camera speaker can receive transcoded audio. Keep the
+	// camera's advertised codecs and leave incoming streams copy-only.
+	for _, media := range medias {
+		media.AllowTranscode = media.Kind == core.KindAudio && media.Direction == core.DirectionSendonly
+	}
+
 	// TODO: rewrite more smart
 	if c.Medias == nil {
 		c.Medias = medias

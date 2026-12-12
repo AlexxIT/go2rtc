@@ -269,7 +269,7 @@ func renegotiate(tr *ws.Transport, stream *streams.Stream, conn *webrtc.Conn, of
 
 	// match only new medias, already matched medias continue to work
 	if len(medias) > 0 {
-		if err = stream.AddConsumerMedias(conn, webrtc.WithResampling(medias)); err != nil {
+		if err = stream.AddConsumerMedias(conn, medias); err != nil {
 			// not fatal, answer anyway, so remote peer can continue with old medias
 			log.Debug().Err(err).Msg("[webrtc] renegotiation add medias")
 		}

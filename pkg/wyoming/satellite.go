@@ -218,7 +218,9 @@ func newMicConsumer(onData func(chunk []byte)) *micConsumer {
 		{
 			Kind:      core.KindAudio,
 			Direction: core.DirectionSendonly,
-			Codecs:    pcm.ConsumerCodecs(),
+			// The satellite protocol expects 16 kHz, 16-bit mono audio.
+			Codecs:         []*core.Codec{{Name: core.CodecPCML, ClockRate: 16000, Channels: 1}},
+			AllowTranscode: true,
 		},
 	}
 
@@ -234,18 +236,18 @@ func newMicConsumer(onData func(chunk []byte)) *micConsumer {
 }
 
 func (c *micConsumer) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
-	src := track.Codec
-	dst := &core.Codec{
-		Name:      core.CodecPCML,
-		ClockRate: 16000,
-		Channels:  1,
+	sender := core.NewSender(media, codec)
+	sender.Handler = repack(func(packet *core.Packet) {
+		c.onData(packet.Payload)
+	})
+
+	// Convert before repacking into 20 ms chunks in the output format.
+	if !pcm.SameFormat(codec, track.Codec) {
+		sender.Handler = pcm.TranscodeHandler(codec, track.Codec, sender.Handler)
+		if sender.Handler == nil {
+			return fmt.Errorf("wyoming: unsupported audio transcoding")
+		}
 	}
-	sender := core.NewSender(media, dst)
-	sender.Handler = pcm.TranscodeHandler(dst, src,
-		repack(func(packet *core.Packet) {
-			c.onData(packet.Payload)
-		}),
-	)
 	sender.HandleRTP(track)
 	c.Senders = append(c.Senders, sender)
 	return nil

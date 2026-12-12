@@ -47,6 +47,20 @@ func NewConsumer(medias []*core.Media) *Consumer {
 		}
 	}
 
+	// FLAC without a sample rate describes the browser's output capability,
+	// not an input codec. Only this media needs PCM-to-FLAC negotiation.
+	for _, media := range medias {
+		if media.Kind != core.KindAudio {
+			continue
+		}
+		for _, codec := range media.Codecs {
+			if codec.Name == core.CodecFLAC && codec.ClockRate == 0 {
+				media.AllowTranscode = true
+				break
+			}
+		}
+	}
+
 	wr := core.NewWriteBuffer(nil)
 	return &Consumer{
 		Connection: core.Connection{
@@ -137,12 +151,16 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 			}
 		case core.CodecOpus, core.CodecMP3: // no changes
 		case core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
-			codec.Name = core.CodecFLAC
-			if codec.Channels == 2 {
-				// hacky way for support two channels audio
-				codec.Channels = 1
-				codec.ClockRate *= 2
+			// Resolve the actual FLAC output format, including the stereo workaround.
+			flac := pcm.FLACCodec(track.Codec)
+			// Explicit PCM filters can bypass the transcoding capability check.
+			if flac == nil {
+				return errors.New("mp4: unsupported FLAC conversion")
 			}
+			// Update the codec already referenced by the sender with the actual
+			// FLAC output parameters, so both the sender and muxer describe
+			// the encoded audio rather than the original PCM format.
+			*codec = *flac
 			handler.Handler = pcm.FLACEncoder(track.Codec.Name, codec.ClockRate, handler.Handler)
 
 		default:

@@ -4,14 +4,14 @@ import (
 	"errors"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
 // addBackchannel - send backchannel with a separate RTSP session, so the running
 // session (video and audio from the camera) is not interrupted by a reconnect.
 // Used when two-way audio is enabled for an already playing stream.
-func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.Receiver) (err error) {
+func (c *Conn) addBackchannel(media *core.Media, track *core.Receiver) (err error) {
 	// A new consumer may arrive before the stream has cleaned up the old one.
 	c.stopUnusedBackchannel()
 
@@ -51,6 +51,14 @@ func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.
 		return errors.New("rtsp: backchannel media not found")
 	}
 
+	// DESCRIBE belongs to this new session. Its codec list and payload
+	// types need not match those of the main session. Match the input
+	// against this media before reserving the camera speaker with SETUP.
+	codec := transcode.MatchCodec(bcMedia, track.Codec)
+	if codec == nil {
+		return errors.New("rtsp: backchannel codec not found")
+	}
+
 	channel, err := bc.SetupMedia(bcMedia)
 	if err != nil {
 		return
@@ -64,12 +72,12 @@ func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.
 	bc.playOK.Store(true)
 	bc.state.Store(StatePlay)
 
-	sender := core.NewSender(media, codec)
-	sender.Handler = bc.packetWriter(track.Codec, channel, codec.PayloadType)
-
-	if track.Codec.Name == core.CodecPCMA {
-		// Fix Reolink Doorbell https://github.com/AlexxIT/go2rtc/issues/331
-		sender.Handler = pcm.RepackG711(true, sender.Handler)
+	// Use the negotiated media and codec of the separate session. The
+	// same writer as in AddTrack handles conversion and packetization.
+	sender := core.NewSender(bcMedia, codec)
+	sender.Handler = bc.backchannelWriter(codec, track.Codec, channel)
+	if sender.Handler == nil {
+		return errors.New("rtsp: unsupported backchannel codec")
 	}
 
 	sender.HandleRTP(track)

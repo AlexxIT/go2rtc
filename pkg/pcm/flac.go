@@ -49,26 +49,52 @@ var table8 *crc8.Table
 var table16 *crc16.Table
 var once sync.Once
 
-func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.HandlerFunc {
-	var sr byte
+// FLACCodec describes the output of the verbatim encoder without creating it.
+// Keep the existing stereo workaround: interleaved samples are written as
+// mono at twice the input rate. True stereo requires a different encoder.
+func FLACCodec(src *core.Codec) *core.Codec {
+	if src == nil || BytesPerSample(src) == 0 || src.Channels > 2 || src.ClockRate > 96000 {
+		return nil
+	}
+
+	rate := src.ClockRate
+	if src.Channels == 2 {
+		rate *= 2
+	}
+	if flacRateCode(rate) == 0 {
+		return nil
+	}
+
+	return &core.Codec{Name: core.CodecFLAC, ClockRate: rate, Channels: 1, PayloadType: core.PayloadTypeRAW}
+}
+
+// Share the supported sample rates between negotiation and frame encoding.
+func flacRateCode(clockRate uint32) byte {
 	switch clockRate {
 	case 8000:
-		sr = 0b0100
+		return 0b0100
 	case 16000:
-		sr = 0b0101
+		return 0b0101
 	case 22050:
-		sr = 0b0110
+		return 0b0110
 	case 24000:
-		sr = 0b0111
+		return 0b0111
 	case 32000:
-		sr = 0b1000
+		return 0b1000
 	case 44100:
-		sr = 0b1001
+		return 0b1001
 	case 48000:
-		sr = 0b1010
+		return 0b1010
 	case 96000:
-		sr = 0b1011
+		return 0b1011
 	default:
+		return 0
+	}
+}
+
+func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.HandlerFunc {
+	sr := flacRateCode(clockRate)
+	if sr == 0 {
 		return nil
 	}
 

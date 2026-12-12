@@ -7,6 +7,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/probe"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
 func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
@@ -61,7 +62,9 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
 				prodMedias = append(prodMedias, prodMedia)
 
 				// Step 3. Match consumer/producer codecs list
-				prodCodec, consCodec := prodMedia.MatchMedia(consMedia)
+				// Either side may be the audio destination (backchannel).
+				// Keep the advertised codec pointers for GetTrack and AddTrack.
+				prodCodec, consCodec := transcode.MatchMedia(prodMedia, consMedia)
 				if prodCodec == nil {
 					continue
 				}

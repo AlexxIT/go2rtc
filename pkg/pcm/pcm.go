@@ -204,15 +204,6 @@ func Transcode(dst, src *core.Codec) func([]byte) []byte {
 	}
 }
 
-func ConsumerCodecs() []*core.Codec {
-	return []*core.Codec{
-		{Name: core.CodecPCML},
-		{Name: core.CodecPCM},
-		{Name: core.CodecPCMA},
-		{Name: core.CodecPCMU},
-	}
-}
-
 func ProducerCodecs() []*core.Codec {
 	return []*core.Codec{
 		{Name: core.CodecPCML, ClockRate: 16000},

@@ -1,0 +1,175 @@
+package transcode
+
+import (
+	"testing"
+
+	"github.com/AlexxIT/go2rtc/pkg/core"
+)
+
+func TestMatchMedia(t *testing.T) {
+	mono := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000, PayloadType: 8}
+	stereo := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000, Channels: 2}
+	pcm := &core.Codec{Name: core.CodecPCML, ClockRate: 16000}
+	opus := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}
+
+	for _, tt := range []struct {
+		name   string
+		inputs []*core.Codec
+		allow  bool
+		want   *core.Codec
+	}{
+		{"copy", []*core.Codec{mono}, false, mono},
+		{"conversion disabled", []*core.Codec{pcm}, false, nil},
+		{"conversion", []*core.Codec{pcm}, true, pcm},
+		{"prefer copy", []*core.Codec{pcm, mono}, true, mono},
+		{"implicit mono is not stereo", []*core.Codec{stereo, mono}, true, mono},
+		{"downmix", []*core.Codec{stereo}, true, stereo},
+		{"unsupported", []*core.Codec{opus}, true, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: tt.inputs}
+			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{mono}, AllowTranscode: tt.allow}
+			var wantDst *core.Codec
+			if tt.want != nil {
+				wantDst = mono
+			}
+			a, b := MatchMedia(src, dst)
+			if a != tt.want || b != wantDst {
+				t.Fatalf("forward = %v, %v; want %v, %v", a, b, tt.want, wantDst)
+			}
+			// Backchannel matching reverses the arguments, not the direction
+			// of conversion. Both results must refer to the advertised codecs.
+			b, a = MatchMedia(dst, src)
+			if a != tt.want || b != wantDst {
+				t.Fatalf("backchannel = %v, %v; want %v, %v", b, a, wantDst, tt.want)
+			}
+		})
+	}
+}
+
+func TestMatchMediaProbe(t *testing.T) {
+	// A microphone probe asks for a capability, not a concrete input
+	// format. Preserve the existing ANY/ALL and unspecified-rate matches.
+	codec := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{codec}, AllowTranscode: true}
+	for _, name := range []string{core.CodecAny, core.CodecAll, core.CodecPCMA} {
+		query := &core.Codec{Name: name}
+		src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{query}}
+		if a, b := MatchMedia(dst, src); a != codec || b != query {
+			t.Fatalf("probe %s: got %v, %v", name, a, b)
+		}
+	}
+}
+
+func TestMatchCodec(t *testing.T) {
+	pcmu := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0}
+	pcm := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
+	media := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{pcmu}}
+	if got := MatchCodec(media, pcm); got != nil {
+		t.Fatalf("copy-only match = %v", got)
+	}
+	// Reconnect may select a different output format only when allowed.
+	media.AllowTranscode = true
+	if got := MatchCodec(media, pcm); got != pcmu {
+		t.Fatalf("match = %v, want %v", got, pcmu)
+	}
+	// Opting in on a receive-only media must not enable conversion.
+	media.Direction = core.DirectionRecvonly
+	if got := MatchCodec(media, pcm); got != nil {
+		t.Fatalf("recvonly match = %v", got)
+	}
+}
+
+func TestMatchMediaConversionPriority(t *testing.T) {
+	pcml := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: 1}
+	pcm := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, PayloadType: 103}
+	pcm48 := &core.Codec{Name: core.CodecPCM, ClockRate: 48000, PayloadType: 104}
+	pcmu48 := &core.Codec{Name: core.CodecPCMU, ClockRate: 48000, PayloadType: 108}
+	pcmu16 := &core.Codec{Name: core.CodecPCMU, ClockRate: 16000, PayloadType: 107}
+	pcma16 := &core.Codec{Name: core.CodecPCMA, ClockRate: 16000, PayloadType: 105}
+	pcmlStereo := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: 2}
+	pcmStereo := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, Channels: 2}
+
+	for _, tt := range []struct {
+		name    string
+		src     *core.Codec
+		outputs []*core.Codec
+		want    *core.Codec
+	}{
+		{"copy first", pcml, []*core.Codec{pcmu48, pcm, pcml}, pcml},
+		// Camera SDP may list G.711 before linear PCM, even at a higher rate.
+		{"lossless byte order", pcml, []*core.Codec{pcmu48, pcmu16, pcma16, pcm}, pcm},
+		{"reverse byte order", pcm, []*core.Codec{pcmu48, pcmu16, pcml}, pcml},
+		// Keeping 16-bit samples outranks keeping the input sample rate.
+		{"preserve width and rate", pcml, []*core.Codec{pcmu16, pcm48, pcm}, pcm},
+		{"preserve width before rate", pcml, []*core.Codec{pcmu16, pcm48}, pcm48},
+		{"preserve rate", pcml, []*core.Codec{pcmu48, pcmu16}, pcmu16},
+		// A-law and mu-law have the same encoded sample width.
+		{"G711 width and rate", pcmu16, []*core.Codec{pcm, pcmu48, pcma16}, pcma16},
+		{"G711 width before rate", pcmu16, []*core.Codec{pcm, pcmu48}, pcmu48},
+		{"prefer advertised order on ties", pcml, []*core.Codec{pcmu48, pcma16, pcmu16}, pcma16},
+		{"resampling fallback", pcml, []*core.Codec{pcmu48}, pcmu48},
+		// The current converter cannot preserve stereo when changing encoding.
+		{"unsupported stereo conversion", pcmlStereo, []*core.Codec{pcmStereo}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
+			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: tt.outputs, AllowTranscode: true}
+			var wantSrc *core.Codec
+			if tt.want != nil {
+				wantSrc = tt.src
+			}
+			// Both stream directions and reconnect must use the same priorities.
+			if a, b := MatchMedia(src, dst); a != wantSrc || b != tt.want {
+				t.Fatalf("forward = %v, %v; want %v, %v", a, b, wantSrc, tt.want)
+			}
+			if a, b := MatchMedia(dst, src); a != tt.want || b != wantSrc {
+				t.Fatalf("backchannel = %v, %v; want %v, %v", a, b, tt.want, wantSrc)
+			}
+			if got := MatchCodec(dst, tt.src); got != tt.want {
+				t.Fatalf("reconnect = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMatchMediaFLAC(t *testing.T) {
+	flac := &core.Codec{Name: core.CodecFLAC}
+	aac := &core.Codec{Name: core.CodecAAC}
+	opus := &core.Codec{Name: core.CodecOpus}
+	pcm := &core.Codec{Name: core.CodecPCML, ClockRate: 16000}
+	g711 := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	aacInput := &core.Codec{Name: core.CodecAAC, ClockRate: 16000}
+	opusInput := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}
+	nativeFLAC := &core.Codec{Name: core.CodecFLAC, ClockRate: 16000, Channels: 1}
+	badRate := &core.Codec{Name: core.CodecPCML, ClockRate: 12345}
+
+	for _, tt := range []struct {
+		name             string
+		inputs           []*core.Codec
+		outputs          []*core.Codec
+		allow            bool
+		wantSrc, wantDst *core.Codec
+	}{
+		{"PCM to FLAC", []*core.Codec{pcm}, []*core.Codec{flac}, true, pcm, flac},
+		{"G711 to FLAC", []*core.Codec{g711}, []*core.Codec{flac}, true, g711, flac},
+		{"prefer PCM width", []*core.Codec{g711, pcm}, []*core.Codec{flac}, true, pcm, flac},
+		{"AAC copy wins", []*core.Codec{pcm, aacInput}, []*core.Codec{flac, aac}, true, aacInput, aac},
+		{"Opus copy wins", []*core.Codec{pcm, opusInput}, []*core.Codec{flac, opus}, true, opusInput, opus},
+		{"FLAC not requested", []*core.Codec{pcm}, []*core.Codec{aac}, true, nil, nil},
+		{"conversion disabled", []*core.Codec{pcm}, []*core.Codec{flac}, false, nil, nil},
+		{"unsupported rate", []*core.Codec{badRate}, []*core.Codec{flac}, true, nil, nil},
+		{"native FLAC not supported", []*core.Codec{nativeFLAC}, []*core.Codec{flac}, true, nil, nil},
+		// RTSP and PCM backchannel do not offer an unspecified FLAC rate.
+		{"concrete FLAC is copy only", []*core.Codec{pcm}, []*core.Codec{nativeFLAC}, true, nil, nil},
+		{"concrete FLAC direct match", []*core.Codec{nativeFLAC}, []*core.Codec{nativeFLAC}, true, nativeFLAC, nativeFLAC},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: tt.inputs}
+			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: tt.outputs, AllowTranscode: tt.allow}
+			if a, b := MatchMedia(src, dst); a != tt.wantSrc || b != tt.wantDst {
+				t.Fatalf("got %v, %v; want %v, %v", a, b, tt.wantSrc, tt.wantDst)
+			}
+		})
+	}
+}

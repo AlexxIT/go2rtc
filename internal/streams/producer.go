@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
 type state byte
@@ -254,7 +255,9 @@ func (p *Producer) reconnect(workerID, retry int) {
 
 		case core.DirectionSendonly:
 			for _, sender := range p.senders {
-				codec := media.MatchCodec(sender.Codec)
+				// The saved receiver still describes the input format. Select
+				// an output codec again using the new connection's media.
+				codec := transcode.MatchCodec(media, sender.Codec)
 				if codec == nil {
 					continue
 				}

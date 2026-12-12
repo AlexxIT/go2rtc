@@ -51,6 +51,10 @@ func UnmarshalMedias(descriptions []*sdp.MediaDescription) (medias []*core.Media
 				continue
 			}
 
+			// Outgoing audio can use the built-in converter. Keep the actual
+			// SDP codecs and payload types, including on renegotiation.
+			media.AllowTranscode = media.Kind == core.KindAudio && media.Direction == core.DirectionSendonly
+
 			medias = append(medias, media)
 		}
 	}
@@ -71,62 +75,6 @@ func SkipNonMediaCodecs(input []*core.Codec) (output []*core.Codec) {
 		output = append(output, codec)
 	}
 	return
-}
-
-// WithResampling - will add for consumer: PCMA/0, PCMU/0, PCM/0, PCML/0
-// so it can add resampling for PCMA/PCMU and repack for PCM/PCML
-func WithResampling(medias []*core.Media) []*core.Media {
-	for _, media := range medias {
-		if media.Kind != core.KindAudio || media.Direction != core.DirectionSendonly {
-			continue
-		}
-
-		var pcma, pcmu, pcm, pcml *core.Codec
-
-		for _, codec := range media.Codecs {
-			switch codec.Name {
-			case core.CodecPCMA:
-				if codec.ClockRate != 0 {
-					pcma = codec
-				} else {
-					pcma = nil
-				}
-			case core.CodecPCMU:
-				if codec.ClockRate != 0 {
-					pcmu = codec
-				} else {
-					pcmu = nil
-				}
-			case core.CodecPCM:
-				pcm = codec
-			case core.CodecPCML:
-				pcml = codec
-			}
-		}
-
-		if pcma != nil {
-			pcma = pcma.Clone()
-			pcma.ClockRate = 0 // reset clock rate so will match any
-			media.Codecs = append(media.Codecs, pcma)
-		}
-		if pcmu != nil {
-			pcmu = pcmu.Clone()
-			pcmu.ClockRate = 0
-			media.Codecs = append(media.Codecs, pcmu)
-		}
-		if pcma != nil && pcm == nil {
-			pcm = pcma.Clone()
-			pcm.Name = core.CodecPCM
-			media.Codecs = append(media.Codecs, pcm)
-		}
-		if pcma != nil && pcml == nil {
-			pcml = pcma.Clone()
-			pcml.Name = core.CodecPCML
-			media.Codecs = append(media.Codecs, pcml)
-		}
-	}
-
-	return medias
 }
 
 func NewCandidate(network, address string) (string, error) {
