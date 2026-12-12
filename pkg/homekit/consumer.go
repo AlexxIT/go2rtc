@@ -201,3 +201,33 @@ func (c *Consumer) srtpEndpoint() *srtp.Endpoint {
 func toDuration(seconds float32) time.Duration {
 	return time.Duration(seconds * float32(time.Second))
 }
+
+// Stats returns diagnostics counters for the video and audio SRTP sessions.
+func (c *Consumer) Stats() (video, audio srtp.Stats) {
+	if c.videoSession != nil {
+		video = c.videoSession.Stats()
+	}
+	if c.audioSession != nil {
+		audio = c.audioSession.Stats()
+	}
+	return
+}
+
+// Close removes the SRTP sessions from the shared SRTP server.
+// Without it every finished live view stays registered (and keeps the UDP socket open).
+func (c *Consumer) Close() {
+	if c.videoSession != nil {
+		c.srtp.DelSession(c.videoSession)
+	}
+	if c.audioSession != nil {
+		c.srtp.DelSession(c.audioSession)
+	}
+}
+
+// OnTalk sets a handler for audio the Apple device sends back (the Talk button).
+// Call it after SetOffer and before SetConfig, which registers the SRTP session.
+func (c *Consumer) OnTalk(handler func(packet *rtp.Packet)) {
+	if c.audioSession != nil {
+		c.audioSession.OnReadRTP = handler
+	}
+}
