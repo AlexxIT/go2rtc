@@ -67,3 +67,30 @@ func TestConsumerFLAC(t *testing.T) {
 		})
 	}
 }
+
+func TestConsumerG722(t *testing.T) {
+	c := NewConsumer(ParseCodecs(MimeFlac, true))
+	defer c.Stop()
+	codec := &core.Codec{Name: core.CodecG722, ClockRate: 8000, PayloadType: 9}
+	src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}}
+	media := c.Medias[0]
+	a, b := transcode.MatchMedia(src, media)
+	if a != codec || b == nil || b.Name != core.CodecFLAC {
+		t.Fatalf("unexpected FLAC match: %v, %v", a, b)
+	}
+	if err := c.AddTrack(media, b, core.NewReceiver(src, a)); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Senders[0].Wait()
+	defer c.Senders[0].Close()
+	out := c.Senders[0].Codec
+	if out.Name != core.CodecFLAC || out.ClockRate != 16000 || out.Channels != 1 || out.IsRTP() {
+		t.Fatalf("unexpected output codec: %v", out)
+	}
+	if MimeCodecs(c.Codecs()) != MimeFlac || c.muxer.codecs[0] != out || a.Name != core.CodecG722 {
+		t.Fatal("incorrect output metadata or modified input codec")
+	}
+	if _, err := c.muxer.GetInit(); err != nil {
+		t.Fatal(err)
+	}
+}
