@@ -205,6 +205,10 @@ webrtc:
     # range for random UDP ports [min, max] to be used for connection
     # not related to the `listen` option
     udp_ports: [ 50000, 50100 ]
+
+  # optional, longest time (ms) the browser may buffer video before showing it
+  # 0 shows every frame as soon as it arrives, unset keeps the browser's buffer
+  playout_delay: 0
 ```
 
 By default, go2rtc uses a **fixed TCP** port and **fixed UDP** ports for each **direct** WebRTC connection: `listen: ":8555"`.
@@ -212,6 +216,23 @@ By default, go2rtc uses a **fixed TCP** port and **fixed UDP** ports for each **
 You can set a **fixed TCP** port and a **random UDP** port for all connections: `listen: ":8555/tcp"`.
 
 You can also disable the TCP port and leave only random UDP ports: `listen: ""`.
+
+### Playout delay
+
+Chrome buffers WebRTC video to play it smoothly. After a few large keyframes this buffer can grow to about 500 ms and it does not shrink again, even on a good local network.
+
+`playout_delay` sets the longest time the browser may buffer video, using the [playout-delay](https://webrtc.googlesource.com/src/+/main/docs/native-code/rtp-hdrext/playout-delay/README.md) RTP header extension:
+
+- `0`: show every frame as soon as it is decoded. Lowest delay; a late frame shows as a short stutter, and audio may lag behind the video.
+- a small value, such as `100`: keep a short buffer, with fewer stutters.
+- unset (default): the browser decides, as before.
+
+Chrome and Edge use it; Firefox and Safari ignore it. A slow or mobile network gives more stutters with a low value.
+
+```yaml
+webrtc:
+  playout_delay: 0
+```
 
 ### Configuration filters
 
