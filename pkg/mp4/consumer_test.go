@@ -1,0 +1,69 @@
+package mp4
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
+)
+
+func TestConsumerFLAC(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		medias    []*core.Media
+		wantCodec string
+		allow     bool
+	}{
+		{"MSE FLAC", ParseCodecs(MimeFlac, true), core.CodecFLAC, true},
+		{"HTTP FLAC", ParseQuery(map[string][]string{"mp4": {"flac"}}), core.CodecFLAC, true},
+		{"explicit FLAC", ParseQuery(map[string][]string{"audio": {"flac"}}), core.CodecFLAC, true},
+		{"legacy PCM filter", ParseQuery(map[string][]string{"audio": {"pcml"}}), core.CodecPCML, false},
+		{"legacy MP4", ParseQuery(map[string][]string{"mp4": {""}}), "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewConsumer(tt.medias)
+			defer c.Stop()
+			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{
+				{Name: core.CodecPCML, ClockRate: 16000, PayloadType: core.PayloadTypeRAW},
+			}}
+			for _, media := range c.Medias {
+				if media.Kind != core.KindAudio {
+					continue
+				}
+				if media.AllowTranscode != tt.allow {
+					t.Fatal("unexpected transcoding capability")
+				}
+				a, b := transcode.MatchMedia(src, media)
+				if tt.wantCodec == "" {
+					if a != nil || b != nil {
+						t.Fatal("unexpected PCM match without FLAC support")
+					}
+					return
+				}
+				if a != src.Codecs[0] || b == nil || b.Name != tt.wantCodec {
+					t.Fatalf("unexpected match %v, %v", a, b)
+				}
+				if err := c.AddTrack(media, b, core.NewReceiver(src, a)); err != nil {
+					t.Fatal(err)
+				}
+				defer c.Senders[0].Wait()
+				defer c.Senders[0].Close()
+				// The sender, MIME type and muxer must describe the encoded output.
+				codec := c.Senders[0].Codec
+				if codec.Name != core.CodecFLAC || codec.ClockRate != 16000 || codec.Channels != 1 || codec.IsRTP() {
+					t.Fatalf("unexpected output codec %v", codec)
+				}
+				if MimeCodecs(c.Codecs()) != MimeFlac || c.muxer.codecs[0] != codec || a.Name != core.CodecPCML {
+					t.Fatal("incorrect output metadata or modified input codec")
+				}
+				init, err := c.muxer.GetInit()
+				if err != nil || !bytes.Contains(init, []byte("fLaC")) || !bytes.Contains(init, []byte("dfLa")) {
+					t.Fatalf("missing FLAC sample entry or STREAMINFO: %v", err)
+				}
+				return
+			}
+			t.Fatal("missing audio media")
+		})
+	}
+}

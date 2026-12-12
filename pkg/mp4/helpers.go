@@ -33,12 +33,7 @@ func ParseQuery(query map[string][]string) []*core.Media {
 			return medias // legacy
 		}
 
-		medias[1].Codecs = append(medias[1].Codecs,
-			&core.Codec{Name: core.CodecPCMA},
-			&core.Codec{Name: core.CodecPCMU},
-			&core.Codec{Name: core.CodecPCM},
-			&core.Codec{Name: core.CodecPCML},
-		)
+		medias[1].Codecs = append(medias[1].Codecs, &core.Codec{Name: core.CodecFLAC})
 
 		if v[0] == "flac" {
 			return medias // modern browsers
@@ -71,12 +66,7 @@ func ParseCodecs(codecs string, parseAudio bool) (medias []*core.Media) {
 			codec := &core.Codec{Name: core.CodecAAC}
 			audios = append(audios, codec)
 		case MimeFlac:
-			audios = append(audios,
-				&core.Codec{Name: core.CodecPCMA},
-				&core.Codec{Name: core.CodecPCMU},
-				&core.Codec{Name: core.CodecPCM},
-				&core.Codec{Name: core.CodecPCML},
-			)
+			audios = append(audios, &core.Codec{Name: core.CodecFLAC})
 		case MimeOpus:
 			codec := &core.Codec{Name: core.CodecOpus}
 			audios = append(audios, codec)

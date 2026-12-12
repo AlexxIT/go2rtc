@@ -34,29 +34,10 @@ func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
 			if reverse {
 				dst, src = ac, bc
 			}
-			if pcm.BytesPerSample(dst) != 0 && dst.ClockRate != 0 && src.ClockRate != 0 {
-				// A concrete PCM destination uses zero channels for mono,
-				// not as a wildcard for stereo. Unknown rates retain the
-				// legacy matching rules (e.g. microphone probe queries).
-				if pcm.SameFormat(dst, src) {
-					return ac, bc
-				}
-			} else if ac.Match(bc) {
+
+			score := matchScore(dst, src, ac.Match(bc))
+			if score == scoreCopy {
 				return ac, bc
-			}
-
-			if !pcm.CanTranscode(dst, src) {
-				continue
-			}
-
-			// Preserving sample width takes precedence over preserving the rate.
-			// A nonzero score distinguishes a valid conversion from no match.
-			score := 1
-			if pcm.BytesPerSample(dst) == pcm.BytesPerSample(src) {
-				score += 2
-			}
-			if dst.ClockRate == src.ClockRate {
-				score++
 			}
 
 			// Keep the advertised codec order when the scores are equal.
@@ -67,6 +48,53 @@ func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
 		}
 	}
 	return bestA, bestB
+}
+
+const (
+	scoreIncompatible = 0
+	scoreCopy         = 5
+)
+
+// matchScore ranks a pair of audio codecs: zero means incompatible,
+// scoreCopy means no conversion, and intermediate scores rank conversions.
+// The legacy match is evaluated in the original argument order to preserve
+// the asymmetric wildcard rules of core.Codec.Match.
+func matchScore(dst, src *core.Codec, same bool) int {
+	dstWidth := pcm.BytesPerSample(dst)
+	dstRate := dst.ClockRate
+
+	if dst.Name == core.CodecFLAC && dstRate == 0 {
+		// An unspecified FLAC format requests the verbatim encoder, not
+		// native FLAC input. Rank the actual output format.
+		srcFlac := pcm.FLACCodec(src)
+		if srcFlac == nil || !srcFlac.Match(dst) {
+			return scoreIncompatible
+		}
+		dstWidth = 2
+		dstRate = srcFlac.ClockRate
+	} else {
+		// Concrete PCM uses zero channels for mono, not a wildcard.
+		// Keep legacy matching for capability queries with unknown rates.
+		if dstWidth != 0 && dstRate != 0 && src.ClockRate != 0 {
+			same = pcm.SameFormat(dst, src)
+		}
+		if same {
+			return scoreCopy
+		}
+		if !pcm.CanTranscode(dst, src) {
+			return scoreIncompatible
+		}
+	}
+
+	// Preserving sample width takes precedence over preserving the rate.
+	score := 1
+	if dstWidth == pcm.BytesPerSample(src) {
+		score += 2
+	}
+	if dstRate == src.ClockRate {
+		score++
+	}
+	return score
 }
 
 // MatchCodec matches an input track against a destination media, for example
