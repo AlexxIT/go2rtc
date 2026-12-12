@@ -63,14 +63,15 @@ func TestRenegotiationBackchannel(t *testing.T) {
 	}
 	defer browser.Close()
 
-	browserRecv := make(chan struct{}, 1)
+	browserRecv := make(chan *rtp.Packet, 1)
 	browser.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 		for {
-			if _, _, err := remote.ReadRTP(); err != nil {
+			received, _, err := remote.ReadRTP()
+			if err != nil {
 				return
 			}
 			select {
-			case browserRecv <- struct{}{}:
+			case browserRecv <- received:
 			default:
 			}
 		}
@@ -211,7 +212,10 @@ func TestRenegotiationBackchannel(t *testing.T) {
 		select {
 		case <-cameraRecv:
 			gotCamera = true
-		case <-browserRecv:
+		case received := <-browserRecv:
+			if ext := received.GetExtension(4); len(ext) != 0 {
+				t.Fatalf("received camera extension 4: %x", ext)
+			}
 			gotBrowser = true
 		case <-timeout:
 			t.Fatalf("media timeout: camera=%t browser=%t", gotCamera, gotBrowser)
@@ -225,7 +229,12 @@ func TestRenegotiationBackchannel(t *testing.T) {
 			Payload: []byte{0xFC, 0xFF, 0xFE},
 		}
 		_ = mic.WriteRTP(packet)
-		camera.WriteRTP(&rtp.Packet{Header: packet.Header, Payload: packet.Payload})
+		// The camera uses ID 4 for transport-wide CC, but the browser can use it for MID.
+		source := &rtp.Packet{Header: packet.Header, Payload: packet.Payload}
+		if err := source.SetExtension(4, []byte{1, 0}); err != nil {
+			t.Fatal(err)
+		}
+		camera.WriteRTP(source)
 	}
 
 	// 4. New offer from another browser is not a renegotiation
