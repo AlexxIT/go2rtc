@@ -2,6 +2,7 @@ package streams
 
 import (
 	"errors"
+	"maps"
 	"net/url"
 	"sync"
 	"time"
@@ -142,6 +143,13 @@ var log zerolog.Logger
 
 var streams = map[string]*Stream{}
 var streamsMu sync.Mutex
+
+// snapshot copies the registry so callers can inspect streams without holding streamsMu.
+func snapshot() map[string]*Stream {
+	streamsMu.Lock()
+	defer streamsMu.Unlock()
+	return maps.Clone(streams)
+}
 
 func Get(name string) *Stream {
 	streamsMu.Lock()
