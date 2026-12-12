@@ -52,8 +52,9 @@ type fakeCamera struct {
 	rejectSetup int // session index that fails on SETUP, -1 for none
 
 	// dahua models a Dahua doorbell: the first backchannel DESCRIBE holds the
-	// speaker until its session ends (others get 404), and a second PLAY
-	// fails (500) and silences the speaker.
+	// speaker until its session ends (others get 404, even right after the
+	// TEARDOWN that ends it, until the camera has answered it), and a second
+	// PLAY fails (500) and silences the speaker.
 	dahua bool
 	// lateSetup accepts SETUP in a playing session, like a Dahua doorbell.
 	lateSetup bool
@@ -174,6 +175,9 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 		case req.Method == MethodPlay && cam.dahua && plays > 0:
 			res = "RTSP/1.0 500 Internal Server Error\r\nCSeq: " + cseq + "\r\n\r\n"
 		case req.Method == MethodTeardown:
+			if cam.dahua {
+				time.Sleep(50 * time.Millisecond) // slow to release the speaker
+			}
 			cam.release(i)
 			res += "\r\n"
 		default:
@@ -596,6 +600,52 @@ func TestBackchannelPlayingSession(t *testing.T) {
 		t.Fatalf("sessions = %d, want 2", got)
 	}
 	waitBackchannelRTP(t, cam, mic2, 0)
+}
+
+// TestBackchannelReconnectBusy - the camera refuses SETUP in the playing
+// session and a second backchannel session, and is slow to release the speaker
+// of the old session. Reconnect must wait for the answer to TEARDOWN.
+func TestBackchannelReconnectBusy(t *testing.T) {
+	cam := startFakeCamera(t, &fakeCamera{rejectSetup: -1, dahua: true})
+	defer cam.ln.Close()
+
+	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+	client.Backchannel = true
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
+
+	video, backchannel := client.GetMedias()[0], client.GetMedias()[1]
+	if _, err := client.GetTrack(video, video.Codecs[0]); err != nil {
+		t.Fatal(err)
+	}
+
+	go func() { _ = client.Start() }()
+	defer client.Stop()
+
+	if got := waitPlayed(t, cam); got != 0 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 0)
+	}
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+
+	// session 1 is the refused backchannel session, session 2 is the reconnect
+	if got := waitPlayed(t, cam); got != 2 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(2) = %v, want %v", got, want)
+	}
+	waitBackchannelRTP(t, cam, mic, 2)
 }
 
 // Reconnect must not restore transports for detached senders, even if the

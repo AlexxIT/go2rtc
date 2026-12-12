@@ -502,10 +502,14 @@ func (c *Conn) Teardown() (err error) {
 }
 
 func (c *Conn) Close() error {
-	c.setupChannels = nil
 	if c.mode == core.ModeActiveProducer {
 		_ = c.Teardown()
 	}
+	return c.closeConn()
+}
+
+func (c *Conn) closeConn() error {
+	c.setupChannels = nil
 	for _, conn := range c.udpConn {
 		_ = conn.Close()
 	}

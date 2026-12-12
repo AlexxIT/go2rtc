@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/tcp"
 )
 
 func (c *Conn) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, error) {
@@ -140,8 +141,11 @@ func (c *Conn) Reconnect() error {
 	// reserve the camera speaker again for a disconnected microphone.
 	c.pruneSenders()
 
-	// close current session
-	_ = c.Close()
+	// Close the session only after the camera answers TEARDOWN. A camera that
+	// is still releasing it may refuse the new session. For example, a Dahua
+	// doorbell answers 404 to the backchannel DESCRIBE after a refused session.
+	_, _ = c.do(&tcp.Request{Method: MethodTeardown, URL: c.URL})
+	_ = c.closeConn()
 
 	// start new session
 	if err := c.Dial(); err != nil {
