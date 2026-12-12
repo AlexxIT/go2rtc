@@ -12,6 +12,7 @@ import (
 
 func RTPDepay(handlerFunc core.HandlerFunc) core.HandlerFunc {
 	buf := make([]byte, 0, 512*1024) // 512K
+	var timestamp, nextOffset uint32
 
 	return func(packet *rtp.Packet) {
 		//log.Printf("[RTP] codec: %s, size: %6d, ts: %10d, pt: %2d, ssrc: %d, seq: %v, mark: %v", track.Codec.Name, len(packet.Payload), packet.Timestamp, packet.PayloadType, packet.SSRC, packet.SequenceNumber, packet.Marker)
@@ -45,8 +46,10 @@ func RTPDepay(handlerFunc core.HandlerFunc) core.HandlerFunc {
 		if offset == 0 {
 			// A new frame replaces any incomplete frame.
 			buf = buf[:0]
-		} else if len(buf) == 0 {
-			// A consumer may join an active RTP stream mid-frame.
+			timestamp = packet.Timestamp
+		} else if len(buf) == 0 || packet.Timestamp != timestamp || offset != nextOffset {
+			// Missing, reordered or foreign-frame fragments cannot be decoded.
+			buf = buf[:0]
 			return
 		}
 
@@ -59,7 +62,8 @@ func RTPDepay(handlerFunc core.HandlerFunc) core.HandlerFunc {
 			// 3.1.8.  Quantization Table header
 			q := packet.Payload[5]
 			if q >= 128 {
-				if len(b) < 132 {
+				// Only two 8-bit quantization tables (128 bytes) are supported.
+				if len(b) < 132 || b[1] != 0 || b[2] != 0 || b[3] != 128 {
 					return
 				}
 				lqt = b[4:68]
@@ -94,6 +98,7 @@ func RTPDepay(handlerFunc core.HandlerFunc) core.HandlerFunc {
 
 		// 3.1.9.  JPEG Payload
 		buf = append(buf, b...)
+		nextOffset = offset + uint32(len(b))
 
 		if !packet.Marker {
 			return

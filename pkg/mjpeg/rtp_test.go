@@ -85,6 +85,54 @@ func TestRTPDepayNewFrame(t *testing.T) {
 	}
 }
 
+func TestRTPDepayFragmentValidation(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		offset    uint32
+		timestamp uint32
+	}{
+		{"missing", 4, 1},
+		{"overlap", 1, 1},
+		{"different_timestamp", 2, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			n := 0
+			depay := RTPDepay(func(*rtp.Packet) { n++ })
+			depay(jpegRTPPacket(0, 1, false, []byte{1, 2}))
+			depay(jpegRTPPacket(tt.offset, tt.timestamp, true, []byte{3}))
+			if n != 0 {
+				t.Fatal("emitted an invalid frame")
+			}
+			depay(jpegRTPPacket(0, 3, true, []byte{4}))
+			if n != 1 {
+				t.Fatal("failed to recover at the next frame")
+			}
+		})
+	}
+}
+
+func TestRTPDepayQuantizationHeader(t *testing.T) {
+	for _, header := range [][]byte{
+		{0, 1, 0, 128}, // unsupported 16-bit precision
+		{0, 0, 0, 0},   // cached tables are not supported
+		{0, 0, 0, 64},  // unsupported table count
+		{0, 0, 1, 0},   // declared length exceeds payload
+	} {
+		n := 0
+		depay := RTPDepay(func(*rtp.Packet) { n++ })
+		packet := jpegRTPPacket(0, 1, true, []byte{1})
+		copy(packet.Payload[8:12], header)
+		depay(packet)
+		if n != 0 {
+			t.Fatal("emitted a frame with unsupported quantization tables")
+		}
+		depay(jpegRTPPacket(0, 2, true, []byte{2}))
+		if n != 1 {
+			t.Fatal("failed to recover at the next frame")
+		}
+	}
+}
+
 func makeJPEG(t *testing.T, w, h int) []byte {
 	t.Helper()
 
