@@ -39,7 +39,9 @@ type fakeRTP struct {
 	data    []byte
 }
 
-// fakeCamera - RTSP server that records the methods of each session
+// fakeCamera - RTSP server that records the methods of each session.
+// A SETUP in a session that is already playing is refused (and not recorded)
+// unless lateSetup is set. It is counted in lateSetups.
 type fakeCamera struct {
 	ln       net.Listener
 	mu       sync.Mutex
@@ -48,15 +50,35 @@ type fakeCamera struct {
 	rtp      chan fakeRTP // backchannel RTP received by the camera
 
 	rejectSetup int // session index that fails on SETUP, -1 for none
+
+	// dahua models a Dahua doorbell: the first backchannel DESCRIBE holds the
+	// speaker until its session ends (others get 404), and a second PLAY
+	// fails (500) and silences the speaker.
+	dahua bool
+	// lateSetup accepts SETUP in a playing session, like a Dahua doorbell.
+	lateSetup bool
+	// stray answers the first SETUP in a playing session after a response
+	// that nobody asked for, like the answer to a keepalive request.
+	stray bool
+
+	holder     int // session that holds the speaker, for dahua
+	lateSetups int
 }
 
 func newFakeCamera(t *testing.T, rejectSetup int) *fakeCamera {
+	return startFakeCamera(t, &fakeCamera{rejectSetup: rejectSetup})
+}
+
+func startFakeCamera(t *testing.T, cam *fakeCamera) *fakeCamera {
 	ln, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cam := &fakeCamera{ln: ln, played: make(chan int, 10), rtp: make(chan fakeRTP, 10), rejectSetup: rejectSetup}
+	cam.ln = ln
+	cam.played = make(chan int, 10)
+	cam.rtp = make(chan fakeRTP, 10)
+	cam.holder = -1
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -81,7 +103,10 @@ func (cam *fakeCamera) methods(i int) []string {
 
 func (cam *fakeCamera) handle(conn net.Conn, i int) {
 	defer conn.Close()
+	defer cam.release(i)
 	r := bufio.NewReader(conn)
+
+	var plays int // PLAY requests in this session
 
 	for {
 		b, err := r.Peek(1)
@@ -98,7 +123,10 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 			if _, err = io.ReadFull(r, data); err != nil {
 				return
 			}
-			cam.rtp <- fakeRTP{session: i, channel: header[1], data: data}
+			// the speaker is silent after a failed second PLAY
+			if !cam.dahua || plays < 2 {
+				cam.rtp <- fakeRTP{session: i, channel: header[1], data: data}
+			}
 			continue
 		}
 
@@ -107,15 +135,30 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 			return
 		}
 
+		cseq := req.Header.Get("CSeq")
+		late := req.Method == MethodSetup && plays > 0
+		refused := late && !cam.lateSetup
+
 		cam.mu.Lock()
-		cam.sessions[i] = append(cam.sessions[i], req.Method)
+		if late {
+			cam.lateSetups++
+		}
+		if !refused {
+			cam.sessions[i] = append(cam.sessions[i], req.Method)
+		}
 		cam.mu.Unlock()
 
-		res := "RTSP/1.0 200 OK\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n"
+		res := "RTSP/1.0 200 OK\r\nCSeq: " + cseq + "\r\n"
 		switch {
+		case refused:
+			res = "RTSP/1.0 455 Method Not Valid in This State\r\nCSeq: " + cseq + "\r\n\r\n"
 		case req.Method == MethodSetup && i == cam.rejectSetup:
-			res = "RTSP/1.0 453 Not Enough Bandwidth\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n\r\n"
+			res = "RTSP/1.0 453 Not Enough Bandwidth\r\nCSeq: " + cseq + "\r\n\r\n"
 		case req.Method == MethodDescribe:
+			if cam.dahua && strings.Contains(req.Header.Get("Require"), "backchannel") && !cam.hold(i) {
+				res = "RTSP/1.0 404 Not Found\r\nCSeq: " + cseq + "\r\n\r\n"
+				break
+			}
 			res += "Content-Type: application/sdp\r\nContent-Length: " +
 				strconv.Itoa(len(backchannelSDP)) + "\r\n\r\n" + backchannelSDP
 		case req.Method == MethodSetup:
@@ -125,6 +168,14 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 					strconv.Itoa(fakeBackchannelChannel) + "-" + strconv.Itoa(fakeBackchannelChannel+1)
 			}
 			res += "Session: " + strconv.Itoa(i+1) + ";timeout=60\r\nTransport: " + transport + "\r\n\r\n"
+			if late && cam.stray {
+				res = "RTSP/1.0 200 OK\r\nCSeq: 9999\r\n\r\n" + res
+			}
+		case req.Method == MethodPlay && cam.dahua && plays > 0:
+			res = "RTSP/1.0 500 Internal Server Error\r\nCSeq: " + cseq + "\r\n\r\n"
+		case req.Method == MethodTeardown:
+			cam.release(i)
+			res += "\r\n"
 		default:
 			res += "\r\n"
 		}
@@ -133,8 +184,40 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 		}
 
 		if req.Method == MethodPlay {
+			plays++
 			cam.played <- i
 		}
+	}
+}
+
+func (cam *fakeCamera) lateCount() int {
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	return cam.lateSetups
+}
+
+func (cam *fakeCamera) sessionCount() int {
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	return len(cam.sessions)
+}
+
+// hold gives the speaker to a session, unless another session holds it.
+func (cam *fakeCamera) hold(i int) bool {
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	if cam.holder >= 0 && cam.holder != i {
+		return false
+	}
+	cam.holder = i
+	return true
+}
+
+func (cam *fakeCamera) release(i int) {
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	if cam.holder == i {
+		cam.holder = -1
 	}
 }
 
@@ -230,6 +313,11 @@ func TestBackchannelSeparateSession(t *testing.T) {
 
 	if got := waitPlayed(t, cam); got != 1 {
 		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 1)
+	}
+
+	// the playing session did not need a new SETUP
+	if got := cam.lateCount(); got != 0 {
+		t.Fatalf("cam.lateCount() = %d, want 0", got)
 	}
 
 	// main session is not interrupted
@@ -360,6 +448,11 @@ func TestBackchannelFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// a separate session and the playing session were tried, then reconnect
+	if got := cam.lateCount(); got != 1 {
+		t.Fatalf("cam.lateCount() = %d, want 1", got)
+	}
+
 	// main session is played again after reconnect with video and backchannel
 	if got := waitPlayed(t, cam); got != 2 {
 		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
@@ -438,6 +531,71 @@ func TestBackchannelFallback(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+}
+
+// TestBackchannelPlayingSession - a camera that allows only one backchannel
+// connection (Dahua doorbell) refuses the separate session, but accepts SETUP
+// in the playing session. A second PLAY would silence it, so there is none.
+func TestBackchannelPlayingSession(t *testing.T) {
+	cam := startFakeCamera(t, &fakeCamera{rejectSetup: -1, dahua: true, lateSetup: true, stray: true})
+	defer cam.ln.Close()
+
+	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+	client.Backchannel = true
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
+
+	video, backchannel := client.GetMedias()[0], client.GetMedias()[1]
+	if _, err := client.GetTrack(video, video.Codecs[0]); err != nil {
+		t.Fatal(err)
+	}
+
+	go func() { _ = client.Start() }()
+	defer client.Stop()
+
+	if got := waitPlayed(t, cam); got != 0 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 0)
+	}
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+
+	// The main session is not interrupted and has no second PLAY.
+	want := []string{MethodDescribe, MethodSetup, MethodPlay, MethodSetup}
+	if got := cam.methods(0); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(0) = %v, want %v", got, want)
+	}
+	// The refused session ended after DESCRIBE.
+	if got := cam.methods(1); !slices.Equal(got, []string{MethodDescribe}) {
+		t.Fatalf("cam.methods(1) = %v, want [DESCRIBE]", got)
+	}
+	if got := cam.sessionCount(); got != 2 {
+		t.Fatalf("sessions = %d, want 2", got)
+	}
+	waitBackchannelRTP(t, cam, mic, 0)
+
+	// The next microphone reuses the transport, without a new session.
+	mic.Close()
+	mic2 := core.NewReceiver(mic.Media, mic.Codec)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic2); err != nil {
+		t.Fatal(err)
+	}
+	if got := cam.methods(0); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(0) = %v, want %v", got, want)
+	}
+	if got := cam.sessionCount(); got != 2 {
+		t.Fatalf("sessions = %d, want 2", got)
+	}
+	waitBackchannelRTP(t, cam, mic2, 0)
 }
 
 // Reconnect must not restore transports for detached senders, even if the

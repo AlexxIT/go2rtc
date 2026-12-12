@@ -46,7 +46,8 @@ type Conn struct {
 	playErr     error
 	reader      *bufio.Reader
 	redirects   int
-	sequence    int
+	responses   atomic.Pointer[chan *tcp.Response] // set while doPlaying waits for Handle
+	sequence    atomic.Int32
 	session     string
 	uri         string
 
@@ -242,6 +243,13 @@ func (c *Conn) handleTCPData(reader *bufio.Reader) error {
 			c.Fire(res)
 			// for playing backchannel only after OK response on play
 			c.playOK.Store(true)
+			// hand over the response to a request sent by doPlaying
+			if ch := c.responses.Load(); ch != nil {
+				select {
+				case *ch <- res:
+				default:
+				}
+			}
 			return nil
 
 		case "OPTI", "TEAR", "DESC", "SETU", "PLAY", "PAUS", "RECO", "ANNO", "GET_", "SET_":
@@ -361,10 +369,9 @@ func (c *Conn) WriteRequest(req *tcp.Request) error {
 		req.Header = make(map[string][]string)
 	}
 
-	c.sequence++
 	// important to send case sensitive CSeq
 	// https://github.com/AlexxIT/go2rtc/issues/7
-	req.Header["CSeq"] = []string{strconv.Itoa(c.sequence)}
+	req.Header["CSeq"] = []string{strconv.Itoa(int(c.sequence.Add(1)))}
 
 	c.auth.Write(req)
 

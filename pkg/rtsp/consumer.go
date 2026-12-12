@@ -51,6 +51,19 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 			}
 			c.Fire("RTSP backchannel session failed: " + err.Error())
 
+			// Some cameras allow only one backchannel connection, but accept SETUP
+			// for it in the playing session. They play it without PLAY, and fail
+			// on a second one. UDP needs sockets that Handle has already started with.
+			if c.Transport != "udp" {
+				if channel, err = c.SetupMedia(media); err == nil {
+					configured = true
+				} else {
+					c.Fire("RTSP backchannel setup failed: " + err.Error())
+				}
+			}
+		}
+
+		if !configured && c.state.Load() == StatePlay {
 			// Some cameras require backchannel in the main session.
 			// Reconnect restores previously configured tracks before PLAY.
 			if err = c.Reconnect(); err != nil {
