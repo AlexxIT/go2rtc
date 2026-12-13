@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -549,6 +550,73 @@ func TestBackchannelReconnectClosed(t *testing.T) {
 		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
 	}
 	waitBackchannelRTP(t, cam, mic, 2)
+}
+
+// TestBackchannelSendCounter - two microphones share one RTSP session and send
+// at the same time, so they must count the sent bytes without a data race.
+func TestBackchannelSendCounter(t *testing.T) {
+	cam := newFakeCamera(t, 1)
+	defer cam.ln.Close()
+
+	client, backchannel := playingClient(t, cam)
+	defer client.Stop()
+
+	mics := []*core.Receiver{
+		core.NewReceiver(nil, backchannel.Codecs[0]),
+		core.NewReceiver(nil, backchannel.Codecs[0]),
+	}
+	for _, mic := range mics {
+		if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the camera played the reconnected main session
+	if got := waitPlayed(t, cam); got != 2 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
+	}
+
+	var wire atomic.Int64 // bytes of the interleaved frames that reached the camera
+	go func() {
+		for frame := range cam.rtp {
+			if frame.session == 2 && frame.channel == fakeBackchannelChannel {
+				wire.Add(int64(4 + len(frame.data)))
+			}
+		}
+	}()
+
+	var wg sync.WaitGroup
+	for _, mic := range mics {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for seq := range uint16(300) {
+				mic.WriteRTP(&rtp.Packet{
+					Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(seq) * 160},
+					Payload: make([]byte, 160),
+				})
+				time.Sleep(time.Millisecond)
+			}
+		}()
+	}
+	wg.Wait()
+
+	// wait until the camera has received everything, and the counter caught up
+	var last int64
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		time.Sleep(100 * time.Millisecond)
+		got := wire.Load()
+		client.writeMu.Lock()
+		sent := client.Send
+		client.writeMu.Unlock()
+		if got > 0 && got == last && int64(sent) == got {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("Send = %d, the camera received %d", sent, got)
+		}
+		last = got
+	}
 }
 
 // playingClient starts the video of the camera and returns its backchannel media.
