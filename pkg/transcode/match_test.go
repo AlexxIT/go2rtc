@@ -387,3 +387,48 @@ func TestMatchAACConcrete(t *testing.T) {
 		})
 	}
 }
+
+func TestAACCopyWithoutFMTP(t *testing.T) {
+	lc := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 24000, 1, false))
+	eld := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACELD, 24000, 1, false))
+	unknown := &core.Codec{Name: core.CodecAAC, ClockRate: 24000, PayloadType: 96}
+	dst := &core.Codec{Name: core.CodecAAC, ClockRate: 24000, PayloadType: 97}
+
+	for _, tt := range []struct {
+		src  *core.Codec
+		want bool
+	}{
+		{lc, true},
+		{eld, false},
+		{unknown, true}, // preserve legacy copy when neither endpoint has FMTP
+	} {
+		if CanCopy(dst, tt.src) != tt.want || SameFormat(dst, tt.src) != tt.want {
+			t.Fatalf("unexpected copy compatibility for %s (%s)", tt.src, tt.src.FmtpLine)
+		}
+
+		a := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
+		b := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{dst}, AllowTranscode: true}
+		var wantSrc, wantDst *core.Codec
+		if tt.want {
+			wantSrc, wantDst = tt.src, dst
+		}
+		if x, y := MatchMedia(a, b); x != wantSrc || y != wantDst {
+			t.Fatalf("unexpected forward match for %s (%s)", tt.src, tt.src.FmtpLine)
+		}
+		if x, y := MatchMedia(b, a); x != wantDst || y != wantSrc {
+			t.Fatalf("unexpected reverse match for %s (%s)", tt.src, tt.src.FmtpLine)
+		}
+		if MatchCodec(b, tt.src) != wantDst {
+			t.Fatalf("unexpected reconnect match for %s (%s)", tt.src, tt.src.FmtpLine)
+		}
+	}
+
+	// MP4/MSE may still request AAC of any profile.
+	if !CanCopy(&core.Codec{Name: core.CodecAAC}, eld) ||
+		!CanCopy(&core.Codec{Name: core.CodecAAC, ClockRate: 24000, PayloadType: core.PayloadTypeRAW}, eld) {
+		t.Fatal("AAC capability must preserve native passthrough")
+	}
+	if !CanCopy(eld.Clone(), eld) {
+		t.Fatal("explicitly matching ELD must pass through")
+	}
+}

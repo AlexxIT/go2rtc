@@ -9,12 +9,19 @@ import (
 )
 
 // SameConfig compares the AAC configuration of codecs with matching sample
-// rates and channel counts. An empty destination FMTP is a format filter.
+// rates and channel counts. Missing FMTP on concrete RTP output assumes AAC-LC
+// when the source configuration is known.
 func SameConfig(dst, src *core.Codec) bool {
 	// Preserve passthrough for identical configurations, including profiles
 	// that the native codec does not support.
-	if dst.FmtpLine == "" || dst.FmtpLine == src.FmtpLine {
+	if dst.FmtpLine == src.FmtpLine {
 		return true
+	}
+
+	// A raw output or an unspecified rate is a format filter. A concrete
+	// RTP destination without FMTP assumes AAC-LC/AAC-hbr, as the encoder does.
+	if dst.FmtpLine == "" {
+		return !dst.IsRTP() || dst.ClockRate == 0 || LCConfig(src) != nil
 	}
 
 	// Supported LC configurations may use different ASC representations or
