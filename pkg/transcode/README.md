@@ -104,8 +104,8 @@ Only an audio destination (`sendonly` media) with `AllowTranscode` enabled can r
 
 `MatchCodec` uses the same priorities when a source codec is already selected, for example when restoring an RTSP backchannel after reconnect.
 
-See [audio_test.go](audio_test.go) for codec negotiation and priority tests. The conversion uses [pkg/pcm](../pcm) for sample processing, [pkg/g722](../g722) for G.722, [pkg/aac](../aac) for AAC-LC encoding and decoding and [pkg/flac](../flac) for verbatim FLAC encoding.
+See [match_test.go](match_test.go) for codec negotiation and priority tests. The conversion uses [pkg/pcm](../pcm) for sample processing, [pkg/g722](../g722) for G.722, [pkg/aac](../aac) for AAC-LC encoding and decoding and [pkg/flac](../flac) for verbatim FLAC encoding.
 
 ## Pipeline
 
-`decoder.go` decodes all input codecs to interleaved `[]int16`, `filter.go` converts channels and sample rate, and `encoder.go` encodes all output codecs. Each encoder emits zero or more payloads, allowing AAC to buffer complete frames. `bytes.go` connects those stages; `handlers.go` handles RTP depacketization, sequence numbers and timestamps. G.722 passthrough and direct PCM/G.711 to FLAC bypass unnecessary sample processing.
+`decoder.go` decodes all input codecs to interleaved `[]int16`, `filter.go` converts channels and sample rate, and `encoder.go` encodes all output codecs. Each encoder emits zero or more payloads, allowing AAC to buffer complete frames. `converter.go` connects those stages; `handlers.go` handles RTP depacketization, sequence numbers and timestamps. G.722 passthrough and direct PCM/G.711 to FLAC bypass unnecessary sample processing.
