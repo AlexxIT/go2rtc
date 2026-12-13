@@ -71,10 +71,9 @@ func TestOutputCodec(t *testing.T) {
 		t.Fatal("concrete conversion must keep the negotiated codec")
 	}
 
-	// Automatic FLAC retains the existing stereo workaround without
-	// changing the advertised capability or the source codec.
+	// Automatic FLAC preserves stereo without modifying advertised codecs.
 	request := &core.Codec{Name: core.CodecFLAC}
-	want := core.Codec{Name: core.CodecFLAC, ClockRate: 96000, Channels: 1, PayloadType: core.PayloadTypeRAW}
+	want := core.Codec{Name: core.CodecFLAC, ClockRate: 48000, Channels: 2, PayloadType: core.PayloadTypeRAW}
 	if got := outputCodec(request, src); got == nil || *got != want {
 		t.Fatalf("unexpected FLAC output: %v", got)
 	}
@@ -84,7 +83,7 @@ func TestOutputCodec(t *testing.T) {
 
 	for _, invalid := range []*core.Codec{
 		{Name: core.CodecFLAC, ClockRate: 96000}, // concrete FLAC is copy-only
-		{Name: core.CodecFLAC, Channels: 2},      // encoder produces mono
+		{Name: core.CodecFLAC, Channels: 1},      // input is stereo
 		{Name: core.CodecPCM, ClockRate: 96001, Channels: 2},
 	} {
 		if got := outputCodec(invalid, src); got != nil {

@@ -1,4 +1,4 @@
-// Package flac implements verbatim 16-bit mono FLAC encoding.
+// Package flac implements verbatim 16-bit mono and stereo FLAC encoding.
 package flac
 
 import (
@@ -12,7 +12,7 @@ import (
 	"github.com/sigurn/crc8"
 )
 
-func Header(magic bool, sampleRate uint32) []byte {
+func Header(magic bool, sampleRate uint32, channels uint16) []byte {
 	b := make([]byte, 42)
 
 	if magic {
@@ -34,7 +34,7 @@ func Header(magic bool, sampleRate uint32) []byte {
 
 	b[18] = byte(sampleRate >> 12)
 	b[19] = byte(sampleRate >> 4)
-	b[20] = byte(sampleRate << 4) // [18..20] info.SampleRate=8000 (20 bit), info.NChannels=1-1 (3 bit)
+	b[20] = byte(sampleRate<<4) | byte(max(channels, 1)-1)<<1 // sample rate (20 bit), channels-1 (3 bit)
 
 	b[21] = 0xF0 // [21..25] info.BitsPerSample=16-1 (5 bit), info.NSamples (36 bit)
 
@@ -76,11 +76,15 @@ func rateCode(clockRate uint32) byte {
 	}
 }
 
-func Encoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.HandlerFunc {
-	// The input must be linear PCM or G.711.
-	if pcm.BytesPerSample(&core.Codec{Name: codecName}) == 0 {
+func Encoder(codecName string, clockRate uint32, channels uint8, handler core.HandlerFunc) core.HandlerFunc {
+	// The input must be interleaved mono or stereo linear PCM or G.711.
+	width := pcm.BytesPerSample(&core.Codec{Name: codecName})
+	if width == 0 || channels > 2 {
 		return nil
 	}
+
+	channels = max(channels, 1)
+	frameSize := width * int(channels)
 
 	sr := rateCode(clockRate)
 	if sr == 0 {
@@ -95,14 +99,10 @@ func Encoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.
 	var sampleNumber uint64
 
 	return func(packet *rtp.Packet) {
-		samples := len(packet.Payload)
-
-		if codecName == core.CodecPCM || codecName == core.CodecPCML {
-			if samples%2 != 0 {
-				return // Incomplete PCM sample.
-			}
-			samples /= 2
+		if len(packet.Payload)%frameSize != 0 {
+			return // Incomplete audio frame.
 		}
+		samples := len(packet.Payload) / frameSize
 
 		// TODO: Add support for samples > 32768
 		if samples == 0 || samples > 32768 {
@@ -110,13 +110,13 @@ func Encoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.
 		}
 
 		// https://xiph.org/flac/format.html#frame_header
-		buf := make([]byte, samples*2+30)
+		buf := make([]byte, samples*int(channels)*2+30)
 
 		// 1. Frame header
 		buf[0] = 0xFF
-		buf[1] = 0xF9      // [0..1] syncCode=0xFFF8 - reserved (15 bit), blockStrategy=1 - variable-blocksize (1 bit)
-		buf[2] = 0x70 | sr // blockSizeType=7 (4 bit), sampleRate=4 - 8000 (4 bit)
-		buf[3] = 0x08      // channels=1-1 (4 bit), sampleSize=4 - 16 (3 bit), reserved=0 (1 bit)
+		buf[1] = 0xF9                   // [0..1] syncCode=0xFFF8 - reserved (15 bit), blockStrategy=1 - variable-blocksize (1 bit)
+		buf[2] = 0x70 | sr              // blockSizeType=7 (4 bit), sampleRate=4 - 8000 (4 bit)
+		buf[3] = (channels-1)<<4 | 0x08 // independent channels, 16-bit samples
 
 		n := 4 + writeNumber(buf[4:], sampleNumber)
 		sampleNumber += uint64(samples)
@@ -128,39 +128,40 @@ func Encoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.
 		buf[n] = crc8.Checksum(buf[:n], table8)
 		n += 1
 
-		// 2. Subframe header
-		buf[n] = 0x02 // padding=0 (1 bit), subframeType=1 - verbatim (6 bit), wastedFlag=0 (1 bit)
-		n += 1
+		// FLAC stores one verbatim subframe per channel, not interleaved PCM.
+		for ch := 0; ch < int(channels); ch++ {
+			buf[n] = 0x02 // verbatim subframe, no wasted bits
+			n++
 
-		// 3. Subframe
-		switch codecName {
-		case core.CodecPCMA:
-			for _, b := range packet.Payload {
-				s16 := pcm.PCMAtoPCM(b)
-				buf[n] = byte(s16 >> 8)
-				buf[n+1] = byte(s16)
-				n += 2
-			}
-		case core.CodecPCMU:
-			for _, b := range packet.Payload {
-				s16 := pcm.PCMUtoPCM(b)
-				buf[n] = byte(s16 >> 8)
-				buf[n+1] = byte(s16)
-				n += 2
-			}
-		case core.CodecPCM:
-			n += copy(buf[n:], packet.Payload)
-		case core.CodecPCML:
-			// reverse endian from little to big
-			size := len(packet.Payload)
-			for i := 0; i < size; i += 2 {
-				buf[n] = packet.Payload[i+1]
-				buf[n+1] = packet.Payload[i]
-				n += 2
+			switch codecName {
+			case core.CodecPCMA:
+				for i := ch; i < len(packet.Payload); i += frameSize {
+					binary.BigEndian.PutUint16(buf[n:], uint16(pcm.PCMAtoPCM(packet.Payload[i])))
+					n += 2
+				}
+			case core.CodecPCMU:
+				for i := ch; i < len(packet.Payload); i += frameSize {
+					binary.BigEndian.PutUint16(buf[n:], uint16(pcm.PCMUtoPCM(packet.Payload[i])))
+					n += 2
+				}
+			case core.CodecPCM:
+				if channels == 1 {
+					n += copy(buf[n:], packet.Payload)
+					break
+				}
+				for i := ch * 2; i < len(packet.Payload); i += frameSize {
+					buf[n], buf[n+1] = packet.Payload[i], packet.Payload[i+1]
+					n += 2
+				}
+			case core.CodecPCML:
+				for i := ch * 2; i < len(packet.Payload); i += frameSize {
+					buf[n], buf[n+1] = packet.Payload[i+1], packet.Payload[i]
+					n += 2
+				}
 			}
 		}
 
-		// 4. Frame footer
+		// Frame footer
 		crc := crc16.Checksum(buf[:n], table16)
 		binary.BigEndian.PutUint16(buf[n:], crc)
 		n += 2

@@ -151,7 +151,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 			}
 		case core.CodecOpus, core.CodecMP3: // no changes
 		case core.CodecG722, core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
-			// Resolve the actual FLAC output format, including the stereo workaround.
+			// Resolve the actual FLAC output format.
 			flac := transcode.FLACCodec(track.Codec)
 			// Explicit PCM filters can bypass the transcoding capability check.
 			if flac == nil {
@@ -161,7 +161,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 			// FLAC output parameters, so both the sender and muxer describe
 			// the encoded audio rather than the original PCM format.
 			*codec = *flac
-			handler.Handler = transcode.FLACEncoder(track.Codec.Name, codec.ClockRate, handler.Handler)
+			handler.Handler = transcode.FLACEncoder(codec, track.Codec, handler.Handler)
 
 		default:
 			handler.Handler = nil

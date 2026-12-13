@@ -48,7 +48,7 @@ PCM, G.711 and G.722 can be converted in either direction, including changes in 
 
 G.722 uses an 8 kHz RTP clock with 16 kHz audio samples. Matching uses the actual sample rate, not the RTP clock rate, when ranking conversions.
 
-An unspecified FLAC sample rate requests the built-in FLAC encoder. The output format is derived from the source. G.722 is decoded to 16 kHz PCM before FLAC encoding. The FLAC encoder supports a fixed set of sample rates; its existing stereo workaround writes interleaved samples as mono at twice the input rate. Native FLAC is not decoded by this package.
+An unspecified FLAC sample rate requests the built-in FLAC encoder. The output format is derived from the source. G.722 is decoded to 16 kHz PCM before FLAC encoding. The verbatim FLAC encoder supports 8000, 16000, 22050, 24000, 32000, 44100, 48000 and 96000 Hz, preserving mono or stereo without changing the sample rate. Native FLAC is not decoded by this package.
 
 AAC, Opus and other unsupported codecs can be copied when compatible, but cannot be transcoded by this package. Use FFmpeg for those conversions.
 

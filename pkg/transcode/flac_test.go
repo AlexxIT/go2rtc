@@ -19,9 +19,10 @@ func TestFLACCodec(t *testing.T) {
 		{core.CodecPCMU, 16000, 1, 16000},
 		{core.CodecPCM, 22050, 1, 22050},
 		{core.CodecPCML, 44100, 1, 44100},
-		{core.CodecPCML, 48000, 2, 96000}, // legacy stereo workaround
+		{core.CodecPCML, 48000, 2, 48000},
+		{core.CodecPCML, 96000, 2, 96000},
 		{core.CodecPCM, 96000, 1, 96000},
-		{core.CodecPCML, 44100, 2, 0}, // 88200 is not supported by the encoder
+		{core.CodecPCML, 44100, 2, 44100},
 		{core.CodecPCM, 48000, 3, 0},
 		{core.CodecPCM, 0, 1, 0},
 		{core.CodecPCM, 12345, 1, 0},
@@ -36,11 +37,11 @@ func TestFLACCodec(t *testing.T) {
 			}
 			continue
 		}
-		if dst == nil || dst.Name != core.CodecFLAC || dst.ClockRate != tt.want || dst.Channels != 1 || dst.IsRTP() {
+		if dst == nil || dst.Name != core.CodecFLAC || dst.ClockRate != tt.want || dst.Channels != max(tt.channels, 1) || dst.IsRTP() {
 			t.Fatalf("%v: unexpected output %v", src, dst)
 		}
 		// Every format accepted during negotiation must have a working encoder.
-		if FLACEncoder(src.Name, dst.ClockRate, func(*rtp.Packet) {}) == nil {
+		if FLACEncoder(dst, src, func(*rtp.Packet) {}) == nil {
 			t.Fatalf("%v: no encoder for %v", src, dst)
 		}
 	}
@@ -52,11 +53,11 @@ func TestG722FLAC(t *testing.T) {
 	if dst == nil || dst.ClockRate != 16000 || dst.Channels != 1 {
 		t.Fatalf("unexpected FLAC codec: %v", dst)
 	}
-	if FLACEncoder(src.Name, 0, func(*rtp.Packet) {}) != nil {
+	if FLACEncoder(&core.Codec{Name: core.CodecFLAC}, src, func(*rtp.Packet) {}) != nil {
 		t.Fatal("invalid FLAC rate accepted")
 	}
 	var frames int
-	h := FLACEncoder(src.Name, dst.ClockRate, func(p *rtp.Packet) {
+	h := FLACEncoder(dst, src, func(p *rtp.Packet) {
 		if flac.FrameSamples(p.Payload) != 320 || p.Timestamp != uint32(frames*320) {
 			t.Fatalf("frame %d: samples=%d ts=%d", frames, flac.FrameSamples(p.Payload), p.Timestamp)
 		}
