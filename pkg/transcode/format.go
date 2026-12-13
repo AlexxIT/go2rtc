@@ -52,42 +52,34 @@ func validCommonFormat(codec *core.Codec) bool {
 // OutputCodec resolves a requested conversion to a concrete output format.
 // Copy-compatible codecs do not require this function.
 func OutputCodec(dst, src *core.Codec) *core.Codec {
-	if dst == nil {
+	if dst == nil || src == nil {
 		return nil
 	}
 
-	// A concrete destination already describes the negotiated output.
-	if dst.ClockRate != 0 {
-		if CanTranscode(dst, src) {
-			return dst
+	out := dst
+	if dst.ClockRate == 0 {
+		// Automatic output inherits the actual sample rate, not the RTP clock.
+		rate, channels := src.SampleRate(), max(src.Channels, 1)
+		switch dst.Name {
+		case core.CodecFLAC:
+			out = &core.Codec{
+				Name:        core.CodecFLAC,
+				ClockRate:   rate,
+				Channels:    channels,
+				PayloadType: core.PayloadTypeRAW,
+			}
+		case core.CodecAAC:
+			out = aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, rate, channels, false))
+		default:
+			return nil
 		}
-		return nil
-	}
 
-	if !canDecode(src) {
-		return nil
-	}
-
-	// A rate-less AAC or FLAC capability inherits the source audio format.
-	// Use the sample rate rather than the RTP clock (notably for G.722).
-	rate, channels := src.SampleRate(), max(src.Channels, 1)
-	var out *core.Codec
-	switch dst.Name {
-	case core.CodecFLAC:
-		out = &core.Codec{
-			Name:        core.CodecFLAC,
-			ClockRate:   rate,
-			Channels:    channels,
-			PayloadType: core.PayloadTypeRAW,
+		if !out.Match(dst) {
+			return nil
 		}
-	case core.CodecAAC:
-		out = aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, rate, channels, false))
-	default:
-		return nil
 	}
 
-	// Respect any requested channel count and reject unsupported formats.
-	if out.Match(dst) && canEncode(out) {
+	if CanTranscode(out, src) {
 		return out
 	}
 	return nil

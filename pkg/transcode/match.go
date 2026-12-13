@@ -10,20 +10,18 @@ import (
 // argument order, regardless of which side is the destination.
 // Only a sendonly audio media may opt in to conversion.
 func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
-	// Leave video and other non-audio negotiation unchanged.
-	if a.Kind != core.KindAudio || b.Kind != core.KindAudio {
-		return a.MatchMedia(b)
+	if a.Kind == core.KindAudio && b.Kind == core.KindAudio {
+		switch {
+		case a.Direction == core.DirectionSendonly &&
+			b.Direction == core.DirectionRecvonly && a.AllowTranscode:
+			return matchCodecs(a.Codecs, b.Codecs, true)
+		case a.Direction == core.DirectionRecvonly &&
+			b.Direction == core.DirectionSendonly && b.AllowTranscode:
+			return matchCodecs(a.Codecs, b.Codecs, false)
+		}
 	}
 
-	// Stream negotiation may start from either side. Identify the
-	// destination before checking whether it supports conversion.
-	reverse := a.Direction == core.DirectionSendonly && b.Direction == core.DirectionRecvonly && a.AllowTranscode
-	forward := a.Direction == core.DirectionRecvonly && b.Direction == core.DirectionSendonly && b.AllowTranscode
-	if !reverse && !forward {
-		return a.MatchMedia(b)
-	}
-
-	return matchCodecs(a.Codecs, b.Codecs, reverse)
+	return a.MatchMedia(b)
 }
 
 // Keep the original argument order for wildcard matches and equal scores.
@@ -40,7 +38,7 @@ func matchCodecs(a, b []*core.Codec, reverse bool) (*core.Codec, *core.Codec) {
 			}
 
 			score := matchScore(dst, src, ac.Match(bc))
-			if score == scoreCopy {
+			if score == scorePassthrough {
 				return ac, bc
 			}
 
@@ -84,7 +82,7 @@ func canCopy(dst, src *core.Codec, same bool) bool {
 
 const (
 	scoreIncompatible = 0
-	scoreCopy         = 1 << 30 // wildcard or copy-only match
+	scorePassthrough  = 1 << 30 // wildcard or copy-only match
 )
 
 // matchScore ranks compatible formats by preserved sample rate, then by
@@ -96,7 +94,7 @@ func matchScore(dst, src *core.Codec, same bool) int {
 		// Preserve passthrough for wildcard requests and codecs
 		// that are not supported by the native transcoder.
 		if src.ClockRate == 0 || dst.ClockRate == 0 || !canDecode(src) {
-			return scoreCopy
+			return scorePassthrough
 		}
 	} else {
 		dst = OutputCodec(dst, src)
