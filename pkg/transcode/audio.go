@@ -61,25 +61,37 @@ const (
 	scoreCopy         = 13
 )
 
-// matchScore ranks a pair of audio codecs: zero means incompatible,
-// scoreCopy means no conversion, and intermediate scores rank conversions.
-// The legacy match is evaluated in the original argument order to preserve
-// the asymmetric wildcard rules of core.Codec.Match.
-func matchScore(dst, src *core.Codec, same bool) int {
-	// Concrete audio formats use zero channels for mono, not a wildcard.
-	// AAC also needs a compatible configuration. Keep legacy matching for
-	// capability queries with unknown rates.
+// CanCopy reports whether the source matches the requested output format
+// without reencoding. An unspecified output rate acts as a capability.
+func CanCopy(dst, src *core.Codec) bool {
+	if dst == nil || src == nil {
+		return false
+	}
+	return canCopy(dst, src, src.Match(dst))
+}
+
+// Keep the original argument order of Codec.Match during media negotiation
+// because capability queries (including backchannel probes) are asymmetric.
+func canCopy(dst, src *core.Codec, same bool) bool {
+	// Concrete formats must match the sample rate and channel count.
+	// AAC also needs a compatible configuration.
 	if (pcm.BytesPerRTPTick(dst) != 0 || dst.Name == core.CodecAAC) && dst.ClockRate != 0 && src.ClockRate != 0 {
-		same = SameFormat(dst, src)
+		return SameFormat(dst, src)
 	}
 
 	// AAC output capabilities may be matched in either argument order.
 	if dst.Name == core.CodecAAC && dst.ClockRate == 0 && src.Match(dst) {
-		return scoreCopy
+		return true
 	}
 
 	// An unspecified FLAC format requests encoding, not native FLAC copy.
-	if same && !(dst.Name == core.CodecFLAC && dst.ClockRate == 0) {
+	return same && !(dst.Name == core.CodecFLAC && dst.ClockRate == 0)
+}
+
+// matchScore ranks a pair of audio codecs: zero means incompatible,
+// scoreCopy means no conversion, and intermediate scores rank conversions.
+func matchScore(dst, src *core.Codec, same bool) int {
+	if canCopy(dst, src, same) {
 		return scoreCopy
 	}
 

@@ -325,6 +325,10 @@ func TestMatchAACConcrete(t *testing.T) {
 			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
 			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{tt.dst}, AllowTranscode: true}
 
+			if CanCopy(tt.dst, tt.src) != tt.wantCopy {
+				t.Fatal("unexpected copy compatibility")
+			}
+
 			for _, same := range []bool{tt.src.Match(tt.dst), tt.dst.Match(tt.src)} {
 				score := matchScore(tt.dst, tt.src, same)
 				if (score == scoreCopy) != tt.wantCopy || (score != scoreIncompatible) != tt.wantMatch {

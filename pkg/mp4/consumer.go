@@ -149,7 +149,8 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 			dst = src
 		}
 
-		// Legacy PCM filters select the input, but MP4 stores FLAC.
+		// MP4 uses FLAC to carry PCM, G.711 and G.722 audio.
+		// Preserve the source sample rate and channel count.
 		switch dst.Name {
 		case core.CodecG722, core.CodecPCM, core.CodecPCML, core.CodecPCMA, core.CodecPCMU:
 			dst = &core.Codec{Name: core.CodecFLAC}
@@ -157,11 +158,7 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 
 		// Copy supported audio codecs without reencoding. AAC needs raw
 		// access units in MP4, so remove RTP packetization if necessary.
-		copyCodec := src.Match(dst)
-		if dst.Name == core.CodecAAC && dst.ClockRate != 0 {
-			copyCodec = transcode.SameFormat(dst, src)
-		}
-		if copyCodec {
+		if transcode.CanCopy(dst, src) {
 			switch src.Name {
 			case core.CodecAAC:
 				if src.IsRTP() {
