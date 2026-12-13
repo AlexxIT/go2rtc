@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/flac"
 	"github.com/pion/rtp"
 )
 
@@ -14,7 +14,7 @@ func TestMuxerFLACDuration(t *testing.T) {
 	m.AddTrack(&core.Codec{Name: core.CodecFLAC, ClockRate: rate, Channels: 1})
 
 	var want uint64
-	h := pcm.FLACEncoder(core.CodecPCMA, rate, func(p *rtp.Packet) {
+	h := flac.Encoder(core.CodecPCMA, rate, func(p *rtp.Packet) {
 		m.GetPayload(0, p)
 		if got := m.dts[0]; got != want {
 			t.Fatalf("DTS: got %d, want %d", got, want)

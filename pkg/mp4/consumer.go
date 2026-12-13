@@ -9,7 +9,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -152,7 +152,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 		case core.CodecOpus, core.CodecMP3: // no changes
 		case core.CodecG722, core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
 			// Resolve the actual FLAC output format, including the stereo workaround.
-			flac := pcm.FLACCodec(track.Codec)
+			flac := transcode.FLACCodec(track.Codec)
 			// Explicit PCM filters can bypass the transcoding capability check.
 			if flac == nil {
 				return errors.New("mp4: unsupported FLAC conversion")
@@ -161,7 +161,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 			// FLAC output parameters, so both the sender and muxer describe
 			// the encoded audio rather than the original PCM format.
 			*codec = *flac
-			handler.Handler = pcm.FLACEncoder(track.Codec.Name, codec.ClockRate, handler.Handler)
+			handler.Handler = transcode.FLACEncoder(track.Codec.Name, codec.ClockRate, handler.Handler)
 
 		default:
 			handler.Handler = nil

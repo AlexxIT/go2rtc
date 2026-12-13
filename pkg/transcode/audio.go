@@ -66,7 +66,7 @@ func matchScore(dst, src *core.Codec, same bool) int {
 	if dst.Name == core.CodecFLAC && dstRate == 0 {
 		// An unspecified FLAC format requests the verbatim encoder, not
 		// native FLAC input. Rank the actual output format.
-		srcFlac := pcm.FLACCodec(src)
+		srcFlac := FLACCodec(src)
 		if srcFlac == nil || !srcFlac.Match(dst) {
 			return scoreIncompatible
 		}

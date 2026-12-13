@@ -2,7 +2,7 @@ package iso
 
 import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/flac"
 )
 
 func (m *Movie) WriteVideo(codec string, width, height uint16, conf []byte) {
@@ -87,7 +87,7 @@ func (m *Movie) WriteAudio(codec string, channels uint16, sampleRate uint32, con
 		m.WriteEsdsMP3()
 	case core.CodecFLAC:
 		m.StartAtom("dfLa")
-		m.Write(pcm.FLACHeader(false, sampleRate))
+		m.Write(flac.Header(false, sampleRate))
 		m.EndAtom()
 	case core.CodecOpus:
 		m.WriteOpus(channels, sampleRate)

@@ -1,0 +1,71 @@
+package transcode
+
+import (
+	"testing"
+
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/flac"
+	"github.com/pion/rtp"
+)
+
+func TestFLACCodec(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		rate     uint32
+		channels uint8
+		want     uint32
+	}{
+		{core.CodecPCMA, 8000, 0, 8000},
+		{core.CodecPCMU, 16000, 1, 16000},
+		{core.CodecPCM, 22050, 1, 22050},
+		{core.CodecPCML, 44100, 1, 44100},
+		{core.CodecPCML, 48000, 2, 96000}, // legacy stereo workaround
+		{core.CodecPCM, 96000, 1, 96000},
+		{core.CodecPCML, 44100, 2, 0}, // 88200 is not supported by the encoder
+		{core.CodecPCM, 48000, 3, 0},
+		{core.CodecPCM, 0, 1, 0},
+		{core.CodecPCM, 12345, 1, 0},
+		{core.CodecOpus, 48000, 1, 0},
+		{core.CodecFLAC, 48000, 1, 0},
+	} {
+		src := &core.Codec{Name: tt.name, ClockRate: tt.rate, Channels: tt.channels}
+		dst := FLACCodec(src)
+		if tt.want == 0 {
+			if dst != nil {
+				t.Fatalf("%v: unexpected output %v", src, dst)
+			}
+			continue
+		}
+		if dst == nil || dst.Name != core.CodecFLAC || dst.ClockRate != tt.want || dst.Channels != 1 || dst.IsRTP() {
+			t.Fatalf("%v: unexpected output %v", src, dst)
+		}
+		// Every format accepted during negotiation must have a working encoder.
+		if FLACEncoder(src.Name, dst.ClockRate, func(*rtp.Packet) {}) == nil {
+			t.Fatalf("%v: no encoder for %v", src, dst)
+		}
+	}
+}
+
+func TestG722FLAC(t *testing.T) {
+	src := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+	dst := FLACCodec(src)
+	if dst == nil || dst.ClockRate != 16000 || dst.Channels != 1 {
+		t.Fatalf("unexpected FLAC codec: %v", dst)
+	}
+	if FLACEncoder(src.Name, 0, func(*rtp.Packet) {}) != nil {
+		t.Fatal("invalid FLAC rate accepted")
+	}
+	var frames int
+	h := FLACEncoder(src.Name, dst.ClockRate, func(p *rtp.Packet) {
+		if flac.FrameSamples(p.Payload) != 320 || p.Timestamp != uint32(frames*320) {
+			t.Fatalf("frame %d: samples=%d ts=%d", frames, flac.FrameSamples(p.Payload), p.Timestamp)
+		}
+		frames++
+	})
+	for range 3500 {
+		h(&rtp.Packet{Payload: make([]byte, 160)})
+	}
+	if frames != 3500 {
+		t.Fatalf("frames: %d", frames)
+	}
+}

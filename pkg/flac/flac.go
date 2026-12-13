@@ -1,20 +1,18 @@
-// Package pcm - support raw (verbatim) PCM 16 bit in the FLAC container:
-// - only 1 channel
-// - only 16 bit per sample
-// - only 8000, 16000, 24000, 48000 sample rate
-package pcm
+// Package flac implements verbatim 16-bit mono FLAC encoding.
+package flac
 
 import (
 	"encoding/binary"
 	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 	"github.com/sigurn/crc16"
 	"github.com/sigurn/crc8"
 )
 
-func FLACHeader(magic bool, sampleRate uint32) []byte {
+func Header(magic bool, sampleRate uint32) []byte {
 	b := make([]byte, 42)
 
 	if magic {
@@ -49,38 +47,13 @@ var table8 *crc8.Table
 var table16 *crc16.Table
 var once sync.Once
 
-// FLACCodec describes the output of the verbatim encoder without creating it.
-// Keep the existing stereo workaround: interleaved samples are written as
-// mono at twice the input rate. True stereo requires a different encoder.
-func FLACCodec(src *core.Codec) *core.Codec {
-	if src == nil {
-		return nil
-	}
-
-	if src.Name == core.CodecG722 {
-		if !CanTranscode(src, src) {
-			return nil
-		}
-		return &core.Codec{Name: core.CodecFLAC, ClockRate: 16000, Channels: 1, PayloadType: core.PayloadTypeRAW}
-	}
-
-	if BytesPerSample(src) == 0 || src.Channels > 2 || src.ClockRate > 96000 {
-		return nil
-	}
-
-	rate := src.ClockRate
-	if src.Channels == 2 {
-		rate *= 2
-	}
-	if flacRateCode(rate) == 0 {
-		return nil
-	}
-
-	return &core.Codec{Name: core.CodecFLAC, ClockRate: rate, Channels: 1, PayloadType: core.PayloadTypeRAW}
+// SupportsRate reports whether the encoder supports the sample rate.
+func SupportsRate(clockRate uint32) bool {
+	return rateCode(clockRate) != 0
 }
 
 // Share the supported sample rates between negotiation and frame encoding.
-func flacRateCode(clockRate uint32) byte {
+func rateCode(clockRate uint32) byte {
 	switch clockRate {
 	case 8000:
 		return 0b0100
@@ -103,18 +76,15 @@ func flacRateCode(clockRate uint32) byte {
 	}
 }
 
-func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.HandlerFunc {
-	sr := flacRateCode(clockRate)
-	if sr == 0 {
+func Encoder(codecName string, clockRate uint32, handler core.HandlerFunc) core.HandlerFunc {
+	// The input must be linear PCM or G.711.
+	if pcm.BytesPerSample(&core.Codec{Name: codecName}) == 0 {
 		return nil
 	}
 
-	if codecName == core.CodecG722 {
-		// Decode G.722 and convert RTP timestamps to the PCM sample clock.
-		src := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
-		dst := &core.Codec{Name: core.CodecPCM, ClockRate: clockRate}
-
-		return TranscodeHandler(dst, src, FLACEncoder(dst.Name, dst.ClockRate, handler))
+	sr := rateCode(clockRate)
+	if sr == 0 {
+		return nil
 	}
 
 	once.Do(func() {
@@ -136,7 +106,7 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 
 		// TODO: Add support for samples > 32768
 		if samples == 0 || samples > 32768 {
-			return // Outside the block size advertised by FLACHeader.
+			return // Outside the block size advertised by Header.
 		}
 
 		// https://xiph.org/flac/format.html#frame_header
@@ -148,7 +118,7 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		buf[2] = 0x70 | sr // blockSizeType=7 (4 bit), sampleRate=4 - 8000 (4 bit)
 		buf[3] = 0x08      // channels=1-1 (4 bit), sampleSize=4 - 16 (3 bit), reserved=0 (1 bit)
 
-		n := 4 + writeFLACNumber(buf[4:], sampleNumber)
+		n := 4 + writeNumber(buf[4:], sampleNumber)
 		sampleNumber += uint64(samples)
 
 		// this is wrong but very simple frame block size value
@@ -166,14 +136,14 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		switch codecName {
 		case core.CodecPCMA:
 			for _, b := range packet.Payload {
-				s16 := PCMAtoPCM(b)
+				s16 := pcm.PCMAtoPCM(b)
 				buf[n] = byte(s16 >> 8)
 				buf[n+1] = byte(s16)
 				n += 2
 			}
 		case core.CodecPCMU:
 			for _, b := range packet.Payload {
-				s16 := PCMUtoPCM(b)
+				s16 := pcm.PCMUtoPCM(b)
 				buf[n] = byte(s16 >> 8)
 				buf[n+1] = byte(s16)
 				n += 2
@@ -202,9 +172,9 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 	}
 }
 
-// writeFLACNumber encodes a sample number using the FLAC extended UTF-8
+// writeNumber encodes a sample number using the FLAC extended UTF-8
 // integer representation (RFC 9639). No Unicode validity restrictions apply.
-func writeFLACNumber(dst []byte, v uint64) int {
+func writeNumber(dst []byte, v uint64) int {
 	v &= (1 << 36) - 1
 	if v < 1<<7 {
 		dst[0] = byte(v)
@@ -222,9 +192,9 @@ func writeFLACNumber(dst []byte, v uint64) int {
 	return n
 }
 
-// FLACFrameSamples reads the explicit block size in the variable-blocksize
-// frames produced by FLACEncoder. It returns zero for other frame headers.
-func FLACFrameSamples(b []byte) uint32 {
+// FrameSamples reads the explicit block size in the variable-blocksize
+// frames produced by Encoder. It returns zero for other frame headers.
+func FrameSamples(b []byte) uint32 {
 	if len(b) < 7 || b[0] != 0xFF || b[1] != 0xF9 || b[2]>>4 != 7 {
 		return 0
 	}
