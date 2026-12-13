@@ -43,26 +43,24 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		var configured bool
 		channel, configured = c.setupChannels[media]
 		if !configured && c.state.Load() == StatePlay {
+			failed := "session"
 			if c.NoPlay && c.Transport != "udp" {
 				// A camera that plays the backchannel without a new PLAY and may
 				// refuse a separate session, like a Dahua doorbell. UDP needs
 				// sockets that Handle has already started with.
+				failed = "setup"
 				if channel, err = c.SetupMedia(media); err == nil {
 					configured = true
-				} else {
-					c.Fire("RTSP backchannel setup failed: " + err.Error())
 				}
-			} else {
-				// Try a separate session first to avoid interrupting video.
+			} else if err = c.addBackchannel(media, track); err == nil {
+				// Tried a separate session first to avoid interrupting video.
 				// The separate session negotiates its own output codec.
-				err = c.addBackchannel(media, track)
-				if err == nil {
-					return
-				}
-				c.Fire("RTSP backchannel session failed: " + err.Error())
+				return
 			}
 
 			if !configured {
+				c.Fire("RTSP backchannel " + failed + " failed: " + err.Error())
+
 				// Some cameras require backchannel in the main session.
 				// Reconnect restores previously configured tracks before PLAY.
 				if err = c.Reconnect(); err != nil {
