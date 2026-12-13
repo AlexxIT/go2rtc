@@ -13,14 +13,11 @@ import (
 )
 
 // handlePipe starts a stdout producer and transfers ownership only after probing.
-func handlePipe(source string, args []string, query url.Values) (core.Producer, error) {
-	opt := processOptions(query)
-	opt.Stdout = true
-
+func handlePipe(source string, args []string, query url.Values, input Input) (core.Producer, error) {
 	log.Debug().Strs("args", args).Msg("[exec] run pipe")
 	started := time.Now()
 
-	process, err := exec.Start(args, opt)
+	process, err := startProcess(args, query, "pipe", input)
 	if err != nil {
 		log.Error().Err(err).Str("source", source).Send()
 		return nil, err

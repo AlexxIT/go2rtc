@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -272,6 +273,16 @@ func TestPipeHelperProcess(t *testing.T) {
 	}
 
 	switch args[len(args)-1] {
+	case "echo", "echo-eof":
+		// The probe cannot finish until the input pipe has been connected.
+		b := make([]byte, 4)
+		if _, err := io.ReadFull(os.Stdin, b); err != nil {
+			os.Exit(1)
+		}
+		_, _ = os.Stdout.Write(b)
+		if args[len(args)-1] == "echo" {
+			time.Sleep(time.Minute)
+		}
 	case "sleep":
 		_, _ = os.Stderr.WriteString("startup stalled")
 		time.Sleep(time.Minute)
@@ -301,4 +312,93 @@ func TestPipeHelperProcess(t *testing.T) {
 	}
 
 	os.Exit(0)
+}
+
+func TestOpenPipe(t *testing.T) {
+	for _, mode := range []string{"echo", "echo-eof"} {
+		t.Run(mode, func(t *testing.T) {
+			command := fmt.Sprintf(`"%s" -test.run=^TestPipeHelperProcess$ -- %s`, os.Args[0], mode)
+			query := url.Values{"starttimeout": {"5"}}
+			var exited <-chan struct{}
+			var input io.WriteCloser
+
+			prod, err := Open("test", command, query, func(w io.WriteCloser, done <-chan struct{}) error {
+				exited = done
+				input = w
+				_, err := w.Write([]byte{0xff, 0xd8, 0xff, 0xdb})
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer prod.Stop()
+
+			if mode == "echo-eof" {
+				// Done means the child exited, not that stdout was drained.
+				select {
+				case <-exited:
+				case <-time.After(5 * time.Second):
+					t.Fatal("process did not exit")
+				}
+				if err = input.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			finished := make(chan error, 1)
+			go func() { finished <- prod.Start() }()
+
+			if mode == "echo" {
+				if err = prod.Stop(); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			select {
+			case err = <-finished:
+				if mode == "echo-eof" && !errors.Is(err, io.EOF) {
+					t.Fatalf("Start: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Start blocked")
+			}
+
+			select {
+			case <-exited:
+			default:
+				t.Fatal("process not reaped")
+			}
+		})
+	}
+}
+
+func TestOpenPipeError(t *testing.T) {
+	for _, mode := range []string{"attach", "probe"} {
+		t.Run(mode, func(t *testing.T) {
+			command := fmt.Sprintf(`"%s" -test.run=^TestPipeHelperProcess$ -- garbage`, os.Args[0])
+			query := url.Values{"starttimeout": {"5"}}
+			want := errors.New("input attachment failed")
+			var exited <-chan struct{}
+
+			prod, err := Open("test", command, query, func(_ io.WriteCloser, done <-chan struct{}) error {
+				exited = done
+				if mode == "attach" {
+					return want
+				}
+				return nil
+			})
+			if prod != nil || err == nil {
+				t.Fatalf("producer = %v, error = %v", prod, err)
+			}
+			if mode == "attach" && !errors.Is(err, want) {
+				t.Fatalf("error = %v, want %v", err, want)
+			}
+
+			select {
+			case <-exited:
+			default:
+				t.Fatal("process not reaped after startup failure")
+			}
+		})
+	}
 }
