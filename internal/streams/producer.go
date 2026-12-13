@@ -330,6 +330,11 @@ func (p *Producer) stopUnused() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	p.stopUnusedLocked()
+}
+
+// Caller holds p.mu.
+func (p *Producer) stopUnusedLocked() {
 	// Clean up disconnected microphones even if the stream still has viewers.
 	p.pruneSenders()
 
