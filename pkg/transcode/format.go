@@ -1,47 +1,91 @@
 package transcode
 
 import (
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
-// SameFormat compares concrete PCM sample formats, independent of RTP payload
-// types and raw/RTP transport. Codec names distinguish sample encoding and
-// byte order. A channel count of zero is treated as mono.
+// SameFormat compares concrete audio formats. A channel count of zero is
+// treated as mono. RTP payload types do not affect format compatibility.
 func SameFormat(dst, src *core.Codec) bool {
-	return dst != nil && src != nil && dst.Name == src.Name &&
-		dst.ClockRate == src.ClockRate && max(dst.Channels, 1) == max(src.Channels, 1)
-}
-
-// CanTranscode reports whether the built-in PCM converter supports both
-// formats, without allocating a converter during codec negotiation.
-// It supports G.711, G.722 and signed 16-bit PCM.
-func CanTranscode(dst, src *core.Codec) bool {
-	return validFormat(dst) && validFormat(src)
-}
-
-// The PCM converter supports concrete formats from 7350 to 96000 Hz and up to two channels.
-func validFormat(codec *core.Codec) bool {
-	if codec == nil {
+	if dst == nil || src == nil || dst.Name != src.Name ||
+		dst.ClockRate != src.ClockRate || max(dst.Channels, 1) != max(src.Channels, 1) {
 		return false
 	}
+
+	if dst.Name == core.CodecAAC {
+		return aac.SameConfig(dst, src)
+	}
+	return true
+}
+
+// CanTranscode reports whether the native transcoder supports both
+// formats, without allocating a converter during codec negotiation.
+// Handler supports both raw AAC-LC access units and AAC-hbr RTP output.
+func CanTranscode(dst, src *core.Codec) bool {
+	if !canDecode(src) || !canEncode(dst) {
+		return false
+	}
+
+	// FLAC conversion does not resample or change the channel count.
+	if dst.Name == core.CodecFLAC {
+		return dst.ClockRate == src.SampleRate() && max(dst.Channels, 1) == max(src.Channels, 1)
+	}
+
+	return true
+}
+
+// validCommonFormat reports the PCM, G.711 and G.722 formats supported
+// in both directions.
+// G.722 uses an 8 kHz RTP clock for 16 kHz mono audio.
+func validCommonFormat(codec *core.Codec) bool {
 	if codec.Name == core.CodecG722 {
 		return codec.ClockRate == 8000 && codec.Channels <= 1
 	}
-	return pcm.BytesPerSample(codec) != 0 && codec.ClockRate >= 7350 &&
-		codec.ClockRate <= 96000 && codec.Channels <= 2
+
+	// Native PCM and G.711 conversion supports mono and stereo.
+	return pcm.BytesPerSample(codec) != 0 &&
+		codec.ClockRate >= 7350 && codec.ClockRate <= 96000 && codec.Channels <= 2
 }
 
-// outputCodec resolves the format of a supported conversion. Copy and
-// wildcard capability matches are handled separately by matchScore.
-func outputCodec(dst, src *core.Codec) *core.Codec {
-	if dst.Name == core.CodecFLAC && dst.ClockRate == 0 {
-		out := FLACCodec(src)
-		if out != nil && out.Match(dst) {
-			return out
+// OutputCodec resolves a requested conversion to a concrete output format.
+// Copy-compatible codecs do not require this function.
+func OutputCodec(dst, src *core.Codec) *core.Codec {
+	if dst == nil || src == nil {
+		return nil
+	}
+
+	out := dst
+	if dst.ClockRate == 0 {
+		// Automatic output inherits the actual sample rate, not the RTP clock.
+		rate, channels := src.SampleRate(), max(src.Channels, 1)
+		switch dst.Name {
+		case core.CodecFLAC:
+			out = &core.Codec{
+				Name:        core.CodecFLAC,
+				ClockRate:   rate,
+				Channels:    channels,
+				PayloadType: core.PayloadTypeRAW,
+			}
+		case core.CodecAAC:
+			out = aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, rate, channels, false))
+		default:
+			return nil
 		}
-	} else if CanTranscode(dst, src) {
-		return dst
+
+		if !out.Match(dst) {
+			return nil
+		}
+	}
+
+	if CanTranscode(out, src) {
+		return out
 	}
 	return nil
+}
+
+// FLACCodec resolves an automatic FLAC output for the source codec.
+func FLACCodec(src *core.Codec) *core.Codec {
+	return OutputCodec(&core.Codec{Name: core.CodecFLAC}, src)
 }

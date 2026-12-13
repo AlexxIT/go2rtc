@@ -164,8 +164,8 @@ func homeAssistant(t *scenario, root, binary string) {
 	}
 	checkStreams(true)
 
-	// Only the original RTSP producer must remain active under preload; the
-	// Opus transcoder may stop when the WebRTC consumer disconnects.
+	// Only the original RTSP producer must remain active under preload.
+	// Native AAC to G.722 conversion does not need the Opus fallback.
 	type producerState struct {
 		URL       string   `json:"url"`
 		ID        uint32   `json:"id"`
@@ -226,7 +226,7 @@ func homeAssistant(t *scenario, root, binary string) {
 	must(t, os.WriteFile(filepath.Join(s.dir, "ha-snapshot.jpg"), b, 0644))
 
 	// The actual HA WebSocket envelope travels over the authenticated Unix
-	// socket. Receive H.264 and Opus RTP, not just a successful SDP answer.
+	// socket. Receive H.264 and native G.722 RTP from the AAC source.
 	address := "ws://localhost" + path("ws", "src", camera)
 	get("GET", path("ws", "src", camera), "", 401)
 	conn, err := compatibilityWS("unix", socket, address, host, nil)
@@ -368,7 +368,7 @@ func homeAssistantWebRTC(t *scenario, conn *websocket.Conn) *pion.PeerConnection
 	got := map[string]bool{}
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
-	for !remoteReady || !got["video/h264"] || !got["audio/opus"] {
+	for !remoteReady || !got["video/h264"] || !got["audio/g722"] {
 		select {
 		case msg := <-messages:
 			switch msg.Type {

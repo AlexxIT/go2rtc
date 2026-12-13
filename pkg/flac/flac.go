@@ -76,7 +76,8 @@ func rateCode(clockRate uint32) byte {
 	}
 }
 
-func Encoder(codecName string, clockRate uint32, channels uint8, handler core.HandlerFunc) core.HandlerFunc {
+// NewEncoder encodes interleaved PCM or G.711 bytes into a FLAC frame.
+func NewEncoder(codecName string, clockRate uint32, channels uint8) func([]byte) []byte {
 	// The input must be interleaved mono or stereo linear PCM or G.711.
 	width := pcm.BytesPerSample(&core.Codec{Name: codecName})
 	if width == 0 || channels > 2 {
@@ -98,15 +99,15 @@ func Encoder(codecName string, clockRate uint32, channels uint8, handler core.Ha
 
 	var sampleNumber uint64
 
-	return func(packet *rtp.Packet) {
-		if len(packet.Payload)%frameSize != 0 {
-			return // Incomplete audio frame.
+	return func(src []byte) []byte {
+		if len(src)%frameSize != 0 {
+			return nil // Incomplete audio frame.
 		}
-		samples := len(packet.Payload) / frameSize
+		samples := len(src) / frameSize
 
 		// TODO: Add support for samples > 32768
 		if samples == 0 || samples > 32768 {
-			return // Outside the block size advertised by Header.
+			return nil // Outside the block size advertised by Header.
 		}
 
 		// https://xiph.org/flac/format.html#frame_header
@@ -135,27 +136,27 @@ func Encoder(codecName string, clockRate uint32, channels uint8, handler core.Ha
 
 			switch codecName {
 			case core.CodecPCMA:
-				for i := ch; i < len(packet.Payload); i += frameSize {
-					binary.BigEndian.PutUint16(buf[n:], uint16(pcm.PCMAtoPCM(packet.Payload[i])))
+				for i := ch; i < len(src); i += frameSize {
+					binary.BigEndian.PutUint16(buf[n:], uint16(pcm.PCMAtoPCM(src[i])))
 					n += 2
 				}
 			case core.CodecPCMU:
-				for i := ch; i < len(packet.Payload); i += frameSize {
-					binary.BigEndian.PutUint16(buf[n:], uint16(pcm.PCMUtoPCM(packet.Payload[i])))
+				for i := ch; i < len(src); i += frameSize {
+					binary.BigEndian.PutUint16(buf[n:], uint16(pcm.PCMUtoPCM(src[i])))
 					n += 2
 				}
 			case core.CodecPCM:
 				if channels == 1 {
-					n += copy(buf[n:], packet.Payload)
+					n += copy(buf[n:], src)
 					break
 				}
-				for i := ch * 2; i < len(packet.Payload); i += frameSize {
-					buf[n], buf[n+1] = packet.Payload[i], packet.Payload[i+1]
+				for i := ch * 2; i < len(src); i += frameSize {
+					buf[n], buf[n+1] = src[i], src[i+1]
 					n += 2
 				}
 			case core.CodecPCML:
-				for i := ch * 2; i < len(packet.Payload); i += frameSize {
-					buf[n], buf[n+1] = packet.Payload[i+1], packet.Payload[i]
+				for i := ch * 2; i < len(src); i += frameSize {
+					buf[n], buf[n+1] = src[i+1], src[i]
 					n += 2
 				}
 			}
@@ -166,9 +167,23 @@ func Encoder(codecName string, clockRate uint32, channels uint8, handler core.Ha
 		binary.BigEndian.PutUint16(buf[n:], crc)
 		n += 2
 
-		clone := *packet
-		clone.Payload = buf[:n]
+		return buf[:n]
+	}
+}
 
+// Encoder adapts the byte encoder to an RTP handler.
+func Encoder(codecName string, clockRate uint32, channels uint8, handler core.HandlerFunc) core.HandlerFunc {
+	encode := NewEncoder(codecName, clockRate, channels)
+	if encode == nil {
+		return nil
+	}
+	return func(packet *rtp.Packet) {
+		payload := encode(packet.Payload)
+		if len(payload) == 0 {
+			return
+		}
+		clone := *packet
+		clone.Payload = payload
 		handler(&clone)
 	}
 }

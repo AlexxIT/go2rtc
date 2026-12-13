@@ -9,6 +9,8 @@ func scenarios(root, binary string) []testCase {
 	var cases []testCase
 	add := func(name string, fn func(*scenario)) { cases = append(cases, testCase{name: name, run: fn}) }
 	add("MediaValidators", func(t *scenario) { mediaValidators(t, root) })
+	add("AACDecoderReference", func(t *scenario) { aacDecoderReference(t, root) })
+	add("AACEncoderReference", func(t *scenario) { aacEncoderReference(t, root) })
 	av := mediaSpec{video: "h264", audio: "aac", width: 160, height: 120, rate: 48000}
 	tests := []struct {
 		name  string
@@ -34,6 +36,8 @@ func scenarios(root, binary string) []testCase {
 		{"AACPipe", func(s *server) []string { return s.httpInput("stream.aac", "aac") }, mediaSpec{audio: "aac", rate: 16000}},
 		{"WAVPipe", func(s *server) []string { return s.rtspInput("pcma") }, mediaSpec{audio: "pcm_alaw", rate: 8000}},
 		{"PCMToFLAC", func(s *server) []string { return s.httpInput("stream.mp4", "pcma", "mp4", "flac") }, mediaSpec{audio: "flac", rate: 8000}},
+		{"PCMToAAC", func(s *server) []string { return s.httpInput("stream.mp4", "pcma", "audio", "aac") }, mediaSpec{audio: "aac", rate: 8000}},
+		{"AACToFLAC", func(s *server) []string { return s.httpInput("stream.mp4", "aac", "audio", "flac") }, mediaSpec{audio: "flac", rate: 16000}},
 		{"RTMPPull", func(s *server) []string { return []string{"-i", s.rtmp + "/base/live"} }, av},
 		{"ExecFallback", func(s *server) []string { return s.rtspInput("fallback") }, av},
 	}
