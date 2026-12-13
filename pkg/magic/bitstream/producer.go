@@ -14,12 +14,10 @@ import (
 
 type Producer struct {
 	core.Connection
-	rd *core.ReadBuffer
+	rd io.Reader
 }
 
-func Open(r io.Reader) (*Producer, error) {
-	rd := core.NewReadBuffer(r)
-
+func Open(rd core.PeekReader) (*Producer, error) {
 	buf, err := rd.Peek(256)
 	if err != nil {
 		return nil, err
@@ -53,7 +51,7 @@ func Open(r io.Reader) (*Producer, error) {
 			ID:         core.NewID(),
 			FormatName: format,
 			Medias:     medias,
-			Transport:  r,
+			Transport:  rd,
 		},
 		rd: rd,
 	}, nil

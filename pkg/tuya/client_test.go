@@ -1,6 +1,7 @@
 package tuya
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -24,13 +25,8 @@ func TestReclockPCM(t *testing.T) {
 	}
 
 	want := []uint32{1000, 1320, 1640}
-	if len(got) != len(want) {
-		t.Fatalf("got %d packets, want %d", len(got), len(want))
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("packet %d: timestamp %d, want %d", i, got[i], want[i])
-		}
+	if !slices.Equal(got, want) {
+		t.Errorf("PCM timestamps = %v, want %v", got, want)
 	}
 
 	// AAC has no fixed bytes per frame, timestamps must pass through untouched
@@ -40,9 +36,7 @@ func TestReclockPCM(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		handler(&rtp.Packet{Header: rtp.Header{Timestamp: uint32(i * 160)}, Payload: []byte{1, 2, 3}})
 	}
-	for i := 0; i < 3; i++ {
-		if raw[i] != uint32(i*160) {
-			t.Errorf("AAC packet %d: timestamp %d changed, want %d", i, raw[i], i*160)
-		}
+	if want := []uint32{0, 160, 320}; !slices.Equal(raw, want) {
+		t.Errorf("AAC timestamps = %v, want %v", raw, want)
 	}
 }

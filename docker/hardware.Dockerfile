@@ -1,53 +1,48 @@
-# syntax=docker/dockerfile:labs
+# syntax=docker/dockerfile:1
 
 # 0. Prepare images
-# only debian 13 (trixie) has latest ffmpeg
 # https://packages.debian.org/trixie/ffmpeg
 ARG DEBIAN_VERSION="trixie-slim"
-ARG GO_VERSION="1.27-trixie"
+ARG GO_VERSION="1.27"
 
 
 # 1. Build go2rtc binary
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS build
-ARG TARGETPLATFORM
-ARG TARGETOS
-ARG TARGETARCH
-
-ENV GOOS=${TARGETOS}
-ENV GOARCH=${TARGETARCH}
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 
 WORKDIR /build
 
-# Cache dependencies
+RUN apk add --no-cache git
+
+# Keep downloaded modules in a layer shared by all target architectures.
 COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/root/.cache/go-build go mod download
+RUN go mod download
 
 COPY . .
-RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath
+
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+    CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath -o /go2rtc
 
 
 # 2. Final image
-FROM debian:${DEBIAN_VERSION}
+FROM debian:${DEBIAN_VERSION} AS runtime
 
-# Prepare apt for buildkit cache
-RUN rm -f /etc/apt/apt.conf.d/docker-clean \
-  && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' >/etc/apt/apt.conf.d/keep-cache
-
-# Install ffmpeg, tini (for signal handling),
-# and other common tools for the echo source.
+# Keep the hardware drivers explicit when skipping recommended packages.
 # non-free for Intel QSV support (not used by go2rtc, just for tests)
-# mesa-va-drivers for AMD APU
-# libasound2-plugins for ALSA support
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    echo 'deb http://deb.debian.org/debian trixie non-free' > /etc/apt/sources.list.d/debian-non-free.list && \
-    apt-get -y update && apt-get -y install ffmpeg tini \
-        python3 curl jq \
-        intel-media-va-driver-non-free \
-        mesa-va-drivers \
+RUN echo 'deb http://deb.debian.org/debian trixie non-free' > /etc/apt/sources.list.d/debian-non-free.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ffmpeg tini python3 curl jq ca-certificates tzdata \
+        i965-va-driver intel-media-va-driver-non-free \
+        mesa-va-drivers vdpau-driver-all \
         libasound2-plugins && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*
 
-COPY --from=build /build/go2rtc /usr/local/bin/
+COPY --from=build /go2rtc /usr/local/bin/
 
 EXPOSE 1984 8554 8555 8555/udp
 ENTRYPOINT ["/usr/bin/tini", "--"]

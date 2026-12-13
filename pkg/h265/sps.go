@@ -49,9 +49,7 @@ func DecodeSPS(nalu []byte) *SPS {
 	s.sps_max_sub_layers_minus1 = r.ReadBits8(3)
 	s.sps_temporal_id_nesting_flag = r.ReadBit()
 
-	if !s.profile_tier_level(r) {
-		return nil
-	}
+	s.profile_tier_level(r)
 
 	s.sps_seq_parameter_set_id = r.ReadUEGolomb()
 	s.chroma_format_idc = r.ReadUEGolomb()
@@ -71,21 +69,17 @@ func DecodeSPS(nalu []byte) *SPS {
 	return s
 }
 
-// profile_tier_level supports ONLY general_profile_idc == 1
-// over variants very complicated...
+// Profile-specific constraints occupy the same 48 bits for all profiles.
+// We only need to read past them to reach the SPS dimensions.
 //
 //goland:noinspection GoSnakeCaseUsage
-func (s *SPS) profile_tier_level(r *bits.Reader) bool {
+func (s *SPS) profile_tier_level(r *bits.Reader) {
 	s.general_profile_space = r.ReadBits8(2)
 	s.general_tier_flag = r.ReadBit()
 	s.general_profile_idc = r.ReadBits8(5)
 
 	s.general_profile_compatibility_flags = r.ReadBits(32)
-	_ = r.ReadBits64(48) // other flags
-
-	if s.general_profile_idc != 1 {
-		return false
-	}
+	_ = r.ReadBits64(48) // constraint indicator flags
 
 	s.general_level_idc = r.ReadBits8(8)
 
@@ -105,22 +99,12 @@ func (s *SPS) profile_tier_level(r *bits.Reader) bool {
 
 	for i := byte(0); i < s.sps_max_sub_layers_minus1; i++ {
 		if s.sub_layer_profile_present_flag[i] != 0 {
-			_ = r.ReadBits8(2)                      // sub_layer_profile_space
-			_ = r.ReadBit()                         // sub_layer_tier_flag
-			sub_layer_profile_idc := r.ReadBits8(5) // sub_layer_profile_idc
-
-			_ = r.ReadBits(32)   // sub_layer_profile_compatibility_flag
-			_ = r.ReadBits64(48) // other flags
-
-			if sub_layer_profile_idc != 1 {
-				return false
-			}
+			// Profile, compatibility and constraint flags: 88 bits.
+			r.ReadBytes(11)
 		}
 
 		if s.sub_layer_level_present_flag[i] != 0 {
 			_ = r.ReadBits8(8)
 		}
 	}
-
-	return true
 }

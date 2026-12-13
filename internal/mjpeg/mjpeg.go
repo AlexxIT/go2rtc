@@ -21,6 +21,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/magic"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/AlexxIT/go2rtc/pkg/y4m"
 	"github.com/rs/zerolog"
 )
@@ -210,7 +211,9 @@ func inputMjpeg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prod, _ := mpjpeg.Open(r.Body)
+	body := xnet.NewRequestBody(w, r)
+	rd := core.NewTimeoutReader(body, core.ConnDeadline)
+	prod, _ := mpjpeg.Open(rd)
 	prod.WithRequest(r)
 
 	stream.AddProducer(prod)

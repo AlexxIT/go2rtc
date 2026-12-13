@@ -100,7 +100,7 @@ func (c *Conn) requestKeyframeRTCP() error {
 		return nil
 	}
 
-	if c.Transport == "udp" && int(channel)+1 >= len(c.udpAddr) {
+	if c.Transport == "udp" && !c.hasUDPPeer(channel+1) {
 		return nil // the camera gave no RTCP port
 	}
 

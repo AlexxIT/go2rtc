@@ -15,7 +15,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/magic"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
-	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 func Init() {
@@ -60,13 +60,14 @@ func handleHTTP(rawURL string) (core.Producer, error) {
 	return prod, nil
 }
 
-func do(req *http.Request) (core.Producer, error) {
-	res, err := tcp.Do(req)
+func do(req *http.Request) (prod core.Producer, err error) {
+	res, err := xnet.Do(req)
 	if err != nil {
 		return nil, err
 	}
 
 	if res.StatusCode != http.StatusOK {
+		_ = res.Body.Close()
 		return nil, errors.New(res.Status)
 	}
 
@@ -81,19 +82,30 @@ func do(req *http.Request) (core.Producer, error) {
 		ext = req.URL.Path[i+1:]
 	}
 
+	// A successful producer owns the body; a failed probe must close it here.
+	defer func() {
+		if err != nil {
+			_ = res.Body.Close()
+		}
+	}()
+
+	body := res.Body.(core.DeadlineReader)
+
 	switch {
 	case ct == "application/vnd.apple.mpegurl" || ext == "m3u8":
-		return hls.OpenURL(req.URL, res.Body)
+		// Resolve relative playlist and segment URLs against the final URL after redirects.
+		return hls.OpenURL(res.Request.URL, core.NewTimeoutReader(body, core.ConnDeadline))
 	case ct == "image/jpeg":
 		return image.Open(res)
 	case ct == "multipart/x-mixed-replace":
-		return mpjpeg.Open(res.Body)
+		return mpjpeg.Open(core.NewTimeoutReader(body, core.ConnDeadline))
 	//https://www.iana.org/assignments/media-types/audio/basic
 	case ct == "audio/basic":
-		return pcm.Open(res.Body)
+		return pcm.Open(core.NewTimeoutReader(body, core.ConnDeadline))
 	}
 
-	return magic.Open(res.Body)
+	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
+	return magic.Open(rd)
 }
 
 func handleTCP(rawURL string) (core.Producer, error) {
@@ -107,7 +119,12 @@ func handleTCP(rawURL string) (core.Producer, error) {
 		return nil, err
 	}
 
-	return magic.Open(conn)
+	rd := core.NewTimeoutReaderSize(conn, core.ConnDeadline, core.BufferSize)
+	prod, err := magic.Open(rd)
+	if err != nil {
+		_ = rd.Close()
+	}
+	return prod, err
 }
 
 func apiStream(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +135,9 @@ func apiStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, err := magic.Open(r.Body)
+	body := xnet.NewRequestBody(w, r)
+	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
+	client, err := magic.Open(rd)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

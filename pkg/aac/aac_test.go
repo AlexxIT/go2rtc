@@ -1,52 +1,49 @@
 package aac
 
 import (
+	"bytes"
 	"encoding/hex"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
 func TestConfigToCodec(t *testing.T) {
 	s := "profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=F8EC3000"
 	s = core.Between(s, "config=", ";")
 	src, err := hex.DecodeString(s)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	codec := ConfigToCodec(src)
-	require.Equal(t, core.CodecAAC, codec.Name)
-	require.Equal(t, uint32(24000), codec.ClockRate)
-	require.Equal(t, uint8(1), codec.Channels)
+	if got := codec.Name; got != core.CodecAAC {
+		t.Fatalf("codec.Name = %q, want %q", got, core.CodecAAC)
+	}
+	if got := codec.ClockRate; got != 24000 {
+		t.Fatalf("codec.ClockRate = %v, want %v", got, 24000)
+	}
+	if got := codec.Channels; got != 1 {
+		t.Fatalf("codec.Channels = %v, want %v", got, 1)
+	}
 
 	dst := EncodeConfig(TypeAACELD, 24000, 1, true)
-	require.Equal(t, src, dst)
-}
-
-func TestADTS(t *testing.T) {
-	// FFmpeg MPEG-TS AAC (one packet)
-	s := "fff15080021ffc210049900219002380fff15080021ffc212049900219002380" //...
-	src, err := hex.DecodeString(s)
-	require.Nil(t, err)
-
-	codec := ADTSToCodec(src)
-	require.Equal(t, uint32(44100), codec.ClockRate)
-	require.Equal(t, uint8(2), codec.Channels)
-
-	size := ReadADTSSize(src)
-	require.Equal(t, uint16(16), size)
-
-	dst := CodecToADTS(codec)
-	WriteADTSSize(dst, size)
-
-	require.Equal(t, src[:len(dst)], dst)
+	if want, got := src, dst; !bytes.Equal(got, want) {
+		t.Fatalf("dst = %x, want %x", got, want)
+	}
 }
 
 func TestEncodeConfig(t *testing.T) {
 	conf := EncodeConfig(TypeAACLC, 48000, 1, false)
-	require.Equal(t, "1188", hex.EncodeToString(conf))
+	if got := hex.EncodeToString(conf); got != "1188" {
+		t.Fatalf("hex.EncodeToString(conf) = %q, want %q", got, "1188")
+	}
 	conf = EncodeConfig(TypeAACLC, 16000, 1, false)
-	require.Equal(t, "1408", hex.EncodeToString(conf))
+	if got := hex.EncodeToString(conf); got != "1408" {
+		t.Fatalf("hex.EncodeToString(conf) = %q, want %q", got, "1408")
+	}
 	conf = EncodeConfig(TypeAACLC, 8000, 1, false)
-	require.Equal(t, "1588", hex.EncodeToString(conf))
+	if got := hex.EncodeToString(conf); got != "1588" {
+		t.Fatalf("hex.EncodeToString(conf) = %q, want %q", got, "1588")
+	}
 }

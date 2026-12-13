@@ -1,17 +1,16 @@
 package mpjpeg
 
 import (
-	"bufio"
 	"errors"
 	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/pion/rtp"
 )
 
 type Producer struct {
 	core.Connection
-	rd *bufio.Reader
 }
 
 func Open(rd io.Reader) (*Producer, error) {
@@ -42,12 +41,12 @@ func (c *Producer) Start() error {
 		return errors.New("mjpeg: no receivers")
 	}
 
-	rd := bufio.NewReader(c.Transport.(io.Reader))
+	rd := core.NewBufferedReader(c.Transport.(io.Reader))
 
 	mjpeg := c.Receivers[0]
 
 	for {
-		_, body, err := Next(rd)
+		_, body, err := xnet.ReadMultipart(rd)
 		if err != nil {
 			return err
 		}

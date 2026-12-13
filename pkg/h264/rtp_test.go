@@ -1,11 +1,11 @@
 package h264
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
-	"github.com/stretchr/testify/require"
 )
 
 func TestRTPDepayFUA(t *testing.T) {
@@ -202,7 +202,9 @@ func TestRTPDepayFUA(t *testing.T) {
 					ClockRate: 90000,
 				},
 				func(packet *core.Packet) {
-					require.Equal(t, uint8(RTPPacketVersionAVC), packet.Version)
+					if got := packet.Version; got != uint8(RTPPacketVersionAVC) {
+						t.Fatalf("packet.Version = %v, want %v", got, uint8(RTPPacketVersionAVC))
+					}
 
 					// Copy the payload because RTPDepay may reuse its buffer.
 					got = append(got, append([]byte(nil), packet.Payload...))
@@ -213,7 +215,9 @@ func TestRTPDepayFUA(t *testing.T) {
 				handler(packet)
 			}
 
-			require.Equal(t, tt.want, got)
+			if want, got := tt.want, got; !reflect.DeepEqual(got, want) {
+				t.Fatalf("got = %v, want %v", got, want)
+			}
 		})
 	}
 }

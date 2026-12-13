@@ -2,6 +2,7 @@ package streams
 
 import (
 	"errors"
+	"maps"
 	"net/url"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ func Init() {
 	api.HandleFunc("api/streams", apiStreams)
 	api.HandleFunc("api/streams.dot", apiStreamsDOT)
 	api.HandleFunc("api/preload", apiPreload)
+	api.HandleFunc("api/schemes", apiSchemes)
 
 	if cfg.Publish == nil && cfg.Preload == nil {
 		return
@@ -47,13 +49,6 @@ func Init() {
 			}
 		}
 	})
-}
-
-func Start() {
-	// We're delaying the launch of this API so that the receiver can be sure
-	// the list of schemes is final.
-	// https://github.com/AlexxIT/go2rtc/issues/2088
-	api.HandleFunc("api/schemes", apiSchemes)
 }
 
 func New(name string, sources ...string) (*Stream, error) {
@@ -77,6 +72,17 @@ func New(name string, sources ...string) (*Stream, error) {
 }
 
 func Patch(name string, source string) (*Stream, error) {
+	stream, update, err := patchStream(name, source)
+	if update {
+		// Do not hold streamsMu while acquiring stream or producer locks.
+		stream.SetSource(source)
+	}
+	return stream, err
+}
+
+// patchStream resolves aliases or creates a stream under the registry lock.
+// update is true when the source of an existing stream needs to change.
+func patchStream(name, source string) (*Stream, bool, error) {
 	streamsMu.Lock()
 	defer streamsMu.Unlock()
 
@@ -88,7 +94,7 @@ func Patch(name string, source string) (*Stream, error) {
 				// link (alias) streams[name] to streams[rtspName]
 				streams[name] = stream
 			}
-			return stream, nil
+			return stream, false, nil
 		}
 	}
 
@@ -97,28 +103,27 @@ func Patch(name string, source string) (*Stream, error) {
 			// link (alias) streams[name] to streams[source]
 			streams[name] = stream
 		}
-		return stream, nil
+		return stream, false, nil
 	}
 
 	// check if src has supported scheme
 	if !HasProducer(source) {
-		return nil, errors.New("streams: source not supported")
+		return nil, false, errors.New("streams: source not supported")
 	}
 
 	if err := Validate(source); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// check an existing stream with this name
 	if stream, ok := streams[name]; ok {
-		stream.SetSource(source)
-		return stream, nil
+		return stream, true, nil
 	}
 
 	// create new stream with this name
 	stream := NewStream(source)
 	streams[name] = stream
-	return stream, nil
+	return stream, false, nil
 }
 
 func GetOrPatch(query url.Values) (*Stream, error) {
@@ -149,6 +154,13 @@ var log zerolog.Logger
 var streams = map[string]*Stream{}
 var streamsMu sync.Mutex
 
+// snapshot copies the registry so callers can inspect streams without holding streamsMu.
+func snapshot() map[string]*Stream {
+	streamsMu.Lock()
+	defer streamsMu.Unlock()
+	return maps.Clone(streams)
+}
+
 func Get(name string) *Stream {
 	streamsMu.Lock()
 	defer streamsMu.Unlock()
@@ -172,11 +184,10 @@ func GetAllNames() []string {
 }
 
 func GetAllSources() map[string][]string {
-	streamsMu.Lock()
-	sources := make(map[string][]string, len(streams))
-	for name, stream := range streams {
+	all := snapshot()
+	sources := make(map[string][]string, len(all))
+	for name, stream := range all {
 		sources[name] = stream.Sources()
 	}
-	streamsMu.Unlock()
 	return sources
 }

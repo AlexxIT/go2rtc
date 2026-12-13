@@ -17,6 +17,11 @@ type Media struct {
 	Codecs    []*Codec `json:"codecs,omitempty"`
 
 	ID string `json:"id,omitempty"` // MID for WebRTC, Control for RTSP
+
+	// AllowTranscode lets the destination accept a compatible input format
+	// that differs from its advertised codecs. AddTrack must perform the
+	// conversion. This is a local capability, not part of SDP.
+	AllowTranscode bool `json:"-"`
 }
 
 func (m *Media) String() string {

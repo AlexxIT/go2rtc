@@ -18,7 +18,8 @@ import (
 
 type Producer struct {
 	core.Connection
-	rd *core.ReadBuffer
+	rd      io.Reader
+	packets core.Probe
 
 	video, audio *core.Receiver
 }
@@ -30,7 +31,7 @@ func Open(rd io.Reader) (*Producer, error) {
 			FormatName: "flv",
 			Transport:  rd,
 		},
-		rd: core.NewReadBuffer(rd),
+		rd: rd,
 	}
 	if err := prod.probe(); err != nil {
 		return nil, err
@@ -78,9 +79,12 @@ func (c *Producer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receive
 
 func (c *Producer) Start() error {
 	for {
-		pkt, err := c.readPacket()
-		if err != nil {
-			return err
+		pkt := c.packets.Pop()
+		if pkt == nil {
+			var err error
+			if pkt, err = c.readPacket(); err != nil {
+				return err
+			}
 		}
 
 		c.Recv += len(pkt.Payload)
@@ -150,8 +154,10 @@ func (c *Producer) probe() error {
 		return err
 	}
 
-	c.rd.BufferSize = core.ProbeSize
-	defer c.rd.Reset()
+	// Bound input even when readPacket skips empty tags.
+	rd := c.rd
+	c.rd = &io.LimitedReader{R: rd, N: core.ProbeSize}
+	defer func() { c.rd = rd }()
 
 	// Normal software sends:
 	// 1. Video/audio flag in header
@@ -169,11 +175,15 @@ func (c *Producer) probe() error {
 	// 3. Sends a video packet in more than 3 seconds
 	waitVideo := true
 	waitAudio := true
-	timeout := time.Now().Add(time.Second * 5)
+	timeout := time.Now().Add(core.ProbeTimeout)
 
 	for (waitVideo || waitAudio) && time.Now().Before(timeout) {
 		pkt, err := c.readPacket()
 		if err != nil {
+			return err
+		}
+
+		if err = c.packets.Add(pkt); err != nil {
 			return err
 		}
 

@@ -10,7 +10,7 @@ import (
 
 type Producer struct {
 	core.Connection
-	rd *core.ReadBuffer
+	rd io.Reader
 }
 
 func Open(rd io.Reader) (*Producer, error) {
@@ -34,7 +34,7 @@ func Open(rd io.Reader) (*Producer, error) {
 			Medias:     medias,
 			Transport:  rd,
 		},
-		rd: core.NewReadBuffer(rd),
+		rd: rd,
 	}, nil
 }
 

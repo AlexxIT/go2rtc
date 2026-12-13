@@ -2,6 +2,7 @@ package ffmpeg
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
@@ -11,7 +12,6 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/virtual"
 	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/internal/streams"
-	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/ffmpeg"
 	"github.com/rs/zerolog"
 )
@@ -43,7 +43,7 @@ func Init() {
 			return "", err
 		}
 		args := parseArgs(url[7:])
-		if core.Contains(args.Codecs, "auto") {
+		if slices.Contains(args.Codecs, "auto") {
 			return "", nil // force call streams.HandleFunc("ffmpeg")
 		}
 		return "exec:" + args.String(), nil
@@ -69,7 +69,8 @@ var defaults = map[string]string{
 	"rtsp/udp": "-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -i {input}",
 
 	// output
-	"output":       "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}",
+	"output":       "-f nut -write_index 0 -",
+	"output/rtsp":  "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}",
 	"output/mjpeg": "-f mjpeg -",
 	"output/raw":   "-f yuv4mpegpipe -",
 	"output/aac":   "-f adts -",
@@ -104,6 +105,7 @@ var defaults = map[string]string{
 	"pcma/8000":  "-c:a pcm_alaw -ar:a 8000 -ac:a 1",
 	"pcma/16000": "-c:a pcm_alaw -ar:a 16000 -ac:a 1",
 	"pcma/48000": "-c:a pcm_alaw -ar:a 48000 -ac:a 1",
+	"g722":       "-c:a g722 -ar:a 16000 -ac:a 1",
 	"aac":        "-c:a aac", // keep sample rate and channels
 	"aac/16000":  "-c:a aac -ar:a 16000 -ac:a 1",
 	"mp3":        "-c:a libmp3lame -q:a 8",
@@ -152,10 +154,16 @@ var defaults = map[string]string{
 var log zerolog.Logger
 
 // configTemplate - return template from config (defaults) if exist or return raw template
-func configTemplate(template string) string {
+func configTemplate(prefix, template string) string {
+	// 1. Check if we have "input/rtsp" template
+	if s := defaults[prefix+"/"+template]; s != "" {
+		return s
+	}
+	// 2. Check if we have "rtsp" template (backward compatibility)
 	if s := defaults[template]; s != "" {
 		return s
 	}
+	// 3. Return template (input) as is
 	return template
 }
 
@@ -165,7 +173,7 @@ func configTemplate(template string) string {
 func inputTemplate(name, s string, query url.Values) string {
 	var template string
 	if input := query.Get("input"); input != "" {
-		template = configTemplate(input)
+		template = configTemplate("input", input)
 	} else {
 		template = defaults[name]
 	}
@@ -263,7 +271,7 @@ func parseArgs(s string) *ffmpeg.Args {
 		// 1. Process raw params for FFmpeg
 		for _, raw := range query["raw"] {
 			// support templates https://github.com/AlexxIT/go2rtc/issues/487
-			raw = configTemplate(raw)
+			raw = configTemplate("raw", raw)
 			args.AddCodec(raw)
 		}
 
@@ -301,7 +309,7 @@ func parseArgs(s string) *ffmpeg.Args {
 
 		for _, drawtext := range query["drawtext"] {
 			// support templates https://github.com/AlexxIT/go2rtc/issues/487
-			drawtext = configTemplate(drawtext)
+			drawtext = configTemplate("drawtext", drawtext)
 
 			// support default timestamp format
 			if !strings.Contains(drawtext, "text=") && !strings.Contains(drawtext, "textfile=") {
@@ -361,27 +369,8 @@ func parseArgs(s string) *ffmpeg.Args {
 		args.AddCodec("-an")
 	}
 
-	// change otput from RTSP to some other pipe format
-	switch {
-	case args.Video == 0 && args.Audio == 0:
-		// no transcoding from mjpeg input (ffmpeg device with support output as raw MJPEG)
-		if strings.Contains(args.Input, " mjpeg ") {
-			args.Output = defaults["output/mjpeg"]
-		}
-	case args.Video == 1 && args.Audio == 0:
-		switch core.Before(query.Get("video"), "/") {
-		case "mjpeg":
-			args.Output = defaults["output/mjpeg"]
-		case "raw":
-			args.Output = defaults["output/raw"]
-		}
-	case args.Video == 0 && args.Audio == 1:
-		switch core.Before(query.Get("audio"), "/") {
-		case "aac":
-			args.Output = defaults["output/aac"]
-		case "pcma", "pcmu", "pcml":
-			args.Output = defaults["output/wav"]
-		}
+	if output := query.Get("output"); output != "" {
+		args.Output = configTemplate("output", output)
 	}
 
 	return args

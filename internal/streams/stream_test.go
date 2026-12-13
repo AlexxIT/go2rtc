@@ -1,47 +1,154 @@
 package streams
 
 import (
+	"encoding/json"
 	"net/url"
+	"sync"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
-func TestRecursion(t *testing.T) {
+// These tests mutate package state and must not run in parallel.
+func resetTestStreams(t *testing.T) {
+	t.Helper()
+	oldStreams, oldHandlers, oldRedirects := streams, handlers, redirects
+	t.Cleanup(func() {
+		streams, handlers, redirects = oldStreams, oldHandlers, oldRedirects
+	})
 	streams = map[string]*Stream{}
+	handlers = map[string]Handler{}
+	redirects = map[string]Redirect{}
+}
+
+func TestProducerMetadataDuringDial(t *testing.T) {
+	resetTestStreams(t)
+	p := NewProducer("race:camera")
+	HandleFunc("race", func(string) (core.Producer, error) {
+		// Dial holds p.mu while calling the handler. Metadata must remain
+		// readable here (for example during an FFmpeg loopback request).
+		if got := p.source(); got != "race:camera" {
+			t.Fatalf("source = %q", got)
+		}
+		if _, err := json.Marshal(p); err != nil {
+			t.Fatal(err)
+		}
+		return &testProducer{}, nil
+	})
+	if err := p.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	p.stopUnused()
+}
+
+func TestStreamConcurrentSerialization(t *testing.T) {
+	resetTestStreams(t)
+	HandleFunc("race", func(string) (core.Producer, error) { return &testProducer{}, nil })
+	s, err := New("camera", "race:camera")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.producers[0]
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			if _, err := Patch("camera", "race:other"); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := p.Dial(); err != nil {
+				t.Error(err)
+				return
+			}
+			p.stopUnused()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			prod, cons := &testProducer{}, &testConsumer{}
+			s.AddProducer(prod)
+			s.AddInternalConsumer(cons)
+			s.RemoveInternalConsumer(cons)
+			s.RemoveProducer(prod)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			if _, err := json.Marshal(s); err != nil {
+				t.Error(err)
+				return
+			}
+			_ = AppendDOT(nil, s)
+			_ = GetAllSources()
+		}
+	}()
+	close(start)
+	wg.Wait()
+}
+
+func TestStreamAlias(t *testing.T) {
+	resetTestStreams(t)
 	HandleFunc("rtsp", func(url string) (core.Producer, error) { return nil, nil }) // bypass HasProducer
 
 	// create stream with some source
 	stream1, err := New("from_yaml", "rtsp://example.com/does_not_matter")
-	require.NoError(t, err)
-	require.Len(t, streams, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(streams) != 1 {
+		t.Fatalf("len(streams) = %d, want 1", len(streams))
+	}
 
 	// ask another unnamed stream that links go2rtc
 	query, err := url.ParseQuery("src=rtsp://localhost:8554/from_yaml?video")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	stream2, err := GetOrPatch(query)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// check stream is same
-	require.Equal(t, stream1, stream2)
-	// check stream urls is same
-	require.Equal(t, stream1.producers[0].url, stream2.producers[0].url)
-	require.Len(t, streams, 2)
+	if stream1 != stream2 {
+		t.Fatalf("different streams: %p and %p", stream1, stream2)
+	}
+	if Get(query.Get("src")) != stream1 {
+		t.Fatal("alias does not resolve to the original stream")
+	}
+	if len(streams) != 2 {
+		t.Fatalf("len(streams) = %d, want 2", len(streams))
+	}
 }
 
-func TestTempate(t *testing.T) {
-	streams = map[string]*Stream{}
+func TestStreamTemplate(t *testing.T) {
+	resetTestStreams(t)
 	HandleFunc("rtsp", func(url string) (core.Producer, error) { return nil, nil })   // bypass HasProducer
 	HandleFunc("ffmpeg", func(url string) (core.Producer, error) { return nil, nil }) // bypass HasProducer
 
 	// config from yaml
 	stream1, err := New("camera.from_hass", "ffmpeg:{input}#video=copy")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// request from hass
 	stream2, err := Patch("camera.from_hass", "rtsp://example.com")
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, stream1, stream2)
-	require.Equal(t, "ffmpeg:rtsp://example.com#video=copy", stream1.producers[0].url)
+	if stream1 != stream2 {
+		t.Fatalf("different streams: %p and %p", stream1, stream2)
+	}
+	if got := stream1.producers[0].url; got != "ffmpeg:rtsp://example.com#video=copy" {
+		t.Fatalf("source = %q, want ffmpeg:rtsp://example.com#video=copy", got)
+	}
 }

@@ -24,6 +24,7 @@ type reader struct {
 
 func NewReader(u *url.URL, body io.ReadCloser) (io.Reader, error) {
 	b, err := io.ReadAll(body)
+	_ = body.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +47,12 @@ func NewReader(u *url.URL, body io.ReadCloser) (io.Reader, error) {
 	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
+	}
+
+	// Subsequent HLS requests use net/http for connection pooling. Preserve
+	// the previous HTTPS scheme after the initial httpx request.
+	if req.URL.Scheme == "httpx" {
+		req.URL.Scheme = "https"
 	}
 
 	rd := &reader{
@@ -101,6 +108,7 @@ func (r *reader) getSegment() ([]byte, error) {
 			}
 
 			r.playlist, err = io.ReadAll(res.Body)
+			_ = res.Body.Close()
 			if err != nil {
 				return nil, err
 			}
@@ -138,7 +146,9 @@ func (r *reader) getSegment() ([]byte, error) {
 
 			r.lastSegment = segment
 
-			return io.ReadAll(res.Body)
+			b, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			return b, err
 		}
 	}
 

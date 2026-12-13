@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
-	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -14,13 +13,14 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/magic/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 	"github.com/AlexxIT/go2rtc/pkg/wav"
 	"github.com/AlexxIT/go2rtc/pkg/y4m"
 )
 
-func Open(r io.Reader) (core.Producer, error) {
-	rd := core.NewReadBuffer(r)
-
+// Open selects a producer using buffered lookahead.
+// The reader must support at least 4096 bytes of lookahead.
+func Open(rd core.PeekReader) (core.Producer, error) {
 	b, err := rd.Peek(4)
 	if err != nil {
 		return nil, err
@@ -33,6 +33,8 @@ func Open(r io.Reader) (core.Producer, error) {
 		return wav.Open(rd)
 	case y4m.FourCC:
 		return y4m.Open(rd)
+	case nut.Signature:
+		return nut.Open(rd)
 	}
 
 	switch string(b[:3]) {
@@ -40,12 +42,12 @@ func Open(r io.Reader) (core.Producer, error) {
 		return flv.Open(rd)
 	}
 
-	switch string(b[:2]) {
-	case "\xFF\xD8":
+	switch [2]byte(b) {
+	case [2]byte{0xFF, 0xD8}:
 		return mjpeg.Open(rd)
-	case "\xFF\xF1", "\xFF\xF9":
+	case [2]byte{0xFF, 0xF1}, [2]byte{0xFF, 0xF9}:
 		return aac.Open(rd)
-	case "--":
+	case [2]byte{'-', '-'}:
 		return mpjpeg.Open(rd)
 	}
 
@@ -61,7 +63,7 @@ func Open(r io.Reader) (core.Producer, error) {
 	}
 
 	if i := bytes.Index(b, []byte{0xFF, 0xD8, 0xFF, 0xDB}); i > 0 {
-		_, _ = io.ReadFull(rd, make([]byte, i))
+		_, _ = rd.Discard(i)
 		return mjpeg.Open(rd)
 	}
 

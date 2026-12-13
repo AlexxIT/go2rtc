@@ -9,7 +9,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -44,6 +44,20 @@ func NewConsumer(medias []*core.Media) *Consumer {
 					{Name: core.CodecAAC},
 				},
 			},
+		}
+	}
+
+	// FLAC without a sample rate describes the browser's output capability,
+	// not an input codec. Only this media needs PCM-to-FLAC negotiation.
+	for _, media := range medias {
+		if media.Kind != core.KindAudio {
+			continue
+		}
+		for _, codec := range media.Codecs {
+			if codec.Name == core.CodecFLAC && codec.ClockRate == 0 {
+				media.AllowTranscode = true
+				break
+			}
 		}
 	}
 
@@ -136,14 +150,18 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 				handler.Handler = aac.RTPDepay(handler.Handler)
 			}
 		case core.CodecOpus, core.CodecMP3: // no changes
-		case core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
-			codec.Name = core.CodecFLAC
-			if codec.Channels == 2 {
-				// hacky way for support two channels audio
-				codec.Channels = 1
-				codec.ClockRate *= 2
+		case core.CodecG722, core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
+			// Resolve the actual FLAC output format.
+			flac := transcode.FLACCodec(track.Codec)
+			// Explicit PCM filters can bypass the transcoding capability check.
+			if flac == nil {
+				return errors.New("mp4: unsupported FLAC conversion")
 			}
-			handler.Handler = pcm.FLACEncoder(track.Codec.Name, codec.ClockRate, handler.Handler)
+			// Update the codec already referenced by the sender with the actual
+			// FLAC output parameters, so both the sender and muxer describe
+			// the encoded audio rather than the original PCM format.
+			*codec = *flac
+			handler.Handler = transcode.Handler(codec, track.Codec, handler.Handler)
 
 		default:
 			handler.Handler = nil

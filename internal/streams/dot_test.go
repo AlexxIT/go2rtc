@@ -1,9 +1,8 @@
 package streams
 
 import (
+	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestAppendDOTQuotesHost(t *testing.T) {
@@ -24,11 +23,17 @@ func TestAppendDOTQuotesHost(t *testing.T) {
 			c := tt.conn
 
 			dot := string(c.appendDOT(nil, "producer"))
-			require.Contains(t, dot, tt.host+" [group=host];\n")
-			require.Contains(t, dot, tt.host+" -> 1 [label=")
+			if want := tt.host + " [group=host];\n"; !strings.Contains(dot, want) {
+				t.Fatalf("DOT = %q, missing %q", dot, want)
+			}
+			if want := tt.host + " -> 1 [label="; !strings.Contains(dot, want) {
+				t.Fatalf("DOT = %q, missing %q", dot, want)
+			}
 
 			dot = string(c.appendDOT(nil, "consumer"))
-			require.Contains(t, dot, "1 -> "+tt.host+" [label=")
+			if want := "1 -> " + tt.host + " [label="; !strings.Contains(dot, want) {
+				t.Fatalf("DOT = %q, missing %q", dot, want)
+			}
 		})
 	}
 }

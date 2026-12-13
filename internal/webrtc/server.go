@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
@@ -19,6 +20,21 @@ import (
 const MimeSDP = "application/sdp"
 
 var sessions = map[string]*webrtc.Conn{}
+var sessionsMu sync.Mutex
+
+func storeSession(id string, conn *webrtc.Conn) {
+	sessionsMu.Lock()
+	sessions[id] = conn
+	sessionsMu.Unlock()
+}
+
+func popSession(id string) *webrtc.Conn {
+	sessionsMu.Lock()
+	conn := sessions[id]
+	delete(sessions, id)
+	sessionsMu.Unlock()
+	return conn
+}
 
 func syncHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -40,8 +56,7 @@ func syncHandler(w http.ResponseWriter, r *http.Request) {
 
 	case "DELETE":
 		if id := r.URL.Query().Get("id"); id != "" {
-			if conn, ok := sessions[id]; ok {
-				delete(sessions, id)
+			if conn := popSession(id); conn != nil {
 				_ = conn.Close()
 			} else {
 				http.Error(w, "", http.StatusNotFound)
@@ -210,14 +225,14 @@ func inputWebRTC(w http.ResponseWriter, r *http.Request) {
 	log.Trace().Msgf("[webrtc] WHIP answer\n%s", answer)
 
 	id := strconv.FormatInt(time.Now().UnixNano(), 36)
-	sessions[id] = prod
+	storeSession(id, prod)
 
 	prod.Listen(func(msg any) {
 		switch msg := msg.(type) {
 		case pion.PeerConnectionState:
 			if msg == pion.PeerConnectionStateClosed {
 				stream.RemoveProducer(prod)
-				delete(sessions, id)
+				popSession(id)
 			}
 		}
 	})

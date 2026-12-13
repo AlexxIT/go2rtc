@@ -1,18 +1,26 @@
 package webrtc
 
 import (
+	"errors"
+	"slices"
+
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 )
 
-func (c *Conn) SetOffer(offer string) (err error) {
-	c.offer = offer
+var errNoMediaDescriptions = errors.New("SDP has no media descriptions")
 
+func (c *Conn) SetOffer(offer string) (err error) {
 	sd := &sdp.SessionDescription{}
 	if err = sd.Unmarshal([]byte(offer)); err != nil {
 		return
 	}
+	if len(sd.MediaDescriptions) == 0 {
+		return errNoMediaDescriptions
+	}
+
+	c.offer = offer
 
 	// create transceivers with opposite direction
 	for _, md := range sd.MediaDescriptions {
@@ -31,6 +39,9 @@ func (c *Conn) SetReOffer(offer string) (medias []*core.Media, err error) {
 	sd := &sdp.SessionDescription{}
 	if err = sd.Unmarshal([]byte(offer)); err != nil {
 		return
+	}
+	if len(sd.MediaDescriptions) == 0 {
+		return nil, errNoMediaDescriptions
 	}
 
 	// pion reuses transceivers with the same mid, so create transceivers only for new mids
@@ -139,6 +150,26 @@ transeivers:
 
 		for _, sender := range c.Senders {
 			if sender.Media.ID == tr.Mid() {
+				// Prefer the actual outgoing codec in the SDP answer.
+				// Pion may advertise multiple codecs (e.g. OPUS, PCMU, PCMA),
+				// while go2rtc sends only PCMA. Clients that select the first
+				// codec before receiving RTP (including go2rtc itself) may fail.
+				//
+				// Move the selected payload type to the front, preserving other codecs.
+				// Only apply to sendonly transceivers, since sendrecv may use
+				// different codecs for incoming and outgoing media.
+				if tr.Direction() == webrtc.RTPTransceiverDirectionSendonly {
+					codecs := tr.Sender().GetParameters().Codecs
+					i := slices.IndexFunc(codecs, func(codec webrtc.RTPCodecParameters) bool {
+						return codec.PayloadType == webrtc.PayloadType(sender.Codec.PayloadType)
+					})
+					if i > 0 {
+						codecs = slices.Concat(codecs[i:i+1], codecs[:i], codecs[i+1:])
+						if err = tr.SetCodecPreferences(codecs); err != nil {
+							return
+						}
+					}
+				}
 				continue transeivers
 			}
 		}
@@ -192,12 +223,16 @@ func (c *Conn) GetCompleteAnswer(candidates []string, filter func(*webrtc.ICECan
 		return "", err
 	}
 
-	<-done
-
 	sd := &sdp.SessionDescription{}
 	if err = sd.Unmarshal([]byte(answer)); err != nil {
 		return "", err
 	}
+
+	if len(sd.MediaDescriptions) == 0 {
+		return "", errNoMediaDescriptions
+	}
+
+	<-done
 
 	md := sd.MediaDescriptions[0]
 

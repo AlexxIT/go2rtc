@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/shell"
-	"github.com/stretchr/testify/require"
 )
 
 func TestBinWithSpaces(t *testing.T) {
@@ -16,10 +15,16 @@ func TestBinWithSpaces(t *testing.T) {
 	}
 
 	s := args.String()
-	require.Equal(t, `"C:\Program Files\Symcon\ffmpeg.exe" -hide_banner -i rtsp://example.com -f mjpeg -`, s)
+	if got := s; got != `"C:\Program Files\Symcon\ffmpeg.exe" -hide_banner -i rtsp://example.com -f mjpeg -` {
+		t.Fatalf("s = %q, want %q", got, `"C:\Program Files\Symcon\ffmpeg.exe" -hide_banner -i rtsp://example.com -f mjpeg -`)
+	}
 
 	// shell.QuoteSplit is how internal/exec parses this string back
 	split := shell.QuoteSplit(s)
-	require.Equal(t, `C:\Program Files\Symcon\ffmpeg.exe`, split[0])
-	require.Equal(t, "-hide_banner", split[1])
+	if got := split[0]; got != `C:\Program Files\Symcon\ffmpeg.exe` {
+		t.Fatalf("split[0] = %q, want %q", got, `C:\Program Files\Symcon\ffmpeg.exe`)
+	}
+	if got := split[1]; got != "-hide_banner" {
+		t.Fatalf("split[1] = %q, want %q", got, "-hide_banner")
+	}
 }

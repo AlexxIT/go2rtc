@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 )
 
 type API struct {
@@ -12,7 +12,7 @@ type API struct {
 }
 
 func NewAPI(url, token string) (*API, error) {
-	ws, _, err := websocket.DefaultDialer.Dial(url, nil)
+	ws, err := websocket.Dial(url)
 	if err != nil {
 		return nil, err
 	}

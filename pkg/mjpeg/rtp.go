@@ -12,29 +12,60 @@ import (
 
 func RTPDepay(handlerFunc core.HandlerFunc) core.HandlerFunc {
 	buf := make([]byte, 0, 512*1024) // 512K
+	var timestamp, nextOffset uint32
 
 	return func(packet *rtp.Packet) {
 		//log.Printf("[RTP] codec: %s, size: %6d, ts: %10d, pt: %2d, ssrc: %d, seq: %v, mark: %v", track.Codec.Name, len(packet.Payload), packet.Timestamp, packet.PayloadType, packet.SSRC, packet.SequenceNumber, packet.Marker)
 
 		// https://www.rfc-editor.org/rfc/rfc2435#section-3.1
 		b := packet.Payload
+		// A truncated JPEG header makes the current frame unusable.
+		if len(b) < 8 {
+			buf = buf[:0]
+			return
+		}
 
 		// 3.1.  JPEG header
+		offset := uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
 		t := b[4]
 
 		// 3.1.7.  Restart Marker header
 		if 64 <= t && t <= 127 {
+			// Discard the frame if the optional four-byte header is incomplete.
+			if len(b) < 12 {
+				buf = buf[:0]
+				return
+			}
 			b = b[12:] // skip it
 		} else {
 			b = b[8:]
 		}
 
-		if len(buf) == 0 {
+		// Only the first fragment (offset 0) can carry quantization tables.
+		// A later fragment is useful only if we have already seen the start.
+		if offset == 0 {
+			// A new frame replaces any incomplete frame.
+			buf = buf[:0]
+			timestamp = packet.Timestamp
+		} else if len(buf) == 0 || packet.Timestamp != timestamp || offset != nextOffset {
+			// Missing, reordered or foreign-frame fragments cannot be decoded.
+			buf = buf[:0]
+			return
+		}
+
+		if offset == 0 {
 			var lqt, cqt []byte
+
+			// MakeHeaders expects two 64-byte tables. Together with the
+			// four-byte table header, they require at least 132 bytes.
 
 			// 3.1.8.  Quantization Table header
 			q := packet.Payload[5]
 			if q >= 128 {
+				// Only two 8-bit quantization tables (128 bytes) are supported.
+				if len(b) < 132 || b[1] != 0 || b[2] != 0 || b[3] != 128 {
+					return
+				}
 				lqt = b[4:68]
 				cqt = b[68:132]
 				b = b[132:]
@@ -67,6 +98,7 @@ func RTPDepay(handlerFunc core.HandlerFunc) core.HandlerFunc {
 
 		// 3.1.9.  JPEG Payload
 		buf = append(buf, b...)
+		nextOffset = offset + uint32(len(b))
 
 		if !packet.Marker {
 			return

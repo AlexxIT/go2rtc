@@ -29,6 +29,13 @@ func TestNewClientURLComponents(t *testing.T) {
 			stream: "cam1?user",
 			tcURL:  "rtmp://localhost:1935/siteA",
 		},
+		{
+			name:   "insecure TLS",
+			rawURL: "rtmpx://localhost:443/siteA/cam1",
+			app:    "siteA",
+			stream: "cam1",
+			tcURL:  "rtmps://localhost:443/siteA",
+		},
 	} {
 		t.Run(ca.name, func(t *testing.T) {
 			client := newClientWithHandshake(t, ca.rawURL)

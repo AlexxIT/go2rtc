@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -16,7 +17,8 @@ import (
 type Producer struct {
 	core.Connection
 
-	client *Client
+	client  *Client
+	packets core.Probe
 
 	video, audio *core.Receiver
 
@@ -28,9 +30,15 @@ type Producer struct {
 
 func (c *Producer) Start() error {
 	for {
-		pType, b, err := c.client.ReadPacket()
-		if err != nil {
-			return err
+		var pType byte
+		var b []byte
+		if pkt := c.packets.Pop(); pkt != nil {
+			pType, b = pkt.PayloadType, pkt.Payload
+		} else {
+			var err error
+			if pType, b, err = c.client.ReadPacket(); err != nil {
+				return err
+			}
 		}
 
 		//log.Printf("[DVR] type: %d, len: %d", dataType, len(b))
@@ -96,14 +104,9 @@ func (c *Producer) probe() error {
 		return err
 	}
 
-	rd := core.NewReadBuffer(c.client.rd)
-	rd.BufferSize = core.ProbeSize
-	defer func() {
-		c.client.buf = nil
-		rd.Reset()
-	}()
-
-	c.client.rd = rd
+	rd := c.client.rd
+	c.client.rd = &io.LimitedReader{R: rd, N: core.ProbeSize}
+	defer func() { c.client.rd = rd }()
 
 	// some awful cameras has VERY rare keyframes
 	// so we wait video+audio for default probe time
@@ -126,6 +129,11 @@ func (c *Producer) probe() error {
 
 		tag, b, err := c.client.ReadPacket()
 		if err != nil {
+			return err
+		}
+
+		pkt := &rtp.Packet{Header: rtp.Header{PayloadType: tag}, Payload: b}
+		if err = c.packets.Add(pkt); err != nil {
 			return err
 		}
 

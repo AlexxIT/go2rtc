@@ -11,6 +11,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
@@ -370,7 +371,8 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 
 	sender := core.NewSender(media, codec)
 
-	switch track.Codec.Name {
+	// Packetize the negotiated output format, not the input format.
+	switch codec.Name {
 	case core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
 		// Frame size affects audio delay with Tuya cameras:
 		// Browser sends standard 20ms frames (160 bytes for G.711), but this causes
@@ -378,6 +380,9 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 		// delay to ~2s. Higher values (320+ bytes) don't work and cause issues.
 		// Using 240 bytes (30ms) as optimal balance between latency and stability.
 		frameSize := 240
+
+		// RTP timestamps count sample frames, not bytes of PCM.
+		frames := uint32(frameSize / pcm.BytesPerFrame(codec))
 
 		var buf []byte
 		var seq uint16
@@ -402,7 +407,7 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 				}
 
 				seq++
-				ts += uint32(frameSize)
+				ts += frames
 				buf = buf[frameSize:]
 
 				c.conn.Send += pkt.MarshalSize()
@@ -414,6 +419,15 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 		sender.Handler = func(packet *rtp.Packet) {
 			c.conn.Send += packet.MarshalSize()
 			_ = localTrack.WriteRTP(payloadType, packet)
+		}
+	}
+
+	// Tuya uses its own packetizer instead of webrtc.Conn.AddTrack.
+	// Convert to the negotiated encoding before collecting 240-byte frames.
+	if pcm.BytesPerRTPTick(codec) != 0 && !transcode.SameFormat(codec, track.Codec) {
+		sender.Handler = transcode.Handler(codec, track.Codec, sender.Handler)
+		if sender.Handler == nil {
+			return errors.New("tuya: unsupported audio transcoding")
 		}
 	}
 

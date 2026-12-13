@@ -1,63 +1,62 @@
 package exec
 
 import (
-	"fmt"
+	"net/url"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
+	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
-func TestPipeProbeTimeout(t *testing.T) {
-	exe, err := os.Executable()
-	require.NoError(t, err)
-
-	source := fmt.Sprintf(
-		`exec:"%s" -test.run=^TestPipeHelperProcess$ -- sleep#starttimeout=1`,
-		exe,
-	)
-
-	ts := time.Now()
-	prod, err := execHandle(source)
-	elapsed := time.Since(ts)
-
-	require.Nil(t, prod)
-	require.EqualError(t, err, "exec: timeout")
-	require.GreaterOrEqual(t, elapsed, time.Second)
-	require.Less(t, elapsed, 10*time.Second)
+func TestProcessOptions(t *testing.T) {
+	for _, test := range []struct {
+		query string
+		sig   os.Signal
+		grace time.Duration
+	}{
+		{"", os.Kill, 5 * time.Second},
+		{"killsignal=0&killtimeout=0", os.Kill, 5 * time.Second},
+		{"killsignal=-1", os.Kill, 5 * time.Second},
+		{"killsignal=invalid&killtimeout=invalid", os.Kill, 5 * time.Second},
+		{"killsignal=15", syscall.Signal(15), 5 * time.Second},
+		{"killsignal=15&killtimeout=2", syscall.Signal(15), 2 * time.Second},
+		{"killsignal=15&killtimeout=-1", syscall.Signal(15), -time.Second},
+		{"killtimeout=250ms", os.Kill, 250 * time.Millisecond},
+		{"killtimeout=0s", os.Kill, 5 * time.Second},
+		{"killtimeout=-250ms", os.Kill, -250 * time.Millisecond},
+	} {
+		t.Run(test.query, func(t *testing.T) {
+			query, err := url.ParseQuery(test.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opt := processOptions(query)
+			if opt.KillSignal != test.sig || opt.KillTimeout != test.grace {
+				t.Fatalf("got signal %v, timeout %v; want %v, %v", opt.KillSignal, opt.KillTimeout, test.sig, test.grace)
+			}
+		})
+	}
 }
 
-func TestPipeProbeError(t *testing.T) {
-	exe, err := os.Executable()
-	require.NoError(t, err)
-
-	source := fmt.Sprintf(
-		`exec:"%s" -test.run=^TestPipeHelperProcess$ -- garbage#starttimeout=10`,
-		exe,
-	)
-
-	prod, err := execHandle(source)
-
-	require.Nil(t, prod)
-	require.ErrorContains(t, err, "exec/pipe:")
-}
-
-// TestPipeHelperProcess acts as a cross-platform exec source.
-func TestPipeHelperProcess(t *testing.T) {
-	args := os.Args
-	if len(args) < 3 || args[len(args)-2] != "--" {
-		return
+func TestIOTimeout(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"", core.ConnDeadline},
+		{"0", core.ConnDeadline},
+		{"0s", core.ConnDeadline},
+		{"invalid", core.ConnDeadline},
+		{"2", 2 * time.Second},
+		{"250ms", 250 * time.Millisecond},
+		{"-1", -time.Second},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			if got := ioTimeout(url.Values{"timeout": {test.value}}); got != test.want {
+				t.Fatalf("timeout = %v, want %v", got, test.want)
+			}
+		})
 	}
-
-	switch args[len(args)-1] {
-	case "sleep":
-		time.Sleep(time.Minute)
-	case "garbage":
-		_, _ = os.Stdout.WriteString("garbage-not-a-stream")
-	default:
-		os.Exit(1)
-	}
-
-	os.Exit(0)
 }

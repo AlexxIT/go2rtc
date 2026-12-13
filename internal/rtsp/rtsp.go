@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/app"
 	"github.com/AlexxIT/go2rtc/internal/streams"
@@ -104,7 +105,7 @@ func rtspHandler(rawURL string) (core.Producer, error) {
 		conn.Keepalive = core.Atoi(query.Get("keepalive"))
 		conn.Keyframe = query.Get("keyframe")
 		conn.Media = query.Get("media")
-		conn.Timeout = core.Atoi(query.Get("timeout"))
+		conn.Timeout = time.Duration(core.Atoi(query.Get("timeout"))) * time.Second
 		conn.Transport = query.Get("transport")
 	} else {
 		conn.Backchannel = true
@@ -245,7 +246,7 @@ func tcpHandler(conn *rtsp.Conn) {
 
 			query := conn.URL.Query()
 			if s := query.Get("timeout"); s != "" {
-				conn.Timeout = core.Atoi(s)
+				conn.Timeout = time.Duration(core.Atoi(s)) * time.Second
 			}
 
 			log.Debug().Str("stream", name).Msg("[rtsp] new producer")

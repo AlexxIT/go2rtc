@@ -5,7 +5,6 @@ import (
 	"net"
 	"slices"
 
-	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/nack"
@@ -89,7 +88,7 @@ func (f *Filters) InterfaceFilter(name string) bool {
 }
 
 func (f *Filters) IPFilter(ip net.IP) bool {
-	return f == nil || f.IPs == nil || core.Contains(f.IPs, ip.String())
+	return f == nil || f.IPs == nil || slices.Contains(f.IPs, ip.String())
 }
 
 // registerInterceptors is webrtc.RegisterDefaultInterceptors (pion/webrtc/v4@v4.2.25
@@ -265,6 +264,13 @@ func RegisterDefaultCodecs(m *webrtc.MediaEngine) error {
 				ClockRate: 8000,
 			},
 			PayloadType: 8,
+		},
+		{
+			RTPCodecCapability: webrtc.RTPCodecCapability{
+				MimeType:  webrtc.MimeTypeG722,
+				ClockRate: 8000,
+			},
+			PayloadType: 9,
 		},
 	} {
 		if err := m.RegisterCodec(codec, webrtc.RTPCodecTypeAudio); err != nil {
