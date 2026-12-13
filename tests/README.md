@@ -37,7 +37,7 @@ go run ./tests -bin /tmp/go2rtc -parallel 2
 
 Each scenario has its own server process, ports and artifacts. Increase `-parallel` cautiously on machines with limited CPU resources.
 
-The suite is also available through the **App tests** GitHub Actions workflow. It is not executed by `go test ./...`. Exit codes: `0` success, `1` test failure, `2` invalid options or missing prerequisites.
+The suite is also available through the **App tests** GitHub Actions workflow, with `run`, `parallel` (default `2`) and `failfast` inputs. It is not executed by `go test ./...`. Exit codes: `0` success, `1` test failure, `2` invalid options or missing prerequisites.
 
 ## Coverage
 
