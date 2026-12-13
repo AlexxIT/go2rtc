@@ -42,7 +42,7 @@ Format: `rtsp...#{param1}#{param2}#{param3}`
 - Change keepalive interval `#keepalive=10` (in seconds). Or disable it with `#keepalive=-1`, because some cameras [corrupt the stream](https://github.com/AlexxIT/go2rtc/pull/2746) when they get an `OPTIONS` request while streaming.
 - Ignore audio - `#media=video` or ignore video - `#media=audio`
 - Ignore two-way audio API `#backchannel=0` - important for some glitchy cameras
-- Add two-way audio to the playing stream without a reconnect `#backchannel=noplay`. go2rtc sets up the speaker in the stream that is already playing and sends no new PLAY. Only for cameras that play the backchannel without a new PLAY, like Dahua doorbells. On other cameras the talk stays silent, and the video may pause for a few seconds
+- Add two-way audio to the playing stream without a reconnect `#backchannel=noplay`. go2rtc sets up the speaker in the stream that is already playing and sends no new PLAY. Only for cameras that play the backchannel without a new PLAY, like Dahua doorbells. If the camera refuses the SETUP, go2rtc reconnects as without the option. On other cameras the talk stays silent, and the video may pause for 1 to 3 s. With UDP transport the option has no effect
 - Use WebSocket transport `#transport=ws...`
 
 ### Keyframes

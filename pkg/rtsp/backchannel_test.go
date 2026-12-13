@@ -845,13 +845,49 @@ func TestBackchannelNoPlayRefused(t *testing.T) {
 	waitBackchannelRTP(t, cam, mic, 1)
 }
 
+// TestBackchannelNoPlayUDP - the option does not apply to UDP transport, so the
+// backchannel still goes through the separate session.
+func TestBackchannelNoPlayUDP(t *testing.T) {
+	cam := newFakeCamera(t, -1)
+	defer cam.ln.Close()
+
+	client, backchannel := playingClientWith(t, cam, func(c *Conn) {
+		c.NoPlay = true
+		c.Transport = "udp"
+	})
+	defer client.Stop()
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+	if got := cam.sessionCount(); got != 2 {
+		t.Fatalf("sessions = %d, want 2", got)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(0); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(0) = %v, want %v", got, want)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay}, cam.methods(1); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(1) = %v, want %v", got, want)
+	}
+}
+
 // playingClient starts the video of the camera and returns its backchannel media.
 func playingClient(t *testing.T, cam *fakeCamera, noPlay bool) (*Conn, *core.Media) {
+	t.Helper()
+	return playingClientWith(t, cam, func(c *Conn) { c.NoPlay = noPlay })
+}
+
+// playingClientWith is playingClient with more options of the client.
+func playingClientWith(t *testing.T, cam *fakeCamera, options func(*Conn)) (*Conn, *core.Media) {
 	t.Helper()
 
 	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
 	client.Backchannel = true
-	client.NoPlay = noPlay
+	options(client)
 	if err := client.Dial(); err != nil {
 		t.Fatal(err)
 	}
