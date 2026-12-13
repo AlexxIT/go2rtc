@@ -39,7 +39,9 @@ func probe(t *scenario, dir, label, target string) []track {
 // A zero duration records until finishRecording is called. The process
 // timeout still bounds the recording if a scenario fails.
 func (s *server) capture(t *scenario, label string, input []string, spec mediaSpec, duration float64) *process {
-	args := append(append([]string{}, ffmpegArgs...), "-probesize", "500000", "-analyzeduration", "2000000")
+	// Preserve warnings in the recording log and fail if any mapped stream
+	// receives no packets, even if FFmpeg would otherwise exit successfully.
+	args := append(append([]string{}, ffmpegArgs...), "-loglevel", "warning", "-abort_on", "empty_output_stream", "-probesize", "500000", "-analyzeduration", "2000000")
 	if duration == 0 {
 		args = append(args, "-stdin")
 	}
