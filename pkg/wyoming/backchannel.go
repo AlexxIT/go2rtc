@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -54,8 +54,8 @@ func (b *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 	}
 
 	// Keep the event metadata consistent with the transmitted samples.
-	if !pcm.SameFormat(codec, track.Codec) {
-		sender.Handler = pcm.TranscodeHandler(codec, track.Codec, sender.Handler)
+	if !transcode.SameFormat(codec, track.Codec) {
+		sender.Handler = transcode.Handler(codec, track.Codec, sender.Handler)
 		if sender.Handler == nil {
 			return fmt.Errorf("wyoming: unsupported audio transcoding")
 		}

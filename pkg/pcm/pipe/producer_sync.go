@@ -1,10 +1,13 @@
-package pcm
+package pipe
 
 import (
+	"fmt"
 	"io"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -20,7 +23,7 @@ func OpenSync(codec *core.Codec, rd io.Reader) *ProducerSync {
 		{
 			Kind:      core.KindAudio,
 			Direction: core.DirectionRecvonly,
-			Codecs:    ProducerCodecs(),
+			Codecs:    pcm.ProducerCodecs(),
 		},
 	}
 
@@ -45,6 +48,10 @@ func (p *ProducerSync) Start() error {
 		return nil
 	}
 
+	if p.onClose != nil {
+		defer p.onClose()
+	}
+
 	var pktSeq uint16
 	var pktTS uint32          // time in frames
 	var pktTime time.Duration // time in seconds
@@ -52,11 +59,15 @@ func (p *ProducerSync) Start() error {
 	t0 := time.Now()
 
 	dst := p.Receivers[0].Codec
-	transcode := Transcode(dst, p.src)
+	convert := transcode.Bytes(dst, p.src)
+	if convert == nil {
+		return fmt.Errorf("pcm: can't convert %s to %s", p.src, dst)
+	}
 
 	const chunkDuration = 20 * time.Millisecond
-	chunkBytes := BytesPerDuration(p.src, chunkDuration)
-	chunkFrames := uint32(FramesPerDuration(dst, chunkDuration))
+	chunkBytes := pcm.BytesPerDuration(p.src, chunkDuration)
+	srcFrameSize := pcm.BytesPerRTPTick(p.src)
+	dstFrameSize := pcm.BytesPerRTPTick(dst)
 
 	for {
 		buf := make([]byte, chunkBytes)
@@ -66,6 +77,18 @@ func (p *ProducerSync) Start() error {
 			break
 		}
 
+		payload := convert(buf[:n])
+		p.Recv += n
+
+		if d := pktTime - time.Since(t0); d > 0 {
+			time.Sleep(d)
+		}
+		pktTime += time.Duration(n/srcFrameSize) * time.Second / time.Duration(p.src.ClockRate)
+
+		if len(payload) == 0 {
+			continue
+		}
+
 		pkt := &core.Packet{
 			Header: rtp.Header{
 				Version:        2,
@@ -73,23 +96,13 @@ func (p *ProducerSync) Start() error {
 				SequenceNumber: pktSeq,
 				Timestamp:      pktTS,
 			},
-			Payload: transcode(buf[:n]),
-		}
-
-		if d := pktTime - time.Since(t0); d > 0 {
-			time.Sleep(d)
+			Payload: payload,
 		}
 
 		p.Receivers[0].WriteRTP(pkt)
-		p.Recv += n
 
 		pktSeq++
-		pktTS += chunkFrames
-		pktTime += chunkDuration
-	}
-
-	if p.onClose != nil {
-		p.onClose()
+		pktTS += uint32(len(payload) / dstFrameSize)
 	}
 
 	return nil

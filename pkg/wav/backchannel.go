@@ -4,10 +4,10 @@ import (
 	"errors"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 )
 
-func NewBackchannel(wr pcm.PipeWriter, audio string) (*pcm.Backchannel, error) {
+func NewBackchannel(wr pipe.PipeWriter, audio string) (*pipe.Backchannel, error) {
 	var codecs []*core.Codec
 	if audio != "" {
 		codec := core.ParseCodecString(audio)
@@ -27,7 +27,7 @@ func NewBackchannel(wr pcm.PipeWriter, audio string) (*pcm.Backchannel, error) {
 		}
 	}
 
-	return &pcm.Backchannel{
+	return &pipe.Backchannel{
 		Connection: core.Connection{
 			ID:         core.NewID(),
 			FormatName: "wav",

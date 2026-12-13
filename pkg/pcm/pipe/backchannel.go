@@ -1,4 +1,4 @@
-package pcm
+package pipe
 
 import (
 	"encoding/json"
@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
 // PipeWriter is an open writable destination. Close interrupts
@@ -46,7 +47,7 @@ func NewBackchannel(wr PipeWriter, audio string) (*Backchannel, error) {
 				Codecs:    []*core.Codec{codec},
 
 				// Only concrete formats supported by the PCM converter.
-				AllowTranscode: CanTranscode(codec, codec),
+				AllowTranscode: transcode.CanTranscode(codec, codec),
 			}},
 		},
 		Writer: wr,
@@ -79,8 +80,8 @@ func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 
 		// Codec negotiation has already checked conversion support.
 		// Avoid converting identical formats.
-		if !SameFormat(dst, track.Codec) {
-			handler = TranscodeHandler(dst, track.Codec, handler)
+		if !transcode.SameFormat(dst, track.Codec) {
+			handler = transcode.Handler(dst, track.Codec, handler)
 			if handler == nil {
 				return fmt.Errorf("%s: unsupported audio transcoding", p.FormatName)
 			}

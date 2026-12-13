@@ -8,8 +8,9 @@ import (
 	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 	"github.com/AlexxIT/go2rtc/pkg/pcm/s16le"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -196,7 +197,7 @@ func (s *satellite) playAudio(codec *core.Codec, rd io.Reader) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	prod := pcm.OpenSync(codec, rd)
+	prod := pipe.OpenSync(codec, rd)
 	prod.OnClose(cancel)
 
 	if err := s.srv.SndHandler(prod); err != nil {
@@ -242,8 +243,8 @@ func (c *micConsumer) AddTrack(media *core.Media, codec *core.Codec, track *core
 	})
 
 	// Convert before repacking into 20 ms chunks in the output format.
-	if !pcm.SameFormat(codec, track.Codec) {
-		sender.Handler = pcm.TranscodeHandler(codec, track.Codec, sender.Handler)
+	if !transcode.SameFormat(codec, track.Codec) {
+		sender.Handler = transcode.Handler(codec, track.Codec, sender.Handler)
 		if sender.Handler == nil {
 			return fmt.Errorf("wyoming: unsupported audio transcoding")
 		}

@@ -1,6 +1,6 @@
 # Audio transcoding
 
-Automatic audio codec matching with native Go transcoding, without FFmpeg. The `transcode` package selects the source and destination codecs. The destination performs the conversion using `pkg/pcm` and keeps its negotiated codec and RTP payload type.
+Automatic audio codec matching with native Go transcoding, without FFmpeg. The `transcode` package selects the source and destination codecs and performs the conversion. The destination keeps its negotiated codec and RTP payload type.
 
 ## Examples
 
@@ -44,11 +44,11 @@ These are examples of negotiated formats, not fixed mappings. The result depends
 | G722 | G.722, 64 kbit/s, mono | 8000 | 16000 |
 | FLAC | Verbatim FLAC, output only | Sample rate | Sample rate |
 
-PCM, G.711 and G.722 can be converted in either direction, including changes in sample rate, byte order and channel count. Native conversion supports PCM and G.711 rates up to 48 kHz and up to two channels. Stereo-to-stereo conversion between different formats is not supported (the converter would lose stereo separation). Identical formats can be copied.
+PCM, G.711 and G.722 can be converted in either direction, including changes in sample rate, byte order and channel count. Native conversion supports PCM and G.711 rates from 7350 to 96000 Hz and up to two channels. Stereo resampling preserves both channels. Identical formats can be copied.
 
 G.722 uses an 8 kHz RTP clock with 16 kHz audio samples. Matching uses the actual sample rate, not the RTP clock rate, when ranking conversions.
 
-An unspecified FLAC sample rate requests the built-in FLAC encoder. The output format is derived from the source. G.722 is decoded to 16 kHz PCM before FLAC encoding. The FLAC encoder supports a fixed set of sample rates; its existing stereo workaround writes interleaved samples as mono at twice the input rate. Native FLAC is not decoded by this package.
+An unspecified FLAC sample rate requests the built-in FLAC encoder. The output format is derived from the source. G.722 is decoded to 16 kHz PCM before FLAC encoding. The verbatim FLAC encoder supports 8000, 16000, 22050, 24000, 32000, 44100, 48000 and 96000 Hz, preserving mono or stereo without changing the sample rate. Native FLAC is not decoded by this package.
 
 AAC, Opus and other unsupported codecs can be copied when compatible, but cannot be transcoded by this package. Use FFmpeg for those conversions.
 
@@ -100,4 +100,4 @@ Only an audio destination (`sendonly` media) with `AllowTranscode` enabled can r
 
 `MatchCodec` uses the same priorities when a source codec is already selected, for example when restoring an RTSP backchannel after reconnect.
 
-See [audio_test.go](audio_test.go) for codec negotiation and priority tests, and [pkg/pcm](../pcm) for the actual conversion and RTP timestamp handling.
+See [audio_test.go](audio_test.go) for codec negotiation and priority tests. The conversion uses [pkg/pcm](../pcm) for sample processing, [pkg/g722](../g722) for G.722 and [pkg/flac](../flac) for verbatim FLAC encoding.

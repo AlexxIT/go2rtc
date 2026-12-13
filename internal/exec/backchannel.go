@@ -7,12 +7,12 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 	"github.com/AlexxIT/go2rtc/pkg/wav"
 )
 
 func handleBackchannel(source string, args []string, query url.Values) (core.Producer, error) {
-	var prod *pcm.Backchannel
+	var prod *pipe.Backchannel
 	var err error
 
 	audio := query.Get("audio")
@@ -22,7 +22,7 @@ func handleBackchannel(source string, args []string, query url.Values) (core.Pro
 	case "", "wav":
 		prod, err = wav.NewBackchannel(nil, audio)
 	case "pcm":
-		prod, err = pcm.NewBackchannel(nil, audio)
+		prod, err = pipe.NewBackchannel(nil, audio)
 	default:
 		err = errors.New("exec: unsupported backchannel format: " + format)
 	}
@@ -52,7 +52,7 @@ func handleBackchannel(source string, args []string, query url.Values) (core.Pro
 }
 
 // TimeoutWriter supplies Write and Close. Wait joins the child and includes
-// its final diagnostics, without exposing process management to pkg/pcm.
+// its final diagnostics, without exposing process management to pkg/pcm/pipe.
 type backchannelWriter struct {
 	*core.TimeoutWriter
 	process *exec.Process

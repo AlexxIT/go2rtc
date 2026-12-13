@@ -23,13 +23,18 @@ func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
 		return a.MatchMedia(b)
 	}
 
+	return matchCodecs(a.Codecs, b.Codecs, reverse)
+}
+
+// Keep the original argument order for wildcard matches and equal scores.
+func matchCodecs(a, b []*core.Codec, reverse bool) (*core.Codec, *core.Codec) {
 	// Copy-compatible formats always win. Otherwise keep the best supported
 	// conversion while searching for an exact match in a single pass.
 	var bestA, bestB *core.Codec
 	var bestScore int
 
-	for _, ac := range a.Codecs {
-		for _, bc := range b.Codecs {
+	for _, ac := range a {
+		for _, bc := range b {
 			dst, src := bc, ac
 			if reverse {
 				dst, src = ac, bc
@@ -60,41 +65,39 @@ const (
 // The legacy match is evaluated in the original argument order to preserve
 // the asymmetric wildcard rules of core.Codec.Match.
 func matchScore(dst, src *core.Codec, same bool) int {
-	dstWidth := pcm.BytesPerSample(dst)
-	dstRate := dst.SampleRate()
+	// Concrete PCM uses zero channels for mono, not a wildcard.
+	// Keep legacy matching for capability queries with unknown rates.
+	if pcm.BytesPerRTPTick(dst) != 0 && dst.ClockRate != 0 && src.ClockRate != 0 {
+		same = SameFormat(dst, src)
+	}
 
-	if dst.Name == core.CodecFLAC && dstRate == 0 {
-		// An unspecified FLAC format requests the verbatim encoder, not
-		// native FLAC input. Rank the actual output format.
-		srcFlac := pcm.FLACCodec(src)
-		if srcFlac == nil || !srcFlac.Match(dst) {
-			return scoreIncompatible
-		}
+	// An unspecified FLAC format requests encoding, not native FLAC copy.
+	if same && !(dst.Name == core.CodecFLAC && dst.ClockRate == 0) {
+		return scoreCopy
+	}
+
+	dst = outputCodec(dst, src)
+	if dst == nil {
+		return scoreIncompatible
+	}
+
+	// Rank the actual output format, not a wildcard request. Decoding
+	// G.722 produces 16-bit samples; encoding to G.722 remains lossy.
+	srcWidth := pcm.BytesPerSample(src)
+	dstWidth := pcm.BytesPerSample(dst)
+	if src.Name == core.CodecG722 {
+		srcWidth = 2
+	}
+	if dst.Name == core.CodecFLAC {
 		dstWidth = 2
-		dstRate = srcFlac.ClockRate
-	} else {
-		// Concrete PCM uses zero channels for mono, not a wildcard.
-		// Keep legacy matching for capability queries with unknown rates.
-		if (dstWidth != 0 || dst.Name == core.CodecG722) && dst.ClockRate != 0 && src.ClockRate != 0 {
-			same = pcm.SameFormat(dst, src)
-		}
-		if same {
-			return scoreCopy
-		}
-		if !pcm.CanTranscode(dst, src) {
-			return scoreIncompatible
-		}
 	}
 
 	// Preserving sample width takes precedence over preserving the rate.
 	score := 1
-	switch {
-	case dstWidth != 0 && dstWidth == pcm.BytesPerSample(src):
-		score += 2
-	case src.Name == core.CodecG722 && dstWidth == 2:
+	if dstWidth != 0 && dstWidth == srcWidth {
 		score += 2
 	}
-	if dstRate == src.SampleRate() {
+	if dst.SampleRate() == src.SampleRate() {
 		score++
 	}
 	return score
@@ -103,13 +106,10 @@ func matchScore(dst, src *core.Codec, same bool) int {
 // MatchCodec matches an input track against a destination media, for example
 // when restoring a backchannel after reconnect.
 func MatchCodec(media *core.Media, src *core.Codec) *core.Codec {
-	if !media.AllowTranscode || media.Direction != core.DirectionSendonly {
+	if media.Kind != core.KindAudio || !media.AllowTranscode || media.Direction != core.DirectionSendonly {
 		return media.MatchCodec(src)
 	}
-	// The input is already selected, so reuse MatchMedia with one codec
-	// instead of maintaining a second set of conversion rules.
-	codec, _ := MatchMedia(media, &core.Media{
-		Kind: media.Kind, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{src},
-	})
+	// The input is already selected. Use the same ranking as MatchMedia.
+	codec, _ := matchCodecs(media.Codecs, []*core.Codec{src}, true)
 	return codec
 }

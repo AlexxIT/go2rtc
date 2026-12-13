@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
@@ -732,7 +731,7 @@ func TestG722Backchannel(t *testing.T) {
 				if got := waitPlayed(t, cam); got != wantSession {
 					t.Fatalf("PLAY session = %d, want %d", got, wantSession)
 				}
-				want := pcm.Transcode(dst, tt.src)(tt.payload)
+				want := transcode.Bytes(dst, tt.src)(tt.payload)
 				for seq := range uint16(200) {
 					mic.Input(&rtp.Packet{Header: rtp.Header{Version: 2, Marker: true, SequenceNumber: seq}, Payload: tt.payload})
 					select {

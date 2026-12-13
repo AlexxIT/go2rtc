@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 	"github.com/AlexxIT/go2rtc/pkg/wav"
 )
 
@@ -24,7 +24,7 @@ func TestExecBackchannelExitError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := prod.(*pcm.Backchannel)
+	p := prod.(*pipe.Backchannel)
 	defer p.Stop()
 	media := p.GetMedias()[0]
 	track := core.NewReceiver(media, media.Codecs[0])
@@ -73,7 +73,7 @@ func TestExecBackchannelFormats(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p := prod.(*pcm.Backchannel)
+			p := prod.(*pipe.Backchannel)
 			t.Cleanup(func() { _ = p.Stop() })
 			if got, want := p.FormatName, tc.format; got != want {
 				t.Fatalf("format = %q, want %q", got, want)

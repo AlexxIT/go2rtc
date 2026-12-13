@@ -89,6 +89,7 @@ func TestMatchMediaConversionPriority(t *testing.T) {
 	pcma16 := &core.Codec{Name: core.CodecPCMA, ClockRate: 16000, PayloadType: 105}
 	pcmlStereo := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: 2}
 	pcmStereo := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, Channels: 2}
+	pcmStereo96 := &core.Codec{Name: core.CodecPCM, ClockRate: 96000, Channels: 2}
 
 	for _, tt := range []struct {
 		name    string
@@ -109,8 +110,8 @@ func TestMatchMediaConversionPriority(t *testing.T) {
 		{"G711 width before rate", pcmu16, []*core.Codec{pcm, pcmu48}, pcmu48},
 		{"prefer advertised order on ties", pcml, []*core.Codec{pcmu48, pcma16, pcmu16}, pcma16},
 		{"resampling fallback", pcml, []*core.Codec{pcmu48}, pcmu48},
-		// The current converter cannot preserve stereo when changing encoding.
-		{"unsupported stereo conversion", pcmlStereo, []*core.Codec{pcmStereo}, nil},
+		{"preserve stereo", pcmlStereo, []*core.Codec{pcmStereo}, pcmStereo},
+		{"stereo resampling", pcmlStereo, []*core.Codec{pcmStereo96}, pcmStereo96},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
@@ -211,6 +212,29 @@ func TestMatchG722(t *testing.T) {
 		}
 		if got := MatchCodec(dst, tt.src); got != tt.want {
 			t.Fatalf("reconnect: %v, want %v", got, tt.want)
+		}
+	}
+}
+
+func TestMatchScore(t *testing.T) {
+	linear := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+	narrow := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	flac := &core.Codec{Name: core.CodecFLAC}
+
+	// Keep the documented scores, including the asymmetric G.722 costs.
+	for _, tt := range []struct {
+		src  *core.Codec
+		want [4]int
+	}{
+		{linear, [4]int{5, 2, 1, 4}},
+		{wide, [4]int{4, 5, 1, 4}},
+		{narrow, [4]int{1, 1, 5, 2}},
+	} {
+		for i, dst := range []*core.Codec{linear, wide, narrow, flac} {
+			if got := matchScore(dst, tt.src, tt.src.Match(dst)); got != tt.want[i] {
+				t.Fatalf("%s -> %s: score %d, want %d", tt.src, dst, got, tt.want[i])
+			}
 		}
 	}
 }
