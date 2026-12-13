@@ -5,6 +5,8 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
+// Bytes converts codec payloads. For AAC, each call takes one raw access unit.
+// Use Handler to convert RTP packetized AAC.
 func Bytes(dst, src *core.Codec) func([]byte) []byte {
 	if !CanTranscode(dst, src) {
 		return nil
@@ -40,7 +42,9 @@ func Bytes(dst, src *core.Codec) func([]byte) []byte {
 
 	return func(b []byte) []byte {
 		// Ignore an incomplete input frame, including a partial stereo pair.
-		b = b[:len(b)/frameSize*frameSize]
+		if frameSize > 1 {
+			b = b[:len(b)/frameSize*frameSize]
+		}
 		samples := decode(b)
 		for _, filter := range filters {
 			samples = filter(samples)

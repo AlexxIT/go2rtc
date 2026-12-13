@@ -48,7 +48,7 @@ func NewConsumer(medias []*core.Media) *Consumer {
 	}
 
 	// FLAC without a sample rate describes the browser's output capability,
-	// not an input codec. Only this media needs PCM-to-FLAC negotiation.
+	// not an input codec. Only this media needs FLAC encoding.
 	for _, media := range medias {
 		if media.Kind != core.KindAudio {
 			continue
@@ -74,7 +74,7 @@ func NewConsumer(medias []*core.Media) *Consumer {
 	}
 }
 
-func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver) error {
+func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Receiver) error {
 	trackID := byte(len(c.Senders))
 
 	codec := track.Codec.Clone()
@@ -146,10 +146,13 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 
 		switch track.Codec.Name {
 		case core.CodecAAC:
-			if track.Codec.IsRTP() {
-				handler.Handler = aac.RTPDepay(handler.Handler)
+			if dst == nil || dst.Name != core.CodecFLAC {
+				if track.Codec.IsRTP() {
+					handler.Handler = aac.RTPDepay(handler.Handler)
+				}
+				break
 			}
-		case core.CodecOpus, core.CodecMP3: // no changes
+			fallthrough
 		case core.CodecG722, core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
 			// Resolve the actual FLAC output format.
 			flac := transcode.FLACCodec(track.Codec)
@@ -162,6 +165,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 			// the encoded audio rather than the original PCM format.
 			*codec = *flac
 			handler.Handler = transcode.Handler(codec, track.Codec, handler.Handler)
+		case core.CodecOpus, core.CodecMP3: // no changes
 
 		default:
 			handler.Handler = nil

@@ -227,9 +227,9 @@ func TestMatchScore(t *testing.T) {
 		src  *core.Codec
 		want [4]int
 	}{
-		{linear, [4]int{5, 2, 1, 4}},
-		{wide, [4]int{4, 5, 1, 4}},
-		{narrow, [4]int{1, 1, 5, 2}},
+		{linear, [4]int{9, 6, 5, 8}},
+		{wide, [4]int{8, 9, 5, 8}},
+		{narrow, [4]int{5, 5, 9, 6}},
 	} {
 		for i, dst := range []*core.Codec{linear, wide, narrow, flac} {
 			if got := matchScore(dst, tt.src, tt.src.Match(dst)); got != tt.want[i] {

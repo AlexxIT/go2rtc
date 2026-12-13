@@ -1,6 +1,7 @@
 package transcode
 
 import (
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
@@ -21,13 +22,14 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 	var seq uint16
 	var ts uint32
 
-	return func(packet *rtp.Packet) {
+	convert := func(packet *rtp.Packet) {
 		payload := f(packet.Payload)
 		if len(payload) == 0 {
 			return
 		}
 
 		clone := *packet
+		clone.Version = 2
 		clone.Payload = payload
 		clone.SequenceNumber = seq
 		clone.Timestamp = ts
@@ -39,4 +41,9 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 
 		handler(&clone)
 	}
+
+	if src.Name == core.CodecAAC && src.IsRTP() {
+		return aac.RTPDepay(convert)
+	}
+	return convert
 }

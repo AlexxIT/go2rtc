@@ -57,7 +57,7 @@ func matchCodecs(a, b []*core.Codec, reverse bool) (*core.Codec, *core.Codec) {
 
 const (
 	scoreIncompatible = 0
-	scoreCopy         = 5
+	scoreCopy         = 9
 )
 
 // matchScore ranks a pair of audio codecs: zero means incompatible,
@@ -82,10 +82,10 @@ func matchScore(dst, src *core.Codec, same bool) int {
 	}
 
 	// Rank the actual output format, not a wildcard request. Decoding
-	// G.722 produces 16-bit samples; encoding to G.722 remains lossy.
+	// G.722 and AAC-LC produce 16-bit samples; encoding to G.722 remains lossy.
 	srcWidth := pcm.BytesPerSample(src)
 	dstWidth := pcm.BytesPerSample(dst)
-	if src.Name == core.CodecG722 {
+	if src.Name == core.CodecG722 || src.Name == core.CodecAAC {
 		srcWidth = 2
 	}
 	if dst.Name == core.CodecFLAC {
@@ -94,6 +94,10 @@ func matchScore(dst, src *core.Codec, same bool) int {
 
 	// Preserving sample width takes precedence over preserving the rate.
 	score := 1
+	// Prefer cheaper PCM/G.711/G.722 conversions over AAC decoding.
+	if src.Name != core.CodecAAC {
+		score += 4
+	}
 	if dstWidth != 0 && dstWidth == srcWidth {
 		score += 2
 	}

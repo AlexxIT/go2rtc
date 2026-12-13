@@ -1,6 +1,7 @@
 package transcode
 
 import (
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
@@ -15,21 +16,28 @@ func SameFormat(dst, src *core.Codec) bool {
 
 // CanTranscode reports whether the built-in PCM converter supports both
 // formats, without allocating a converter during codec negotiation.
-// It supports G.711, G.722 and signed 16-bit PCM.
+// AAC-LC is supported as an input format.
 func CanTranscode(dst, src *core.Codec) bool {
-	return validFormat(dst) && validFormat(src)
+	return canEncode(dst) && canDecode(src)
 }
 
-// The PCM converter supports concrete formats from 7350 to 96000 Hz and up to two channels.
-func validFormat(codec *core.Codec) bool {
+func canDecode(codec *core.Codec) bool {
+	return canEncode(codec) || aac.LCConfig(codec) != nil
+}
+
+// canEncode reports whether the PCM/G.711/G.722 encoder supports the format.
+func canEncode(codec *core.Codec) bool {
 	if codec == nil {
 		return false
 	}
+
 	if codec.Name == core.CodecG722 {
 		return codec.ClockRate == 8000 && codec.Channels <= 1
 	}
-	return pcm.BytesPerSample(codec) != 0 && codec.ClockRate >= 7350 &&
-		codec.ClockRate <= 96000 && codec.Channels <= 2
+
+	return pcm.BytesPerSample(codec) != 0 &&
+		codec.ClockRate >= 7350 && codec.ClockRate <= 96000 &&
+		codec.Channels <= 2
 }
 
 // outputCodec resolves the format of a supported conversion. Copy and

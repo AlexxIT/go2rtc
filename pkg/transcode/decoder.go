@@ -3,6 +3,7 @@ package transcode
 import (
 	"encoding/binary"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/g722"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
@@ -11,6 +12,20 @@ import (
 // newDecoder converts encoded audio to interleaved signed 16-bit samples.
 func newDecoder(codec *core.Codec) func([]byte) []int16 {
 	switch codec.Name {
+	case core.CodecAAC:
+		decoder, err := aac.NewDecoder(aac.LCConfig(codec))
+		if err != nil {
+			return nil
+		}
+		var samples []int16
+		return func(src []byte) []int16 {
+			var err error
+			samples, err = decoder.Decode(samples[:0], src)
+			if err != nil {
+				return nil
+			}
+			return samples
+		}
 	case core.CodecG722:
 		var decoder g722.Decoder
 		return func(src []byte) []int16 {

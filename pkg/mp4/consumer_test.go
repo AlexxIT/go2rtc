@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
@@ -92,5 +93,37 @@ func TestConsumerG722(t *testing.T) {
 	}
 	if _, err := c.muxer.GetInit(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConsumerAAC(t *testing.T) {
+	for _, want := range []string{core.CodecFLAC, core.CodecAAC} {
+		t.Run(want, func(t *testing.T) {
+			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{{Name: core.CodecFLAC}}}
+			if want == core.CodecAAC {
+				dst.Codecs = append(dst.Codecs, &core.Codec{Name: core.CodecAAC})
+			}
+			c := NewConsumer([]*core.Media{dst})
+			defer c.Stop()
+			codec := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 48000, 2, false))
+			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}}
+			a, b := transcode.MatchMedia(src, dst)
+			if a != codec || b == nil || b.Name != want {
+				t.Fatalf("unexpected match: %v -> %v", a, b)
+			}
+			if err := c.AddTrack(dst, b, core.NewReceiver(src, a)); err != nil {
+				t.Fatal(err)
+			}
+			defer c.Senders[0].Wait()
+			defer c.Senders[0].Close()
+			out := c.Senders[0].Codec
+			if out.Name != want || out.ClockRate != 48000 || out.Channels != 2 || out.IsRTP() ||
+				c.muxer.codecs[0] != out || codec.Name != core.CodecAAC {
+				t.Fatalf("unexpected output codec %v", out)
+			}
+			if _, err := c.muxer.GetInit(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

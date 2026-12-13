@@ -3,12 +3,13 @@ package transcode
 import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flac"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
 // FLACCodec describes the output of the verbatim encoder without creating it.
 // Preserve the input sample rate and channel count.
 func FLACCodec(src *core.Codec) *core.Codec {
-	if !validFormat(src) {
+	if !canDecode(src) {
 		return nil
 	}
 
@@ -32,7 +33,7 @@ func flacHandler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFun
 	}
 
 	// PCM and G.711 can be encoded directly without an intermediate buffer.
-	if src.Name != core.CodecG722 {
+	if pcm.BytesPerSample(src) != 0 {
 		return flac.Encoder(src.Name, dst.ClockRate, dst.Channels, handler)
 	}
 

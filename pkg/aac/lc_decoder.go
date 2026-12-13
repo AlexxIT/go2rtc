@@ -32,49 +32,9 @@ type Decoder struct {
 
 // NewDecoder reads MPEG-4 AudioSpecificConfig (not an ADTS header).
 func NewDecoder(conf []byte) (*Decoder, error) {
-	r := bits.NewReader(conf)
-	if r.ReadBits8(5) != TypeAACLC {
-		if r.EOF {
-			return nil, errLCData
-		}
-		return nil, errLCUnsupported
-	}
-	rate := int(r.ReadBits8(4))
-	if rate == 15 {
-		hz := r.ReadBits(24)
-		rate = -1
-		for i := 0; i < 13; i++ {
-			if sampleRates[i] == hz {
-				rate = i
-				break
-			}
-		}
-	}
-	channels := int(r.ReadBits8(4))
-	if r.EOF {
-		return nil, errLCData
-	}
-	if rate < 0 || rate >= 13 || channels < 1 || channels > 2 {
-		return nil, errLCUnsupported
-	}
-	// GASpecificConfig: frameLengthFlag, dependsOnCoreCoder, extensionFlag.
-	if r.ReadBits8(2) != 0 {
-		return nil, errLCUnsupported
-	}
-	if r.ReadBit() != 0 && r.ReadBit() != 0 { // extensionFlag, extensionFlag3
-		return nil, errLCUnsupported
-	}
-	if r.EOF {
-		return nil, errLCData
-	}
-	// Explicit SBR/PS is rejected above; reject implicit signaling in ASC too.
-	if lcRemaining(r) >= 16 && r.ReadBits(11) == 0x2b7 {
-		if r.ReadBits8(5) != 5 || r.ReadBit() != 0 {
-			return nil, errLCUnsupported
-		}
-		if r.EOF {
-			return nil, errLCData
-		}
+	rate, channels, err := parseLCConfig(conf)
+	if err != nil {
+		return nil, err
 	}
 	d := &Decoder{rate: rate, channels: channels, ch: make([]lcChannel, channels)}
 	d.Reset()
