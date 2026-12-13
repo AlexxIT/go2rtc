@@ -63,7 +63,7 @@ func DigestAuth(method, uri string, user *url.Userinfo, challenge string) (strin
 
 	qop := ""
 	if options, ok := params["qop"]; ok && options != "" {
-		for option := range strings.SplitSeq(options, ",") {
+		for _, option := range strings.Split(options, ",") {
 			if strings.EqualFold(strings.TrimSpace(option), "auth") {
 				qop = "auth"
 				break
