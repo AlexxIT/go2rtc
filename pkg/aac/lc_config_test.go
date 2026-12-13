@@ -62,3 +62,31 @@ func TestLCCodecConfig(t *testing.T) {
 		t.Fatal("implicit mono or nil codec mishandled")
 	}
 }
+
+func TestSameConfig(t *testing.T) {
+	src := ConfigToCodec(EncodeConfig(TypeAACLC, 24000, 1, false))
+	dst := src.Clone()
+	dst.PayloadType = 97
+	dst.FmtpLine = "config=1308"
+	if !SameConfig(dst, src) {
+		t.Fatal("equivalent AAC-LC configurations must match")
+	}
+
+	eld := ConfigToCodec(EncodeConfig(TypeAACELD, 24000, 1, false))
+	if SameConfig(dst, eld) || SameConfig(eld, dst) {
+		t.Fatal("different AAC profiles matched")
+	}
+	if !SameConfig(eld.Clone(), eld) {
+		t.Fatal("identical unsupported AAC configuration must match")
+	}
+
+	dst.FmtpLine += ";sizelength=6"
+	if SameConfig(dst, src) {
+		t.Fatal("different RTP AU headers matched")
+	}
+
+	dst.FmtpLine = ""
+	if !SameConfig(dst, src) {
+		t.Fatal("AAC format filter must match")
+	}
+}

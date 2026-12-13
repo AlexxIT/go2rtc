@@ -66,9 +66,10 @@ const (
 // The legacy match is evaluated in the original argument order to preserve
 // the asymmetric wildcard rules of core.Codec.Match.
 func matchScore(dst, src *core.Codec, same bool) int {
-	// Concrete PCM uses zero channels for mono, not a wildcard.
-	// Keep legacy matching for capability queries with unknown rates.
-	if pcm.BytesPerRTPTick(dst) != 0 && dst.ClockRate != 0 && src.ClockRate != 0 {
+	// Concrete audio formats use zero channels for mono, not a wildcard.
+	// AAC also needs a compatible configuration. Keep legacy matching for
+	// capability queries with unknown rates.
+	if (pcm.BytesPerRTPTick(dst) != 0 || dst.Name == core.CodecAAC) && dst.ClockRate != 0 && src.ClockRate != 0 {
 		same = SameFormat(dst, src)
 	}
 

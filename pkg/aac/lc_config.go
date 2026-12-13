@@ -8,6 +8,20 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
+// SameConfig compares the AAC configuration of codecs with matching sample
+// rates and channel counts. An empty destination FMTP is a format filter.
+func SameConfig(dst, src *core.Codec) bool {
+	// Preserve passthrough for identical configurations, including profiles
+	// that the native codec does not support.
+	if dst.FmtpLine == "" || dst.FmtpLine == src.FmtpLine {
+		return true
+	}
+
+	// Supported LC configurations may use different ASC representations or
+	// omit default RTP parameters without changing the audio format.
+	return LCConfig(dst) != nil && LCConfig(src) != nil
+}
+
 // LCConfig returns the supported AudioSpecificConfig, or nil if the codec
 // cannot be decoded. Negotiation uses the same validation as NewDecoder.
 func LCConfig(codec *core.Codec) []byte {

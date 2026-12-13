@@ -6,12 +6,18 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
-// SameFormat compares concrete PCM sample formats, independent of RTP payload
-// types and raw/RTP transport. Codec names distinguish sample encoding and
-// byte order. A channel count of zero is treated as mono.
+// SameFormat compares concrete audio formats. A channel count of zero is
+// treated as mono. RTP payload types do not affect format compatibility.
 func SameFormat(dst, src *core.Codec) bool {
-	return dst != nil && src != nil && dst.Name == src.Name &&
-		dst.ClockRate == src.ClockRate && max(dst.Channels, 1) == max(src.Channels, 1)
+	if dst == nil || src == nil || dst.Name != src.Name ||
+		dst.ClockRate != src.ClockRate || max(dst.Channels, 1) != max(src.Channels, 1) {
+		return false
+	}
+
+	if dst.Name == core.CodecAAC {
+		return aac.SameConfig(dst, src)
+	}
+	return true
 }
 
 // CanTranscode reports whether the native transcoder supports both

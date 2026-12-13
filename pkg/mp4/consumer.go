@@ -157,7 +157,11 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 
 		// Copy supported audio codecs without reencoding. AAC needs raw
 		// access units in MP4, so remove RTP packetization if necessary.
-		if src.Match(dst) {
+		copyCodec := src.Match(dst)
+		if dst.Name == core.CodecAAC && dst.ClockRate != 0 {
+			copyCodec = transcode.SameFormat(dst, src)
+		}
+		if copyCodec {
 			switch src.Name {
 			case core.CodecAAC:
 				if src.IsRTP() {

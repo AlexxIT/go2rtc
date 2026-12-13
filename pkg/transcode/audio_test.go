@@ -294,3 +294,53 @@ func TestMatchAACEncode(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchAACConcrete(t *testing.T) {
+	mono := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 24000, 1, false))
+	stereo := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 24000, 2, false))
+	eld := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACELD, 24000, 1, false))
+	dst := mono.Clone()
+	dst.Channels = 0 // SDP may omit the mono channel count.
+	dst.PayloadType = 97
+	dst.FmtpLine = "config=1308"
+	lbr := dst.Clone()
+	lbr.FmtpLine += ";mode=AAC-lbr"
+	eldRTP := eld.Clone()
+	eldRTP.PayloadType = 97
+
+	for _, tt := range []struct {
+		name                string
+		src, dst            *core.Codec
+		wantCopy, wantMatch bool
+	}{
+		{"mono copy", mono, dst, true, true},
+		{"stereo downmix", stereo, dst, false, true},
+		{"stereo upmix", mono, stereo, false, true},
+		{"ELD to LC", eld, dst, false, false},
+		{"LC to ELD", mono, eldRTP, false, false},
+		{"ELD copy", eld, eldRTP, true, true},
+		{"unsupported AU headers", mono, lbr, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
+			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{tt.dst}, AllowTranscode: true}
+
+			for _, same := range []bool{tt.src.Match(tt.dst), tt.dst.Match(tt.src)} {
+				score := matchScore(tt.dst, tt.src, same)
+				if (score == scoreCopy) != tt.wantCopy || (score != scoreIncompatible) != tt.wantMatch {
+					t.Fatalf("unexpected score: %d", score)
+				}
+			}
+
+			a, b := MatchMedia(src, dst)
+			x, y := MatchMedia(dst, src)
+			var wantSrc, wantDst *core.Codec
+			if tt.wantMatch {
+				wantSrc, wantDst = tt.src, tt.dst
+			}
+			if a != wantSrc || b != wantDst || x != wantDst || y != wantSrc || MatchCodec(dst, tt.src) != wantDst {
+				t.Fatal("unexpected codec match")
+			}
+		})
+	}
+}
