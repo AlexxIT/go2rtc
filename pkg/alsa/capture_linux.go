@@ -4,6 +4,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/alsa/device"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -86,5 +87,5 @@ func transcodeFunc(dst, src *core.Codec) func([]byte) []byte {
 			return b
 		}
 	}
-	return pcm.Transcode(dst, src)
+	return transcode.Bytes(dst, src)
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -53,7 +54,7 @@ func (p *ProducerSync) Start() error {
 	t0 := time.Now()
 
 	dst := p.Receivers[0].Codec
-	transcode := pcm.Transcode(dst, p.src)
+	convert := transcode.Bytes(dst, p.src)
 
 	const chunkDuration = 20 * time.Millisecond
 	chunkBytes := pcm.BytesPerDuration(p.src, chunkDuration)
@@ -74,7 +75,7 @@ func (p *ProducerSync) Start() error {
 				SequenceNumber: pktSeq,
 				Timestamp:      pktTS,
 			},
-			Payload: transcode(buf[:n]),
+			Payload: convert(buf[:n]),
 		}
 
 		if d := pktTime - time.Since(t0); d > 0 {

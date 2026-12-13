@@ -11,11 +11,11 @@ func TestResamplePacketBoundaries(t *testing.T) {
 		for i := range src {
 			src[i] = int16(i * 1237)
 		}
-		want := resample(rates[0], rates[1])(src)
+		want := Resample(rates[0], rates[1])(src)
 		if len(want) != int(rates[1]) {
 			t.Fatalf("rate %v: got %d", rates, len(want))
 		}
-		f := resample(rates[0], rates[1])
+		f := Resample(rates[0], rates[1])
 		var got []int16
 		for i := 0; i < len(src); {
 			n := min(1+i%137, len(src)-i)
@@ -30,7 +30,7 @@ func TestResamplePacketBoundaries(t *testing.T) {
 	for i := range src {
 		src[i] = 32767
 	}
-	for _, v := range resample(44100, 16000)(src) {
+	for _, v := range Resample(44100, 16000)(src) {
 		if v != 32767 {
 			t.Fatalf("full-scale DC: %d", v)
 		}

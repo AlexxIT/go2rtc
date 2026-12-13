@@ -1,6 +1,9 @@
-package pcm
+package transcode
 
-import "github.com/AlexxIT/go2rtc/pkg/core"
+import (
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
+)
 
 // SameFormat compares concrete PCM sample formats, independent of RTP payload
 // types and raw/RTP transport. Codec names distinguish sample encoding and
@@ -26,7 +29,7 @@ func CanTranscode(dst, src *core.Codec) bool {
 			}
 			continue
 		}
-		if BytesPerSample(codec) == 0 || codec.ClockRate == 0 ||
+		if pcm.BytesPerSample(codec) == 0 || codec.ClockRate == 0 ||
 			codec.ClockRate > 48000 || codec.Channels > 2 {
 			return false
 		}

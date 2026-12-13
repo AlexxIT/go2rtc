@@ -1,6 +1,6 @@
 # Audio transcoding
 
-Automatic audio codec matching with native Go transcoding, without FFmpeg. The `transcode` package selects the source and destination codecs. The destination performs the conversion using `pkg/pcm` and `pkg/flac` and keeps its negotiated codec and RTP payload type.
+Automatic audio codec matching with native Go transcoding, without FFmpeg. The `transcode` package selects the source and destination codecs and performs the conversion. The destination keeps its negotiated codec and RTP payload type.
 
 ## Examples
 
@@ -100,4 +100,4 @@ Only an audio destination (`sendonly` media) with `AllowTranscode` enabled can r
 
 `MatchCodec` uses the same priorities when a source codec is already selected, for example when restoring an RTSP backchannel after reconnect.
 
-See [audio_test.go](audio_test.go) for codec negotiation and priority tests, [pkg/pcm](../pcm) for PCM conversion and RTP timestamp handling, and [pkg/flac](../flac) for verbatim FLAC encoding.
+See [audio_test.go](audio_test.go) for codec negotiation and priority tests. The conversion uses [pkg/pcm](../pcm) for sample processing, [pkg/g722](../g722) for G.722 and [pkg/flac](../flac) for verbatim FLAC encoding.

@@ -11,6 +11,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/h265"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -25,7 +26,7 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 	// Reject an unsupported PCM conversion before SETUP or reconnect.
 	// AddTrack may also be called directly, outside stream negotiation.
 	if c.mode == core.ModeActiveProducer && pcm.BytesPerRTPTick(codec) != 0 &&
-		!pcm.SameFormat(codec, track.Codec) && !pcm.CanTranscode(codec, track.Codec) {
+		!transcode.SameFormat(codec, track.Codec) && !transcode.CanTranscode(codec, track.Codec) {
 		return errors.New("rtsp: unsupported audio transcoding")
 	}
 
@@ -110,7 +111,7 @@ func (c *Conn) backchannelWriter(dst, src *core.Codec, channel byte) core.Handle
 	// When copying, packetWriter still needs the source's raw/RTP format.
 	wire := src
 
-	convert := pcm.BytesPerRTPTick(dst) != 0 && !pcm.SameFormat(dst, src)
+	convert := pcm.BytesPerRTPTick(dst) != 0 && !transcode.SameFormat(dst, src)
 	if convert {
 		// The converter produces samples in the destination encoding and
 		// byte order. Mark the clone as raw so packetWriter does not apply
@@ -131,9 +132,9 @@ func (c *Conn) backchannelWriter(dst, src *core.Codec, channel byte) core.Handle
 	}
 
 	// Wrap the writer last so samples are converted before repacketization.
-	// TranscodeHandler generates timestamps in the output sample clock.
+	// transcode.Handler generates timestamps in the output sample clock.
 	if convert {
-		handler = pcm.TranscodeHandler(dst, src, handler)
+		handler = transcode.Handler(dst, src, handler)
 	}
 
 	return handler

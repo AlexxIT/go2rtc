@@ -1,8 +1,8 @@
 package pcm
 
-// resample converts mono PCM between sample rates, preserving fractional
+// Resample converts mono PCM between sample rates, preserving fractional
 // phase and partial samples across packet boundaries.
-func resample(srcRate, dstRate uint32) func([]int16) []int16 {
+func Resample(srcRate, dstRate uint32) func([]int16) []int16 {
 	in, out := int64(srcRate), int64(dstRate)
 
 	var phase int64

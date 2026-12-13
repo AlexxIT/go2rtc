@@ -76,12 +76,12 @@ func matchScore(dst, src *core.Codec, same bool) int {
 		// Concrete PCM uses zero channels for mono, not a wildcard.
 		// Keep legacy matching for capability queries with unknown rates.
 		if (dstWidth != 0 || dst.Name == core.CodecG722) && dst.ClockRate != 0 && src.ClockRate != 0 {
-			same = pcm.SameFormat(dst, src)
+			same = SameFormat(dst, src)
 		}
 		if same {
 			return scoreCopy
 		}
-		if !pcm.CanTranscode(dst, src) {
+		if !CanTranscode(dst, src) {
 			return scoreIncompatible
 		}
 	}

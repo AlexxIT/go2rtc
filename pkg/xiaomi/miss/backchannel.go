@@ -5,7 +5,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/opus"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -24,10 +24,10 @@ func (p *Producer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 
 		if p.client.SpeakerCodec() == codecPCM {
 			dst := &core.Codec{Name: core.CodecPCML, ClockRate: 8000}
-			transcode := pcm.Transcode(dst, track.Codec)
+			convert := transcode.Bytes(dst, track.Codec)
 
 			sender.Handler = func(pkt *rtp.Packet) {
-				buf = append(buf, transcode(pkt.Payload)...)
+				buf = append(buf, convert(pkt.Payload)...)
 				const size = 2 * 8000 * 0.040 // 16bit 40ms
 				for len(buf) >= size {
 					p.Send += size

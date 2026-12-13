@@ -7,6 +7,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
@@ -97,8 +98,8 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		// The matcher has selected the destination format. Convert only
 		// when the sample encoding, rate or channel count differs.
 		// Wrapping last ensures G.711 repacketization sees converted samples.
-		if !pcm.SameFormat(codec, track.Codec) {
-			sender.Handler = pcm.TranscodeHandler(codec, track.Codec, sender.Handler)
+		if !transcode.SameFormat(codec, track.Codec) {
+			sender.Handler = transcode.Handler(codec, track.Codec, sender.Handler)
 			if sender.Handler == nil {
 				return errors.New("webrtc: unsupported audio transcoding")
 			}

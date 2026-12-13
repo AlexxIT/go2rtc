@@ -15,7 +15,7 @@ func FLACCodec(src *core.Codec) *core.Codec {
 	}
 
 	if src.Name == core.CodecG722 {
-		if !pcm.CanTranscode(src, src) {
+		if !CanTranscode(src, src) {
 			return nil
 		}
 		return &core.Codec{Name: core.CodecFLAC, ClockRate: 16000, Channels: 1, PayloadType: core.PayloadTypeRAW}
@@ -49,5 +49,5 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 		return nil
 	}
 
-	return pcm.TranscodeHandler(dst, src, handler)
+	return Handler(dst, src, handler)
 }
