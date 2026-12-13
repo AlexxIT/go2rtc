@@ -28,12 +28,18 @@ func TestCanTranscode(t *testing.T) {
 func TestCanTranscodeLimits(t *testing.T) {
 	valid := &core.Codec{Name: core.CodecPCM, ClockRate: 96000, Channels: 2}
 	mono := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	low := &core.Codec{Name: core.CodecPCM, ClockRate: 7350}
+	if !CanTranscode(mono, low) || !CanTranscode(low, mono) {
+		t.Fatal("7350 Hz must be accepted")
+	}
 	if !CanTranscode(mono, valid) || !CanTranscode(valid, mono) {
 		t.Fatal("96 kHz stereo must be accepted")
 	}
 	// Apply the same limits to the input and output formats.
 	for _, invalid := range []*core.Codec{
 		{Name: core.CodecPCM, ClockRate: 96001},
+		{Name: core.CodecPCM, ClockRate: 7349},
+		{Name: core.CodecPCM, ClockRate: 1},
 		{Name: core.CodecPCM, ClockRate: 48000, Channels: 3},
 		{Name: core.CodecPCM},
 		{Name: core.CodecOpus, ClockRate: 48000},

@@ -20,7 +20,7 @@ func CanTranscode(dst, src *core.Codec) bool {
 	return validFormat(dst) && validFormat(src)
 }
 
-// The PCM converter supports concrete formats up to 96 kHz and two channels.
+// The PCM converter supports concrete formats from 7350 to 96000 Hz and up to two channels.
 func validFormat(codec *core.Codec) bool {
 	if codec == nil {
 		return false
@@ -28,7 +28,7 @@ func validFormat(codec *core.Codec) bool {
 	if codec.Name == core.CodecG722 {
 		return codec.ClockRate == 8000 && codec.Channels <= 1
 	}
-	return pcm.BytesPerSample(codec) != 0 && codec.ClockRate != 0 &&
+	return pcm.BytesPerSample(codec) != 0 && codec.ClockRate >= 7350 &&
 		codec.ClockRate <= 96000 && codec.Channels <= 2
 }
 

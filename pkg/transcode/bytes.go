@@ -36,7 +36,11 @@ func Bytes(dst, src *core.Codec) func([]byte) []byte {
 		filters = append(filters, pcm.Upsample(2))
 	}
 
+	frameSize := pcm.BytesPerRTPTick(src)
+
 	return func(b []byte) []byte {
+		// Ignore an incomplete input frame, including a partial stereo pair.
+		b = b[:len(b)/frameSize*frameSize]
 		samples := decode(b)
 		for _, filter := range filters {
 			samples = filter(samples)

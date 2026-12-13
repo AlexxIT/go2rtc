@@ -176,6 +176,8 @@ func TestBytesUnsupportedFormat(t *testing.T) {
 		nil,
 		{Name: core.CodecPCML, ClockRate: 48000, Channels: 3},
 		{Name: core.CodecPCML, ClockRate: 96001},
+		{Name: core.CodecPCML, ClockRate: 7349},
+		{Name: core.CodecPCML, ClockRate: 1},
 		{Name: core.CodecPCML},
 		{Name: core.CodecG722, ClockRate: 16000},
 		{Name: core.CodecG722, ClockRate: 8000, Channels: 2},
@@ -187,5 +189,29 @@ func TestBytesUnsupportedFormat(t *testing.T) {
 	}
 	if Bytes(valid, valid) == nil {
 		t.Fatal("96 kHz stereo rejected")
+	}
+}
+
+func TestBytesIncompleteStereoFrame(t *testing.T) {
+	for _, name := range []string{core.CodecPCM, core.CodecPCML, core.CodecPCMA, core.CodecPCMU} {
+		src := &core.Codec{Name: name, ClockRate: 48000, Channels: 2}
+		width := 1
+		if name == core.CodecPCM || name == core.CodecPCML {
+			width = 2
+		}
+		input := []byte{1, 2, 3, 4, 5, 6, 7}
+		frame := input[:2*width]
+		for _, channels := range []uint8{1, 2} {
+			for _, rate := range []uint32{48000, 96000, 24000} {
+				dst := &core.Codec{Name: core.CodecPCM, ClockRate: rate, Channels: channels}
+				f, ref := Bytes(dst, src), Bytes(dst, src)
+				if got, want := f(input[:3*width]), ref(frame); !bytes.Equal(got, want) {
+					t.Fatalf("%s to %s: incomplete input frame: %x, want %x", src, dst, got, want)
+				}
+				if got, want := f(frame), ref(frame); !bytes.Equal(got, want) {
+					t.Fatalf("%s to %s: incomplete frame affected next packet: %x, want %x", src, dst, got, want)
+				}
+			}
+		}
 	}
 }
