@@ -73,14 +73,14 @@ func TestCanTranscodeG722(t *testing.T) {
 func TestOutputCodec(t *testing.T) {
 	src := &core.Codec{Name: core.CodecPCML, ClockRate: 48000, Channels: 2}
 	dst := &core.Codec{Name: core.CodecPCM, ClockRate: 48000, Channels: 2, PayloadType: 96}
-	if got := outputCodec(dst, src); got != dst {
+	if got := OutputCodec(dst, src); got != dst {
 		t.Fatal("concrete conversion must keep the negotiated codec")
 	}
 
 	// Automatic FLAC preserves stereo without modifying advertised codecs.
 	request := &core.Codec{Name: core.CodecFLAC}
 	want := core.Codec{Name: core.CodecFLAC, ClockRate: 48000, Channels: 2, PayloadType: core.PayloadTypeRAW}
-	if got := outputCodec(request, src); got == nil || *got != want {
+	if got := OutputCodec(request, src); got == nil || *got != want {
 		t.Fatalf("unexpected FLAC output: %v", got)
 	}
 	if request.ClockRate != 0 || src.ClockRate != 48000 || src.Channels != 2 {
@@ -92,8 +92,23 @@ func TestOutputCodec(t *testing.T) {
 		{Name: core.CodecFLAC, Channels: 1},      // input is stereo
 		{Name: core.CodecPCM, ClockRate: 96001, Channels: 2},
 	} {
-		if got := outputCodec(invalid, src); got != nil {
+		if got := OutputCodec(invalid, src); got != nil {
 			t.Fatalf("unexpected conversion: %v", got)
 		}
+	}
+}
+
+func TestOutputCodecAAC(t *testing.T) {
+	src := &core.Codec{Name: core.CodecPCML, ClockRate: 48000, Channels: 2}
+	request := &core.Codec{Name: core.CodecAAC}
+	out := OutputCodec(request, src)
+	if out == nil || out.Name != core.CodecAAC || out.ClockRate != src.ClockRate || out.Channels != src.Channels || out.IsRTP() {
+		t.Fatalf("unexpected output: %v", out)
+	}
+	if OutputCodec(out, src) != out || request.ClockRate != 0 || src.Name != core.CodecPCML {
+		t.Fatal("negotiated format modified")
+	}
+	if OutputCodec(&core.Codec{Name: core.CodecAAC, Channels: 1}, src) != nil || OutputCodec(nil, src) != nil {
+		t.Fatal("invalid output accepted")
 	}
 }

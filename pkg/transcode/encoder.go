@@ -3,22 +3,68 @@ package transcode
 import (
 	"encoding/binary"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/flac"
 	"github.com/AlexxIT/go2rtc/pkg/g722"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
-// newEncoder converts interleaved signed 16-bit samples to encoded audio.
-func newEncoder(codec *core.Codec) func([]int16) []byte {
+// newEncoder converts interleaved signed 16-bit PCM to encoded audio.
+// It emits complete payloads synchronously and may buffer partial frames.
+func newEncoder(codec *core.Codec, emit func([]byte)) func([]int16) {
 	switch codec.Name {
+	case core.CodecAAC:
+		channels := int(max(codec.Channels, 1))
+
+		// Target two bits per sample per channel (e.g. 32 kbit/s at 16 kHz mono).
+		bitrate := int(codec.ClockRate) * channels * 2
+		encoder, err := aac.NewEncoder(codec.ClockRate, channels, bitrate)
+		if err != nil {
+			return nil
+		}
+
+		// AAC-LC needs 1024 samples per channel. Keep incomplete frames
+		// between calls and emit every complete frame from larger inputs.
+		frameSize := aac.AUTime * channels
+		frame := make([]int16, 0, frameSize)
+
+		return func(samples []int16) {
+			for len(samples) > 0 {
+				n := min(frameSize-len(frame), len(samples))
+				frame = append(frame, samples[:n]...)
+				samples = samples[n:]
+
+				if len(frame) < frameSize {
+					continue
+				}
+
+				payload, err := encoder.Encode(nil, frame)
+				frame = frame[:0]
+				if err == nil {
+					emit(payload)
+				}
+			}
+		}
+
+	case core.CodecFLAC:
+		encode := flac.NewEncoder(core.CodecPCM, codec.ClockRate, codec.Channels)
+		if encode == nil {
+			return nil
+		}
+
+		return func(src []int16) {
+			emit(encode(encodePCM(src)))
+		}
+
 	case core.CodecG722:
 		var encoder g722.Encoder
 		var pending int16
 		var odd bool
 
-		return func(src []int16) []byte {
+		return func(src []int16) {
 			if len(src) == 0 {
-				return nil
+				return
 			}
 
 			// G.722 consumes pairs of samples. Keep an unpaired sample
@@ -34,40 +80,61 @@ func newEncoder(codec *core.Codec) func([]int16) []byte {
 
 			dst := make([]byte, n/2)
 			encoder.Encode(dst, src[:n])
-			return dst
+			emit(dst)
 		}
+
 	case core.CodecPCML:
-		return func(src []int16) []byte {
+		return func(src []int16) {
 			dst := make([]byte, len(src)*2)
 			for i, sample := range src {
 				binary.LittleEndian.PutUint16(dst[2*i:], uint16(sample))
 			}
-			return dst
+			emit(dst)
 		}
 	case core.CodecPCM:
-		return func(src []int16) []byte {
-			dst := make([]byte, len(src)*2)
-			for i, sample := range src {
-				binary.BigEndian.PutUint16(dst[2*i:], uint16(sample))
-			}
-			return dst
+		return func(src []int16) {
+			emit(encodePCM(src))
 		}
 	case core.CodecPCMU:
-		return func(src []int16) []byte {
+		return func(src []int16) {
 			dst := make([]byte, len(src))
 			for i, sample := range src {
 				dst[i] = pcm.PCMtoPCMU(sample)
 			}
-			return dst
+			emit(dst)
 		}
 	case core.CodecPCMA:
-		return func(src []int16) []byte {
+		return func(src []int16) {
 			dst := make([]byte, len(src))
 			for i, sample := range src {
 				dst[i] = pcm.PCMtoPCMA(sample)
 			}
-			return dst
+			emit(dst)
 		}
 	}
 	return nil
+}
+
+func encodePCM(src []int16) []byte {
+	dst := make([]byte, len(src)*2)
+	for i, sample := range src {
+		binary.BigEndian.PutUint16(dst[2*i:], uint16(sample))
+	}
+	return dst
+}
+
+func canEncode(codec *core.Codec) bool {
+	if codec == nil {
+		return false
+	}
+
+	switch codec.Name {
+	case core.CodecAAC:
+		// The encoder produces raw access units, not AAC RTP packets.
+		return !codec.IsRTP() && aac.LCConfig(codec) != nil
+	case core.CodecFLAC:
+		return !codec.IsRTP() && flac.SupportsRate(codec.ClockRate) && codec.Channels <= 2
+	default:
+		return validCommonFormat(codec)
+	}
 }

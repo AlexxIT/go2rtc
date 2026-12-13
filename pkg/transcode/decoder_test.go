@@ -61,7 +61,7 @@ func TestAACDecode(t *testing.T) {
 				{Name: core.CodecG722, ClockRate: 8000},
 			} {
 				got, want := Bytes(dst, src), Bytes(dst, reference)
-				if got == nil || !CanTranscode(dst, src) || CanTranscode(src, dst) {
+				if got == nil || !CanTranscode(dst, src) || !CanTranscode(src, dst) {
 					t.Fatalf("unexpected conversion capability: %s to %s", src, dst)
 				}
 				for i, unit := range units {

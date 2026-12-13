@@ -17,6 +17,8 @@ func newDecoder(codec *core.Codec) func([]byte) []int16 {
 		if err != nil {
 			return nil
 		}
+
+		// Reuse the PCM buffer; the downstream encoder consumes it synchronously.
 		var samples []int16
 		return func(src []byte) []int16 {
 			var err error
@@ -26,13 +28,17 @@ func newDecoder(codec *core.Codec) func([]byte) []int16 {
 			}
 			return samples
 		}
+
 	case core.CodecG722:
 		var decoder g722.Decoder
+
 		return func(src []byte) []int16 {
+			// Each G.722 byte represents two 16 kHz PCM samples.
 			dst := make([]int16, len(src)*2)
 			decoder.Decode(dst, src)
 			return dst
 		}
+
 	case core.CodecPCML:
 		return func(src []byte) []int16 {
 			dst := make([]int16, len(src)/2)
@@ -67,4 +73,17 @@ func newDecoder(codec *core.Codec) func([]byte) []int16 {
 		}
 	}
 	return nil
+}
+
+func canDecode(codec *core.Codec) bool {
+	if codec == nil {
+		return false
+	}
+
+	switch codec.Name {
+	case core.CodecAAC:
+		return aac.LCConfig(codec) != nil
+	default:
+		return validCommonFormat(codec)
+	}
 }

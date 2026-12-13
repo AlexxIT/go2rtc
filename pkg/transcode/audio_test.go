@@ -161,7 +161,7 @@ func TestMatchMediaFLAC(t *testing.T) {
 		{"prefer PCM width", []*core.Codec{g711, pcm}, []*core.Codec{flac}, true, pcm, flac},
 		{"AAC copy wins", []*core.Codec{pcm, aacInput}, []*core.Codec{flac, aac}, true, aacInput, aac},
 		{"Opus copy wins", []*core.Codec{pcm, opusInput}, []*core.Codec{flac, opus}, true, opusInput, opus},
-		{"FLAC not requested", []*core.Codec{pcm}, []*core.Codec{aac}, true, nil, nil},
+		{"AAC requested", []*core.Codec{pcm}, []*core.Codec{aac}, true, pcm, aac},
 		{"conversion disabled", []*core.Codec{pcm}, []*core.Codec{flac}, false, nil, nil},
 		{"unsupported rate", []*core.Codec{badRate}, []*core.Codec{flac}, true, nil, nil},
 		{"native FLAC not supported", []*core.Codec{nativeFLAC}, []*core.Codec{flac}, true, nil, nil},
@@ -227,9 +227,9 @@ func TestMatchScore(t *testing.T) {
 		src  *core.Codec
 		want [4]int
 	}{
-		{linear, [4]int{9, 6, 5, 8}},
-		{wide, [4]int{8, 9, 5, 8}},
-		{narrow, [4]int{5, 5, 9, 6}},
+		{linear, [4]int{13, 10, 9, 12}},
+		{wide, [4]int{12, 13, 9, 12}},
+		{narrow, [4]int{9, 9, 13, 10}},
 	} {
 		for i, dst := range []*core.Codec{linear, wide, narrow, flac} {
 			if got := matchScore(dst, tt.src, tt.src.Match(dst)); got != tt.want[i] {

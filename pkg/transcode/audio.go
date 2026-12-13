@@ -52,12 +52,13 @@ func matchCodecs(a, b []*core.Codec, reverse bool) (*core.Codec, *core.Codec) {
 			}
 		}
 	}
+
 	return bestA, bestB
 }
 
 const (
 	scoreIncompatible = 0
-	scoreCopy         = 9
+	scoreCopy         = 13
 )
 
 // matchScore ranks a pair of audio codecs: zero means incompatible,
@@ -71,18 +72,24 @@ func matchScore(dst, src *core.Codec, same bool) int {
 		same = SameFormat(dst, src)
 	}
 
+	// AAC output capabilities may be matched in either argument order.
+	if dst.Name == core.CodecAAC && dst.ClockRate == 0 && src.Match(dst) {
+		return scoreCopy
+	}
+
 	// An unspecified FLAC format requests encoding, not native FLAC copy.
 	if same && !(dst.Name == core.CodecFLAC && dst.ClockRate == 0) {
 		return scoreCopy
 	}
 
-	dst = outputCodec(dst, src)
+	dst = OutputCodec(dst, src)
 	if dst == nil {
 		return scoreIncompatible
 	}
 
 	// Rank the actual output format, not a wildcard request. Decoding
-	// G.722 and AAC-LC produce 16-bit samples; encoding to G.722 remains lossy.
+	// G.722 and AAC-LC produces 16-bit samples; encoding to FLAC preserves
+	// those samples, while encoding to G.722 or AAC is lossy.
 	srcWidth := pcm.BytesPerSample(src)
 	dstWidth := pcm.BytesPerSample(dst)
 	if src.Name == core.CodecG722 || src.Name == core.CodecAAC {
@@ -92,18 +99,23 @@ func matchScore(dst, src *core.Codec, same bool) int {
 		dstWidth = 2
 	}
 
-	// Preserving sample width takes precedence over preserving the rate.
-	score := 1
-	// Prefer cheaper PCM/G.711/G.722 conversions over AAC decoding.
-	if src.Name != core.CodecAAC {
-		score += 4
+	// Prefer cheap conversions, then AAC decoding, then AAC encoding.
+	score := 9
+	switch {
+	case dst.Name == core.CodecAAC:
+		score = 1
+	case src.Name == core.CodecAAC:
+		score = 5
 	}
+
+	// Preserving sample width takes precedence over preserving the rate.
 	if dstWidth != 0 && dstWidth == srcWidth {
 		score += 2
 	}
 	if dst.SampleRate() == src.SampleRate() {
 		score++
 	}
+
 	return score
 }
 
@@ -113,6 +125,7 @@ func MatchCodec(media *core.Media, src *core.Codec) *core.Codec {
 	if media.Kind != core.KindAudio || !media.AllowTranscode || media.Direction != core.DirectionSendonly {
 		return media.MatchCodec(src)
 	}
+
 	// The input is already selected. Use the same ranking as MatchMedia.
 	codec, _ := matchCodecs(media.Codecs, []*core.Codec{src}, true)
 	return codec

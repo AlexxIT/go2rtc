@@ -47,14 +47,14 @@ func NewConsumer(medias []*core.Media) *Consumer {
 		}
 	}
 
-	// FLAC without a sample rate describes the browser's output capability,
-	// not an input codec. Only this media needs FLAC encoding.
+	// AAC and FLAC without a sample rate describe output capabilities.
+	// Allow native encoding when no compatible source codec can be copied.
 	for _, media := range medias {
 		if media.Kind != core.KindAudio {
 			continue
 		}
 		for _, codec := range media.Codecs {
-			if codec.Name == core.CodecFLAC && codec.ClockRate == 0 {
+			if (codec.Name == core.CodecFLAC || codec.Name == core.CodecAAC) && codec.ClockRate == 0 {
 				media.AllowTranscode = true
 				break
 			}
@@ -144,32 +144,46 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 			c.mu.Unlock()
 		}
 
-		switch track.Codec.Name {
-		case core.CodecAAC:
-			if dst == nil || dst.Name != core.CodecFLAC {
-				if track.Codec.IsRTP() {
+		src := track.Codec
+		if dst == nil || dst.Name == core.CodecAny || dst.Name == core.CodecAll {
+			dst = src
+		}
+
+		// Legacy PCM filters select the input, but MP4 stores FLAC.
+		switch dst.Name {
+		case core.CodecG722, core.CodecPCM, core.CodecPCML, core.CodecPCMA, core.CodecPCMU:
+			dst = &core.Codec{Name: core.CodecFLAC}
+		}
+
+		// Copy supported audio codecs without reencoding. AAC needs raw
+		// access units in MP4, so remove RTP packetization if necessary.
+		if src.Match(dst) {
+			switch src.Name {
+			case core.CodecAAC:
+				if src.IsRTP() {
 					handler.Handler = aac.RTPDepay(handler.Handler)
 				}
-				break
+			case core.CodecOpus, core.CodecMP3: // no changes
+			default:
+				handler.Handler = nil
 			}
-			fallthrough
-		case core.CodecG722, core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
-			// Resolve the actual FLAC output format.
-			flac := transcode.FLACCodec(track.Codec)
-			// Explicit PCM filters can bypass the transcoding capability check.
-			if flac == nil {
-				return errors.New("mp4: unsupported FLAC conversion")
-			}
-			// Update the codec already referenced by the sender with the actual
-			// FLAC output parameters, so both the sender and muxer describe
-			// the encoded audio rather than the original PCM format.
-			*codec = *flac
-			handler.Handler = transcode.Handler(codec, track.Codec, handler.Handler)
-		case core.CodecOpus, core.CodecMP3: // no changes
-
-		default:
-			handler.Handler = nil
+			break
 		}
+
+		// Resolve the requested output to a concrete AAC or FLAC format.
+		out := transcode.OutputCodec(dst, src)
+		if out == nil {
+			return errors.New("mp4: unsupported audio conversion")
+		}
+
+		// Update the cloned codec in place: the sender already references it,
+		// and the muxer must describe the encoded audio, not the input.
+		*codec = *out
+		// MP4 stores raw AAC access units, never RTP AU headers.
+		if codec.Name == core.CodecAAC {
+			codec.PayloadType = core.PayloadTypeRAW
+		}
+		handler.Handler = transcode.Handler(codec, src, handler.Handler)
 	}
 
 	if handler.Handler == nil {
