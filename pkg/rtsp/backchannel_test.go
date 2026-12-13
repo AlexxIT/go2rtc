@@ -2,6 +2,7 @@ package rtsp
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"net"
 	"slices"
@@ -12,7 +13,9 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -47,16 +50,21 @@ type fakeCamera struct {
 	played   chan int     // session index after PLAY
 	rtp      chan fakeRTP // backchannel RTP received by the camera
 
+	sdp         string
 	rejectSetup int // session index that fails on SETUP, -1 for none
 }
 
 func newFakeCamera(t *testing.T, rejectSetup int) *fakeCamera {
+	return newFakeCameraWithSDP(t, rejectSetup, backchannelSDP)
+}
+
+func newFakeCameraWithSDP(t *testing.T, rejectSetup int, sdp string) *fakeCamera {
 	ln, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cam := &fakeCamera{ln: ln, played: make(chan int, 10), rtp: make(chan fakeRTP, 10), rejectSetup: rejectSetup}
+	cam := &fakeCamera{ln: ln, played: make(chan int, 10), rtp: make(chan fakeRTP, 10), rejectSetup: rejectSetup, sdp: sdp}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -117,7 +125,7 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 			res = "RTSP/1.0 453 Not Enough Bandwidth\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n\r\n"
 		case req.Method == MethodDescribe:
 			res += "Content-Type: application/sdp\r\nContent-Length: " +
-				strconv.Itoa(len(backchannelSDP)) + "\r\n\r\n" + backchannelSDP
+				strconv.Itoa(len(cam.sdp)) + "\r\n\r\n" + cam.sdp
 		case req.Method == MethodSetup:
 			transport := req.Header.Get("Transport")
 			if strings.HasSuffix(req.URL.Path, "trackID=1") {
@@ -666,5 +674,82 @@ func TestBackchannelTranscode(t *testing.T) {
 			}
 			t.Fatal("backchannel RTP timeout")
 		})
+	}
+}
+
+func TestG722Backchannel(t *testing.T) {
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000, PayloadType: 9}
+	narrow := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000}
+	wideSDP := strings.Replace(backchannelSDP, "m=audio 0 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000", "m=audio 0 RTP/AVP 9\r\na=rtpmap:9 G722/8000", 1)
+	for _, tt := range []struct {
+		src, dst *core.Codec
+		sdp      string
+		payload  []byte
+	}{
+		{narrow, wide, wideSDP, bytes.Repeat([]byte{0xff}, 160)},
+		{wide, narrow, backchannelSDP, bytes.Repeat([]byte{0x55}, 160)},
+	} {
+		for _, separate := range []bool{false, true} {
+			name := tt.src.Name + " to " + tt.dst.Name + "/main"
+			if separate {
+				name = tt.src.Name + " to " + tt.dst.Name + "/separate"
+			}
+			t.Run(name, func(t *testing.T) {
+				cam := newFakeCameraWithSDP(t, -1, tt.sdp)
+				defer cam.ln.Close()
+				client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+				client.Backchannel = true
+				if err := client.Dial(); err != nil {
+					t.Fatal(err)
+				}
+				defer client.Stop()
+				if err := client.Describe(); err != nil {
+					t.Fatal(err)
+				}
+				video, audio := client.Medias[0], client.Medias[1]
+				if _, err := client.GetTrack(video, video.Codecs[0]); err != nil {
+					t.Fatal(err)
+				}
+				if separate {
+					go func() { _ = client.Start() }()
+					if got := waitPlayed(t, cam); got != 0 {
+						t.Fatalf("initial PLAY session = %d", got)
+					}
+				}
+				dst := transcode.MatchCodec(audio, tt.src)
+				if dst == nil || dst.Name != tt.dst.Name || dst.PayloadType != tt.dst.PayloadType {
+					t.Fatalf("unexpected backchannel codec: %v", dst)
+				}
+				mic := core.NewReceiver(nil, tt.src)
+				if err := client.AddTrack(audio, dst, mic); err != nil {
+					t.Fatal(err)
+				}
+				wantSession := 1
+				if !separate {
+					wantSession = 0
+					go func() { _ = client.Start() }()
+				}
+				if got := waitPlayed(t, cam); got != wantSession {
+					t.Fatalf("PLAY session = %d, want %d", got, wantSession)
+				}
+				want := pcm.Transcode(dst, tt.src)(tt.payload)
+				for seq := range uint16(200) {
+					mic.Input(&rtp.Packet{Header: rtp.Header{Version: 2, Marker: true, SequenceNumber: seq}, Payload: tt.payload})
+					select {
+					case frame := <-cam.rtp:
+						var p rtp.Packet
+						if err := p.Unmarshal(frame.data); err != nil {
+							t.Fatal(err)
+						}
+						if frame.session != wantSession || frame.channel != fakeBackchannelChannel || p.PayloadType != dst.PayloadType || !bytes.Equal(p.Payload, want) {
+							t.Fatalf("unexpected RTP: session=%d channel=%d PT=%d size=%d", frame.session, frame.channel, p.PayloadType, len(p.Payload))
+						}
+						return
+					case <-time.After(20 * time.Millisecond):
+					}
+				}
+				t.Fatal("backchannel RTP timeout")
+			})
+		}
 	}
 }

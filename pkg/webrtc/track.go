@@ -70,7 +70,7 @@ func (t *Track) WriteRTP(payloadType uint8, packet *rtp.Packet) error {
 	return t.writeRTP(payloadType, packet, 0)
 }
 
-// frameSize is nonzero for repacked G.711; all other codecs retain their
+// frameSize is nonzero for G.711 and G.722; all other codecs retain their
 // original RTP timestamps.
 func (t *Track) writeRTP(payloadType uint8, packet *rtp.Packet, frameSize int) (err error) {
 	// using mutex because Unbind https://github.com/AlexxIT/go2rtc/issues/994

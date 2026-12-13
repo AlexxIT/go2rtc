@@ -61,7 +61,7 @@ func LittleToBig(handler core.HandlerFunc) core.HandlerFunc {
 
 func TranscodeHandler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 	var ts uint32
-	frameSize := BytesPerFrame(dst)
+	frameSize := BytesPerRTPTick(dst)
 	f := Transcode(dst, src)
 
 	if frameSize == 0 || f == nil {
@@ -102,10 +102,19 @@ func BytesPerFrame(codec *core.Codec) int {
 	return int(codec.Channels) * BytesPerSample(codec)
 }
 
+// BytesPerRTPTick returns the encoded byte count per RTP clock tick.
+// G.722 encodes two PCM samples in one byte at an 8 kHz RTP clock.
+func BytesPerRTPTick(codec *core.Codec) int {
+	if codec.Name == core.CodecG722 {
+		return 1
+	}
+	return BytesPerFrame(codec)
+}
+
 func FramesPerDuration(codec *core.Codec, duration time.Duration) int {
 	return int(time.Duration(codec.ClockRate) * duration / time.Second)
 }
 
 func BytesPerDuration(codec *core.Codec, duration time.Duration) int {
-	return BytesPerFrame(codec) * FramesPerDuration(codec, duration)
+	return BytesPerRTPTick(codec) * FramesPerDuration(codec, duration)
 }

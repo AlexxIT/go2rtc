@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/g722"
 	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 	"github.com/pion/sdp/v3"
@@ -241,3 +242,71 @@ func (w *audioPacketWriter) WriteRTP(header *rtp.Header, payload []byte) (int, e
 }
 
 func (*audioPacketWriter) Write(b []byte) (int, error) { return len(b), nil }
+
+func TestG722AudioTranscode(t *testing.T) {
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	c := &Conn{pc: pc, Mode: core.ModeActiveProducer}
+	defer func() {
+		for _, sender := range c.Senders {
+			sender.Close()
+			sender.Wait()
+		}
+	}()
+	local := NewTrack(core.KindAudio)
+	wr := &audioPacketWriter{packets: make(chan *rtp.Packet, 4)}
+	local.writer = wr
+	tr, err := pc.AddTransceiverFromTrack(local, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tr.SetMid("0"); err != nil {
+		t.Fatal(err)
+	}
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000, PayloadType: 9}
+	narrow := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0}
+	linear := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, PayloadType: core.PayloadTypeRAW}
+	media := &core.Media{ID: "0", Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{narrow, wide}, AllowTranscode: true}
+	c.Medias = []*core.Media{media}
+	var enc g722.Encoder
+	want := make([]byte, 160)
+	enc.Encode(want, make([]int16, 320))
+	var ts uint32
+	var previous *core.Sender
+	for i, tt := range []struct {
+		src, dst      *core.Codec
+		payload, want []byte
+	}{
+		{linear, wide, make([]byte, 640), want},
+		{wide, wide, bytes.Repeat([]byte{0x55}, 160), bytes.Repeat([]byte{0x55}, 160)},
+		{narrow, narrow, bytes.Repeat([]byte{0xff}, 1024), bytes.Repeat([]byte{0xff}, 1024)},
+		{linear, wide, make([]byte, 640), want},
+	} {
+		src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
+		a, b := transcode.MatchMedia(src, media)
+		if a != tt.src || b != tt.dst {
+			t.Fatalf("step %d: unexpected match %v, %v", i, a, b)
+		}
+		track := core.NewReceiver(src, a)
+		if err := c.AddTrack(media, b, track); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Senders) != 1 || c.Senders[0].Codec != b || previous != nil && previous.State() != "closed" {
+			t.Fatal("old sender was not replaced")
+		}
+		previous = c.Senders[0]
+		track.Input(&rtp.Packet{Payload: tt.payload})
+		select {
+		case p := <-wr.packets:
+			if p.PayloadType != b.PayloadType || p.Timestamp != ts || p.SequenceNumber != uint16(i+1) || !bytes.Equal(p.Payload, tt.want) {
+				t.Fatalf("step %d: PT=%d TS=%d seq=%d len=%d", i, p.PayloadType, p.Timestamp, p.SequenceNumber, len(p.Payload))
+			}
+			ts += uint32(len(p.Payload))
+		case <-time.After(5 * time.Second):
+			t.Fatalf("step %d: no audio packet", i)
+		}
+	}
+}

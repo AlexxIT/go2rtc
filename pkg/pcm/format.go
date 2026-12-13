@@ -12,12 +12,21 @@ func SameFormat(dst, src *core.Codec) bool {
 
 // CanTranscode reports whether the built-in PCM converter supports both
 // formats, without allocating a converter during codec negotiation.
-// It supports G.711 and signed 16-bit PCM, not compressed codecs like Opus.
+// It supports G.711, G.722 and signed 16-bit PCM.
 func CanTranscode(dst, src *core.Codec) bool {
 	// Restrict conversion to concrete formats up to 48 kHz and two channels.
 	// An unspecified clock rate cannot be used to calculate audio frame timing.
 	for _, codec := range []*core.Codec{dst, src} {
-		if codec == nil || BytesPerSample(codec) == 0 || codec.ClockRate == 0 ||
+		if codec == nil {
+			return false
+		}
+		if codec.Name == core.CodecG722 {
+			if codec.ClockRate != 8000 || codec.Channels > 1 {
+				return false
+			}
+			continue
+		}
+		if BytesPerSample(codec) == 0 || codec.ClockRate == 0 ||
 			codec.ClockRate > 48000 || codec.Channels > 2 {
 			return false
 		}

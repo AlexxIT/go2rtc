@@ -34,12 +34,21 @@ func (c *Codec) MarshalJSON() ([]byte, error) {
 		}
 	}
 	if c.ClockRate != 0 && c.ClockRate != 90000 {
-		info["sample_rate"] = c.ClockRate
+		info["sample_rate"] = c.SampleRate()
 	}
 	if c.Channels > 0 {
 		info["channels"] = c.Channels
 	}
 	return json.Marshal(info)
+}
+
+// SampleRate is the PCM sample rate of an audio codec. G.722 uses an
+// 8000 Hz RTP clock even though its audio is sampled at 16000 Hz (RFC 3551).
+func (c *Codec) SampleRate() uint32 {
+	if c.Name == CodecG722 {
+		return 16000
+	}
+	return c.ClockRate
 }
 
 func FFmpegCodecName(name string) string {
@@ -56,6 +65,8 @@ func FFmpegCodecName(name string) string {
 		return "pcm_alaw"
 	case CodecPCMU:
 		return "pcm_mulaw"
+	case CodecG722:
+		return "g722"
 	case CodecPCM:
 		return "pcm_s16be"
 	case CodecPCML:
@@ -182,6 +193,9 @@ func UnmarshalCodec(md *sdp.MediaDescription, payloadType string) *Codec {
 		case "8":
 			c.Name = CodecPCMA
 			c.ClockRate = 8000
+		case "9":
+			c.Name = CodecG722
+			c.ClockRate = 8000
 		case "10":
 			c.Name = CodecPCM
 			c.ClockRate = 44100
@@ -274,6 +288,9 @@ func ParseCodecString(s string) *Codec {
 		codec.Name = CodecPCMA
 	case "pcm_mulaw", "mulaw", "pcmu", "g711u":
 		codec.Name = CodecPCMU
+	case "g722":
+		codec.Name = CodecG722
+		codec.ClockRate = 8000
 	case "aac", "mpeg4-generic":
 		codec.Name = CodecAAC
 	case "opus":

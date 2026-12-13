@@ -21,10 +21,10 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 	// even if the negotiated output codec remains unchanged.
 	// Find the old sender by media as the new source may select another
 	// PCM codec or payload type on the same transceiver.
-	pcmOutput := pcm.BytesPerSample(codec) != 0
+	pcmOutput := pcm.BytesPerRTPTick(codec) != 0
 	replace := -1
 	for i, sender := range c.Senders {
-		if sender.Media == media && pcmOutput && pcm.BytesPerSample(sender.Codec) != 0 {
+		if sender.Media == media && pcmOutput && pcm.BytesPerRTPTick(sender.Codec) != 0 {
 			replace = i
 			break
 		}
@@ -52,7 +52,7 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 
 	// Use the remote payload type, never the input packet's payload type.
 	payloadType := codec.PayloadType
-	// Nonzero only for G.711: bytes per sample frame used by the local
+	// Nonzero for G.711 and G.722: bytes per RTP tick used by the local
 	// track to advance its RTP clock independently of the sender.
 	var frameSize int
 
@@ -90,7 +90,10 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		sender.Handler = pcm.RepackG711(true, sender.Handler)
 		// G.711 may also need conversion, just like linear PCM.
 		fallthrough
-	case core.CodecPCM, core.CodecPCML:
+	case core.CodecG722, core.CodecPCM, core.CodecPCML:
+		if codec.Name == core.CodecG722 {
+			frameSize = pcm.BytesPerRTPTick(codec)
+		}
 		// The matcher has selected the destination format. Convert only
 		// when the sample encoding, rate or channel count differs.
 		// Wrapping last ensures G.711 repacketization sees converted samples.

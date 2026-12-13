@@ -139,6 +139,7 @@ func TestMatchMediaFLAC(t *testing.T) {
 	opus := &core.Codec{Name: core.CodecOpus}
 	pcm := &core.Codec{Name: core.CodecPCML, ClockRate: 16000}
 	g711 := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	g722 := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
 	aacInput := &core.Codec{Name: core.CodecAAC, ClockRate: 16000}
 	opusInput := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}
 	nativeFLAC := &core.Codec{Name: core.CodecFLAC, ClockRate: 16000, Channels: 1}
@@ -153,6 +154,9 @@ func TestMatchMediaFLAC(t *testing.T) {
 	}{
 		{"PCM to FLAC", []*core.Codec{pcm}, []*core.Codec{flac}, true, pcm, flac},
 		{"G711 to FLAC", []*core.Codec{g711}, []*core.Codec{flac}, true, g711, flac},
+		{"G722 to FLAC", []*core.Codec{g722}, []*core.Codec{flac}, true, g722, flac},
+		{"prefer G722 over G711", []*core.Codec{g711, g722}, []*core.Codec{flac}, true, g722, flac},
+		{"G722 and PCM tie", []*core.Codec{pcm, g722}, []*core.Codec{flac}, true, pcm, flac},
 		{"prefer PCM width", []*core.Codec{g711, pcm}, []*core.Codec{flac}, true, pcm, flac},
 		{"AAC copy wins", []*core.Codec{pcm, aacInput}, []*core.Codec{flac, aac}, true, aacInput, aac},
 		{"Opus copy wins", []*core.Codec{pcm, opusInput}, []*core.Codec{flac, opus}, true, opusInput, opus},
@@ -171,5 +175,42 @@ func TestMatchMediaFLAC(t *testing.T) {
 				t.Fatalf("got %v, %v; want %v, %v", a, b, tt.wantSrc, tt.wantDst)
 			}
 		})
+	}
+}
+
+func TestMatchG722(t *testing.T) {
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000, PayloadType: 9}
+	narrow := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000, PayloadType: 8}
+	linear := &core.Codec{Name: core.CodecPCML, ClockRate: 16000}
+	alaw16 := &core.Codec{Name: core.CodecPCMA, ClockRate: 16000}
+	for _, tt := range []struct {
+		src     *core.Codec
+		outputs []*core.Codec
+		allow   bool
+		want    *core.Codec
+	}{
+		{wide, []*core.Codec{narrow, wide}, true, wide},
+		{narrow, []*core.Codec{wide, narrow}, true, narrow},
+		{linear, []*core.Codec{narrow, wide}, true, wide},
+		{wide, []*core.Codec{alaw16, linear}, true, linear},
+		{wide, []*core.Codec{narrow}, true, narrow},
+		{narrow, []*core.Codec{wide}, true, wide},
+		{wide, []*core.Codec{narrow}, false, nil},
+	} {
+		src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
+		dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: tt.outputs, AllowTranscode: tt.allow}
+		wantSrc := tt.src
+		if tt.want == nil {
+			wantSrc = nil
+		}
+		if a, b := MatchMedia(src, dst); a != wantSrc || b != tt.want {
+			t.Fatalf("forward: %v, %v; want %v, %v", a, b, wantSrc, tt.want)
+		}
+		if a, b := MatchMedia(dst, src); a != tt.want || b != wantSrc {
+			t.Fatalf("backchannel: %v, %v; want %v, %v", a, b, tt.want, wantSrc)
+		}
+		if got := MatchCodec(dst, tt.src); got != tt.want {
+			t.Fatalf("reconnect: %v, want %v", got, tt.want)
+		}
 	}
 }
