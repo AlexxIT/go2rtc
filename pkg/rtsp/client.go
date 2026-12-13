@@ -90,7 +90,7 @@ func (c *Conn) Dial() (err error) {
 	c.conn = conn
 	c.reader = bufio.NewReaderSize(conn, core.BufferSize)
 	c.session = ""
-	c.sequence = 0
+	c.sequence.Store(0)
 	c.state.Store(StateConn)
 
 	for _, conn := range c.udpConn {
@@ -183,40 +183,39 @@ func (c *Conn) Do(req *tcp.Request) (*tcp.Response, error) {
 	return res, fmt.Errorf("wrong response on %s", req.Method)
 }
 
-// do is Do for a session in any state. Handle reads the socket of a playing
-// session, so it hands the response over instead of ReadResponse.
-func (c *Conn) do(req *tcp.Request) (*tcp.Response, error) {
-	if c.state.Load() == StatePlay {
-		return c.doPlaying(req)
-	}
-	return c.Do(req)
-}
+// responseTimeout is how long roundTrip waits for an answer. A camera answers
+// in a few milliseconds, the slowest TEARDOWN answer measured was 241 ms.
+const responseTimeout = time.Second
 
-// doPlaying waits for the response from Handle. Unlike Do, it does not follow
-// a redirect or repeat the request with new credentials.
-func (c *Conn) doPlaying(req *tcp.Request) (*tcp.Response, error) {
-	ch := make(chan *tcp.Response, 4)
-	c.responses.Store(&ch)
-	defer c.responses.Store(nil)
+// roundTrip is Do for a playing session, where Handle reads the socket and
+// passes the responses on. It does not follow a redirect or repeat the request
+// with new credentials. It does not wait while Handle is not reading, because
+// nobody receives the answer then. The caller holds stateMu.
+func (c *Conn) roundTrip(req *tcp.Request) (*tcp.Response, error) {
+	responses := c.responses
+	for len(responses) > 0 {
+		<-responses // answers to earlier requests, ex. keepalive
+	}
 
 	if err := c.WriteRequest(req); err != nil {
 		return nil, err
 	}
+	if responses == nil {
+		return nil, errors.New("rtsp: connection is not read")
+	}
 
-	timeout := time.NewTimer(core.ConnDeadline)
+	timeout := time.NewTimer(responseTimeout)
 	defer timeout.Stop()
 
 	for {
 		select {
-		case res := <-ch:
-			if res == nil {
+		case res, ok := <-responses:
+			switch {
+			case !ok:
 				return nil, errors.New("rtsp: connection closed")
-			}
-			// skip the answer to a keepalive
-			if res.Header.Get("CSeq") != req.Header["CSeq"][0] {
-				continue
-			}
-			if res.StatusCode != http.StatusOK {
+			case res.Header.Get("CSeq") != req.Header["CSeq"][0]:
+				continue // answer to a keepalive
+			case res.StatusCode != http.StatusOK:
 				return res, fmt.Errorf("wrong response on %s", req.Method)
 			}
 			return res, nil
@@ -406,7 +405,13 @@ func (c *Conn) setupMedia(media *core.Media) (byte, error) {
 		},
 	}
 
-	res, err := c.do(req)
+	var res *tcp.Response
+	if c.state.Load() == StatePlay {
+		// Handle reads the socket, ex. a backchannel added with #backchannel=noplay
+		res, err = c.roundTrip(req)
+	} else {
+		res, err = c.Do(req)
+	}
 	if err != nil {
 		if conn1 != nil {
 			_ = conn1.Close()
