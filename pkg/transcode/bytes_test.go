@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
@@ -210,6 +211,71 @@ func TestBytesIncompleteStereoFrame(t *testing.T) {
 				}
 				if got, want := f(frame), ref(frame); !bytes.Equal(got, want) {
 					t.Fatalf("%s to %s: incomplete frame affected next packet: %x, want %x", src, dst, got, want)
+				}
+			}
+		}
+	}
+}
+
+// Generate valid access units and reference PCM using the standalone codec.
+func testAACFrames(t *testing.T, rate uint32, channels int) (*core.Codec, [][]byte, [][]byte) {
+	t.Helper()
+	enc, err := aac.NewEncoder(rate, channels, int(rate)*2*channels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := enc.Config()
+	dec, err := aac.NewDecoder(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var units, linear [][]byte
+	samples := make([]int16, aac.AUTime*channels)
+	for frame := range 3 {
+		for i := range samples {
+			samples[i] = int16((i*97+frame*313)%16384 - 8192)
+		}
+		unit, err := enc.Encode(nil, samples)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := dec.Decode(nil, unit)
+		if err != nil || len(decoded) != len(samples) {
+			t.Fatalf("decoded samples=%d: %v", len(decoded), err)
+		}
+		b := make([]byte, len(decoded)*2)
+		for i, v := range decoded {
+			binary.BigEndian.PutUint16(b[i*2:], uint16(v))
+		}
+		units = append(units, unit)
+		linear = append(linear, b)
+	}
+	return aac.ConfigToCodec(conf), units, linear
+}
+
+func TestAACDecode(t *testing.T) {
+	for _, rate := range []uint32{7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000} {
+		for _, channels := range []int{1, 2} {
+			src, units, linear := testAACFrames(t, rate, channels)
+			reference := &core.Codec{Name: core.CodecPCM, ClockRate: rate, Channels: uint8(channels)}
+			for _, dst := range []*core.Codec{
+				{Name: core.CodecPCM, ClockRate: rate, Channels: uint8(channels)},
+				{Name: core.CodecPCML, ClockRate: 48000, Channels: 2},
+				{Name: core.CodecPCMA, ClockRate: 8000},
+				{Name: core.CodecPCMU, ClockRate: 8000},
+				{Name: core.CodecG722, ClockRate: 8000},
+			} {
+				got, want := Bytes(dst, src), Bytes(dst, reference)
+				if got == nil || !CanTranscode(dst, src) || !CanTranscode(src, dst) {
+					t.Fatalf("unexpected conversion capability: %s to %s", src, dst)
+				}
+				for i, unit := range units {
+					if b := got([]byte{0xff}); len(b) != 0 {
+						t.Fatal("invalid access unit produced output")
+					}
+					if b, ref := got(unit), want(linear[i]); !bytes.Equal(b, ref) {
+						t.Fatalf("%s to %s, frame %d: different output", src, dst, i)
+					}
 				}
 			}
 		}

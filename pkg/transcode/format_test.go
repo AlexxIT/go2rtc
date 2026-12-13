@@ -3,8 +3,49 @@ package transcode
 import (
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/pion/rtp"
 )
+
+func TestFLACCodec(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		rate     uint32
+		channels uint8
+		want     uint32
+	}{
+		{core.CodecPCMA, 8000, 0, 8000},
+		{core.CodecPCMU, 16000, 1, 16000},
+		{core.CodecPCM, 22050, 1, 22050},
+		{core.CodecPCML, 44100, 1, 44100},
+		{core.CodecPCML, 48000, 2, 48000},
+		{core.CodecPCML, 96000, 2, 96000},
+		{core.CodecPCM, 96000, 1, 96000},
+		{core.CodecPCML, 44100, 2, 44100},
+		{core.CodecPCM, 48000, 3, 0},
+		{core.CodecPCM, 0, 1, 0},
+		{core.CodecPCM, 12345, 1, 0},
+		{core.CodecOpus, 48000, 1, 0},
+		{core.CodecFLAC, 48000, 1, 0},
+	} {
+		src := &core.Codec{Name: tt.name, ClockRate: tt.rate, Channels: tt.channels}
+		dst := FLACCodec(src)
+		if tt.want == 0 {
+			if dst != nil {
+				t.Fatalf("%v: unexpected output %v", src, dst)
+			}
+			continue
+		}
+		if dst == nil || dst.Name != core.CodecFLAC || dst.ClockRate != tt.want || dst.Channels != max(tt.channels, 1) || dst.IsRTP() {
+			t.Fatalf("%v: unexpected output %v", src, dst)
+		}
+		// Every format accepted during negotiation must have a working encoder.
+		if Handler(dst, src, func(*rtp.Packet) {}) == nil {
+			t.Fatalf("%v: no encoder for %v", src, dst)
+		}
+	}
+}
 
 func TestCanTranscode(t *testing.T) {
 	mono := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
@@ -110,5 +151,49 @@ func TestOutputCodecAAC(t *testing.T) {
 	}
 	if OutputCodec(&core.Codec{Name: core.CodecAAC, Channels: 1}, src) != nil || OutputCodec(nil, src) != nil {
 		t.Fatal("invalid output accepted")
+	}
+}
+
+func TestAACUnsupportedInput(t *testing.T) {
+	dst := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	for _, fmtp := range []string{"", "config=140c", "config=1408;sizelength=6", "config=1210"} {
+		src := &core.Codec{Name: core.CodecAAC, ClockRate: 16000, Channels: 1, PayloadType: 96, FmtpLine: fmtp}
+		if CanTranscode(dst, src) || Bytes(dst, src) != nil || Handler(dst, src, func(*rtp.Packet) {}) != nil || FLACCodec(src) != nil {
+			t.Fatalf("unsupported AAC input accepted: %s", fmtp)
+		}
+	}
+}
+
+func autoAAC(src *core.Codec) *core.Codec {
+	return OutputCodec(&core.Codec{Name: core.CodecAAC}, src)
+}
+
+func TestAACEncodeFormat(t *testing.T) {
+	src := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
+	dst := autoAAC(src)
+	if dst == nil || !CanTranscode(dst, src) {
+		t.Fatal("valid AAC output rejected")
+	}
+
+	rtpCodec := *dst
+	rtpCodec.PayloadType = 96
+	if !CanTranscode(&rtpCodec, src) {
+		t.Fatal("valid AAC RTP output rejected")
+	}
+
+	for _, invalid := range []*core.Codec{
+		nil,
+		{Name: core.CodecAAC},
+		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=1408;sizelength=6", PayloadType: 96},
+		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=1408;mode=AAC-lbr", PayloadType: 96},
+		aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACELD, 24000, 1, false)),
+		aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 12345, 1, false)),
+	} {
+		if CanTranscode(invalid, src) || Handler(invalid, src, func(*rtp.Packet) {}) != nil {
+			t.Fatalf("unsupported output accepted: %v", invalid)
+		}
+	}
+	if autoAAC(&core.Codec{Name: core.CodecPCM, ClockRate: 12345}) != nil || autoAAC(nil) != nil {
+		t.Fatal("unsupported automatic AAC format")
 	}
 }

@@ -3,6 +3,7 @@ package transcode
 import (
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
@@ -235,6 +236,61 @@ func TestMatchScore(t *testing.T) {
 			if got := matchScore(dst, tt.src, tt.src.Match(dst)); got != tt.want[i] {
 				t.Fatalf("%s -> %s: score %d, want %d", tt.src, dst, got, tt.want[i])
 			}
+		}
+	}
+}
+
+func TestMatchAAC(t *testing.T) {
+	src := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 16000, 1, false))
+	pcma := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+	linear := &core.Codec{Name: core.CodecPCM, ClockRate: 48000, Channels: 2}
+	flac := &core.Codec{Name: core.CodecFLAC}
+	aacCopy := &core.Codec{Name: core.CodecAAC, ClockRate: 16000, Channels: 1}
+	eld := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACELD, 24000, 1, false))
+	eldCopy := *eld
+	for _, tt := range []struct {
+		inputs, outputs  []*core.Codec
+		wantSrc, wantDst *core.Codec
+	}{
+		{[]*core.Codec{src}, []*core.Codec{pcma, wide}, src, wide},
+		{[]*core.Codec{src, linear}, []*core.Codec{pcma}, linear, pcma},
+		{[]*core.Codec{src, linear}, []*core.Codec{pcma, aacCopy}, src, aacCopy},
+		{[]*core.Codec{src}, []*core.Codec{flac}, src, flac},
+		{[]*core.Codec{eld}, []*core.Codec{pcma, wide, flac}, nil, nil},
+		{[]*core.Codec{eld}, []*core.Codec{&eldCopy}, eld, &eldCopy},
+	} {
+		a := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: tt.inputs}
+		b := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: tt.outputs, AllowTranscode: true}
+		if x, y := MatchMedia(a, b); x != tt.wantSrc || y != tt.wantDst {
+			t.Fatalf("forward: %v -> %v, want %v -> %v", x, y, tt.wantSrc, tt.wantDst)
+		}
+		if y, x := MatchMedia(b, a); x != tt.wantSrc || y != tt.wantDst {
+			t.Fatalf("reverse: %v -> %v, want %v -> %v", x, y, tt.wantSrc, tt.wantDst)
+		}
+	}
+}
+
+func TestMatchAACEncode(t *testing.T) {
+	pcm := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
+	aacInput := autoAAC(pcm)
+	aacOutput := &core.Codec{Name: core.CodecAAC}
+	flac := &core.Codec{Name: core.CodecFLAC}
+	for _, tt := range []struct {
+		inputs, outputs  []*core.Codec
+		wantSrc, wantDst *core.Codec
+	}{
+		{[]*core.Codec{pcm}, []*core.Codec{aacOutput}, pcm, aacOutput},
+		{[]*core.Codec{pcm}, []*core.Codec{aacOutput, flac}, pcm, flac},
+		{[]*core.Codec{pcm, aacInput}, []*core.Codec{flac, aacOutput}, aacInput, aacOutput},
+	} {
+		src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: tt.inputs}
+		dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: tt.outputs, AllowTranscode: true}
+		if a, b := MatchMedia(src, dst); a != tt.wantSrc || b != tt.wantDst {
+			t.Fatalf("unexpected forward match %v -> %v", a, b)
+		}
+		if b, a := MatchMedia(dst, src); a != tt.wantSrc || b != tt.wantDst {
+			t.Fatalf("unexpected reverse match %v -> %v", a, b)
 		}
 	}
 }

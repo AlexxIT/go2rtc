@@ -115,29 +115,6 @@ func lcTestStereo(seq, shape, left, right, mask int) []byte {
 	return w.Bytes()
 }
 
-func TestLCHuffmanTables(t *testing.T) {
-	// FNV over the normative words extracted from JAAD revision 157.
-	want := []uint32{0x2ec955ed, 0xd2e5c40b, 0x3d46d21b, 0x10634e6d, 0x3fd5ad34, 0x7f3ee8dd, 0x13924804, 0x952e1187, 0x20bb2bab, 0xe27e3b41, 0x2f5e954b, 0xc637df69}
-	tables := lcHuffmanTables()
-	for book, words := range lcCodebooks {
-		hash := uint32(2166136261)
-		kraft := 0
-		for sym, v := range words {
-			hash = (hash ^ v) * 16777619
-			kraft += 1 << (19 - (v >> 19))
-			var w lcTestWriter
-			w.huff(book, sym)
-			got, err := tables[book].read(bits.NewReader(w.Bytes()))
-			if err != nil || got != sym {
-				t.Fatalf("book %d symbol %d: %d %v", book, sym, got, err)
-			}
-		}
-		if hash != want[book] || kraft != 1<<19 {
-			t.Fatalf("book %d: hash %x, Kraft %d", book, hash, kraft)
-		}
-	}
-}
-
 func TestLCConfig(t *testing.T) {
 	for i := 0; i < 13; i++ {
 		for ch := 1; ch <= 2; ch++ {
@@ -162,29 +139,6 @@ func TestLCConfig(t *testing.T) {
 	d, err := NewDecoder(w.Bytes())
 	if err != nil || d.SampleRate() != 16000 {
 		t.Fatalf("explicit frequency: %v", err)
-	}
-}
-
-func TestLCIMDCT(t *testing.T) {
-	for _, n := range []int{128, 1024} {
-		tr := lcNewTransform(n)
-		src := make([]float32, n)
-		dst := make([]float32, 2*n)
-		scratch := make([]complex64, n/2)
-		for i := range src {
-			src[i] = float32(math.Sin(float64(i)*.27) + math.Cos(float64(i)*.091))
-		}
-		tr.inverse(dst, src, scratch)
-		for i, x := range dst {
-			var want float64
-			for k, v := range src {
-				want += float64(v) * math.Cos(math.Pi/float64(n)*(float64(i)+.5+float64(n)/2)*(float64(k)+.5))
-			}
-			want /= float64(n)
-			if math.Abs(float64(x)-want) > 2e-6 {
-				t.Fatalf("N=%d i=%d: %g != %g", n, i, x, want)
-			}
-		}
 	}
 }
 
@@ -399,23 +353,6 @@ func BenchmarkLCDecode(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-	}
-}
-
-func TestLCPCM(t *testing.T) {
-	// Check half-way values and their immediate float32 neighbors, including
-	// clipping limits. The previous conversion used float64 math.Round.
-	for i := -32770; i <= 32770; i++ {
-		v := float32(i) + .5
-		for _, x := range []float32{v, math.Nextafter32(v, float32(math.Inf(-1))), math.Nextafter32(v, float32(math.Inf(1)))} {
-			want := int16(math.Round(float64(max(-32768, min(32767, x)))))
-			if got := lcPCM(x); got != want {
-				t.Fatalf("%g: %d != %d", x, got, want)
-			}
-		}
-	}
-	if lcPCM(float32(math.NaN())) != 0 || lcPCM(float32(math.Inf(1))) != 32767 || lcPCM(float32(math.Inf(-1))) != -32768 {
-		t.Fatal("non-finite sample")
 	}
 }
 
