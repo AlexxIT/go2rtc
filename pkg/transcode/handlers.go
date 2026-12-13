@@ -6,7 +6,12 @@ import (
 	"github.com/pion/rtp"
 )
 
+// Handler converts packets to the concrete destination format.
 func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
+	if dst != nil && dst.Name == core.CodecFLAC {
+		return flacHandler(dst, src, handler)
+	}
+
 	f := Bytes(dst, src)
 	if f == nil {
 		return nil

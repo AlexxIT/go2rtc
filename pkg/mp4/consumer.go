@@ -161,7 +161,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 			// FLAC output parameters, so both the sender and muxer describe
 			// the encoded audio rather than the original PCM format.
 			*codec = *flac
-			handler.Handler = transcode.FLACEncoder(codec, track.Codec, handler.Handler)
+			handler.Handler = transcode.Handler(codec, track.Codec, handler.Handler)
 
 		default:
 			handler.Handler = nil

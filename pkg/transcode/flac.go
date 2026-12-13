@@ -25,8 +25,13 @@ func FLACCodec(src *core.Codec) *core.Codec {
 	}
 }
 
-// FLACEncoder converts G.722 to PCM before verbatim FLAC encoding.
-func FLACEncoder(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
+func flacHandler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
+	// Verbatim FLAC preserves the input sample rate and channels.
+	if !SameFormat(dst, FLACCodec(src)) {
+		return nil
+	}
+
+	// PCM and G.711 can be encoded directly without an intermediate buffer.
 	if src.Name != core.CodecG722 {
 		return flac.Encoder(src.Name, dst.ClockRate, dst.Channels, handler)
 	}
