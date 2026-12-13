@@ -102,13 +102,12 @@ func TestMatchMediaConversionPriority(t *testing.T) {
 		// Camera SDP may list G.711 before linear PCM, even at a higher rate.
 		{"lossless byte order", pcml, []*core.Codec{pcmu48, pcmu16, pcma16, pcm}, pcm},
 		{"reverse byte order", pcm, []*core.Codec{pcmu48, pcmu16, pcml}, pcml},
-		// Keeping 16-bit samples outranks keeping the input sample rate.
-		{"preserve width and rate", pcml, []*core.Codec{pcmu16, pcm48, pcm}, pcm},
-		{"preserve width before rate", pcml, []*core.Codec{pcmu16, pcm48}, pcm48},
+		{"lossless and same rate", pcml, []*core.Codec{pcmu16, pcm48, pcm}, pcm},
+		{"lossless before resampling cost", pcml, []*core.Codec{pcmu16, pcm48}, pcm48},
 		{"preserve rate", pcml, []*core.Codec{pcmu48, pcmu16}, pcmu16},
-		// A-law and mu-law have the same encoded sample width.
-		{"G711 width and rate", pcmu16, []*core.Codec{pcm, pcmu48, pcma16}, pcma16},
-		{"G711 width before rate", pcmu16, []*core.Codec{pcm, pcmu48}, pcmu48},
+		// Decoding G.711 to PCM avoids additional lossy encoding.
+		{"G711 to PCM", pcmu16, []*core.Codec{pcm, pcmu48, pcma16}, pcm},
+		{"G711 to PCM instead of upsampling", pcmu16, []*core.Codec{pcm, pcmu48}, pcm},
 		{"prefer advertised order on ties", pcml, []*core.Codec{pcmu48, pcma16, pcmu16}, pcma16},
 		{"resampling fallback", pcml, []*core.Codec{pcmu48}, pcmu48},
 		{"preserve stereo", pcmlStereo, []*core.Codec{pcmStereo}, pcmStereo},
@@ -159,7 +158,7 @@ func TestMatchMediaFLAC(t *testing.T) {
 		{"G722 to FLAC", []*core.Codec{g722}, []*core.Codec{flac}, true, g722, flac},
 		{"prefer G722 over G711", []*core.Codec{g711, g722}, []*core.Codec{flac}, true, g722, flac},
 		{"G722 and PCM tie", []*core.Codec{pcm, g722}, []*core.Codec{flac}, true, pcm, flac},
-		{"prefer PCM width", []*core.Codec{g711, pcm}, []*core.Codec{flac}, true, pcm, flac},
+		{"prefer higher sample rate", []*core.Codec{g711, pcm}, []*core.Codec{flac}, true, pcm, flac},
 		{"AAC copy wins", []*core.Codec{pcm, aacInput}, []*core.Codec{flac, aac}, true, aacInput, aac},
 		{"Opus copy wins", []*core.Codec{pcm, opusInput}, []*core.Codec{flac, opus}, true, opusInput, opus},
 		{"AAC requested", []*core.Codec{pcm}, []*core.Codec{aac}, true, pcm, aac},
@@ -217,20 +216,59 @@ func TestMatchG722(t *testing.T) {
 	}
 }
 
+func TestMatchBackchannelQuality(t *testing.T) {
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000, PayloadType: 9}
+	pcmu := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000}
+	pcma := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000, PayloadType: 8}
+	opus := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}
+	pcm16 := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, PayloadType: 103}
+	pcm48 := &core.Codec{Name: core.CodecPCM, ClockRate: 48000, PayloadType: 104}
+
+	// Some RTSP cameras advertise AAC without FMTP on the speaker track.
+	aac8 := &core.Codec{Name: core.CodecAAC, ClockRate: 8000, PayloadType: 101}
+	aac48 := &core.Codec{Name: core.CodecAAC, ClockRate: 48000, PayloadType: 100}
+	aac16 := &core.Codec{Name: core.CodecAAC, ClockRate: 16000, PayloadType: 97}
+
+	src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{opus, wide, pcmu, pcma}}
+	for _, tt := range []struct {
+		name    string
+		outputs []*core.Codec
+		want    *core.Codec
+	}{
+		{"prefer wideband over G711 copy", []*core.Codec{pcmu, pcma, pcm48, pcm16, aac8, aac48, aac16}, pcm16},
+		{"prefer wideband AAC", []*core.Codec{aac8, aac48, aac16}, aac16},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: tt.outputs, AllowTranscode: true}
+			if a, b := MatchMedia(dst, src); a != tt.want || b != wide {
+				t.Fatalf("backchannel = %v -> %v; want %v -> %v", b, a, wide, tt.want)
+			}
+			if a, b := MatchMedia(src, dst); a != wide || b != tt.want {
+				t.Fatalf("forward = %v -> %v; want %v -> %v", a, b, wide, tt.want)
+			}
+			if got := MatchCodec(dst, wide); got != tt.want {
+				t.Fatalf("reconnect = %v; want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestMatchScore(t *testing.T) {
 	linear := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
 	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
 	narrow := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
 	flac := &core.Codec{Name: core.CodecFLAC}
+	aac16 := autoAAC(linear)
 
-	// Keep the documented scores, including the asymmetric G.722 costs.
+	// Keep the documented scores for both lossless and lossy conversions.
 	for _, tt := range []struct {
 		src  *core.Codec
 		want [4]int
 	}{
-		{linear, [4]int{13, 10, 9, 12}},
-		{wide, [4]int{12, 13, 9, 12}},
-		{narrow, [4]int{9, 9, 13, 10}},
+		{linear, [4]int{256015, 256007, 128005, 256011}},
+		{wide, [4]int{256011, 256015, 128005, 256011}},
+		{narrow, [4]int{128009, 128005, 128015, 128011}},
+		{aac16, [4]int{256011, 256007, 128005, 256011}},
 	} {
 		for i, dst := range []*core.Codec{linear, wide, narrow, flac} {
 			if got := matchScore(dst, tt.src, tt.src.Match(dst)); got != tt.want[i] {
@@ -254,7 +292,8 @@ func TestMatchAAC(t *testing.T) {
 		wantSrc, wantDst *core.Codec
 	}{
 		{[]*core.Codec{src}, []*core.Codec{pcma, wide}, src, wide},
-		{[]*core.Codec{src, linear}, []*core.Codec{pcma}, linear, pcma},
+		// Both inputs must downsample to 8 kHz, but AAC is already mono.
+		{[]*core.Codec{src, linear}, []*core.Codec{pcma}, src, pcma},
 		{[]*core.Codec{src, linear}, []*core.Codec{pcma, aacCopy}, src, aacCopy},
 		{[]*core.Codec{src}, []*core.Codec{flac}, src, flac},
 		{[]*core.Codec{eld}, []*core.Codec{pcma, wide, flac}, nil, nil},
@@ -331,7 +370,7 @@ func TestMatchAACConcrete(t *testing.T) {
 
 			for _, same := range []bool{tt.src.Match(tt.dst), tt.dst.Match(tt.src)} {
 				score := matchScore(tt.dst, tt.src, same)
-				if (score == scoreCopy) != tt.wantCopy || (score != scoreIncompatible) != tt.wantMatch {
+				if (score != scoreIncompatible) != tt.wantMatch {
 					t.Fatalf("unexpected score: %d", score)
 				}
 			}

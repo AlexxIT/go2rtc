@@ -5,9 +5,9 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
-// MatchMedia matches media in either direction and prefers copying over
-// transcoding within this pair of media. It returns codec pointers in the
-// original argument order, regardless of which side is the destination.
+// MatchMedia selects compatible codecs in either direction, preferring to
+// preserve audio bandwidth. It returns codec pointers in the original
+// argument order, regardless of which side is the destination.
 // Only a sendonly audio media may opt in to conversion.
 func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
 	// Leave video and other non-audio negotiation unchanged.
@@ -28,8 +28,7 @@ func MatchMedia(a, b *core.Media) (*core.Codec, *core.Codec) {
 
 // Keep the original argument order for wildcard matches and equal scores.
 func matchCodecs(a, b []*core.Codec, reverse bool) (*core.Codec, *core.Codec) {
-	// Copy-compatible formats always win. Otherwise keep the best supported
-	// conversion while searching for an exact match in a single pass.
+	// Keep the highest score unless a wildcard or copy-only match wins.
 	var bestA, bestB *core.Codec
 	var bestScore int
 
@@ -55,11 +54,6 @@ func matchCodecs(a, b []*core.Codec, reverse bool) (*core.Codec, *core.Codec) {
 
 	return bestA, bestB
 }
-
-const (
-	scoreIncompatible = 0
-	scoreCopy         = 13
-)
 
 // CanCopy reports whether the source matches the requested output format
 // without reencoding. An unspecified output rate acts as a capability.
@@ -88,44 +82,53 @@ func canCopy(dst, src *core.Codec, same bool) bool {
 	return same && !(dst.Name == core.CodecFLAC && dst.ClockRate == 0)
 }
 
-// matchScore ranks a pair of audio codecs: zero means incompatible,
-// scoreCopy means no conversion, and intermediate scores rank conversions.
+const (
+	scoreIncompatible = 0
+	scoreCopy         = 1 << 30 // wildcard or copy-only match
+)
+
+// matchScore ranks compatible formats by preserved sample rate, then by
+// encoding cost, resampling and channel conversion.
 func matchScore(dst, src *core.Codec, same bool) int {
-	if canCopy(dst, src, same) {
-		return scoreCopy
+	copyCodec := canCopy(dst, src, same)
+
+	if copyCodec {
+		// Preserve passthrough for wildcard requests and codecs
+		// that are not supported by the native transcoder.
+		if src.ClockRate == 0 || dst.ClockRate == 0 || !canDecode(src) {
+			return scoreCopy
+		}
+	} else {
+		dst = OutputCodec(dst, src)
+		if dst == nil {
+			return scoreIncompatible
+		}
 	}
 
-	dst = OutputCodec(dst, src)
-	if dst == nil {
-		return scoreIncompatible
-	}
+	srcRate, dstRate := src.SampleRate(), dst.SampleRate()
 
-	// Rank the actual output format, not a wildcard request. Decoding
-	// G.722 and AAC-LC produces 16-bit samples; encoding to FLAC preserves
-	// those samples, while encoding to G.722 or AAC is lossy.
-	srcWidth := pcm.BytesPerSample(src)
-	dstWidth := pcm.BytesPerSample(dst)
-	if src.Name == core.CodecG722 || src.Name == core.CodecAAC {
-		srcWidth = 2
-	}
-	if dst.Name == core.CodecFLAC {
-		dstWidth = 2
-	}
+	// Prefer preserving the highest audio bandwidth.
+	score := int(min(srcRate, dstRate)) * 16
 
-	// Prefer cheap conversions, then AAC decoding, then AAC encoding.
-	score := 9
+	// Prefer copying and avoid additional lossy encoding.
 	switch {
-	case dst.Name == core.CodecAAC:
-		score = 1
-	case src.Name == core.CodecAAC:
-		score = 5
+	case copyCodec:
+		score += 12
+	case dst.Name == core.CodecPCM,
+		dst.Name == core.CodecPCML,
+		dst.Name == core.CodecFLAC:
+		score += 8
+	case dst.Name != core.CodecAAC:
+		score += 4
 	}
 
-	// Preserving sample width takes precedence over preserving the rate.
-	if dstWidth != 0 && dstWidth == srcWidth {
+	// Avoid unnecessary resampling.
+	if srcRate == dstRate {
 		score += 2
 	}
-	if dst.SampleRate() == src.SampleRate() {
+
+	// Avoid unnecessary channel conversion.
+	if max(src.Channels, 1) == max(dst.Channels, 1) {
 		score++
 	}
 

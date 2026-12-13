@@ -21,6 +21,7 @@ Two-way audio (backchannel):
 WebRTC microphone (G722/8000) -> go2rtc -> RTSP camera speaker (PCML/16000)
 WebRTC microphone (PCMA/8000) -> go2rtc -> RTSP camera speaker (G722/8000)
 WebRTC microphone (G722/8000) -> go2rtc -> RTSP camera speaker (PCMU/8000)
+WebRTC microphone (G722/8000) -> go2rtc -> RTSP camera speaker (AAC/16000)
 ```
 
 Camera audio to MSE (fragmented MP4):
@@ -58,39 +59,46 @@ AAC-LC decoding supports mono/stereo, all 13 standard sample rates and 1024-samp
 
 ## Codec selection priorities
 
-`MatchMedia` evaluates codec pairs within the two media being matched. The highest score wins:
+`MatchMedia` evaluates compatible codec pairs within the two media being matched. A wildcard copy or a copy of a format without a native decoder wins immediately. Otherwise the highest score wins. Unsupported pairs score zero, and automatic output formats are resolved before scoring.
 
-| Score | Priority |
-| ---: | --- |
-| 13 | Copy-compatible codecs (no conversion) |
-| 9–12 | PCM, G.711 and G.722 conversions |
-| 5–8 | AAC-LC decoding and conversion |
-| 1–2 | AAC-LC encoding |
-| 0 | Incompatible codecs |
+```text
+score = 16 * min(source sample rate, destination sample rate) + bonuses
+```
 
-A supported conversion starts at 1 point for AAC encoding, 5 for AAC decoding or 9 for other conversions, with 2 extra points for preserving sample width and 1 extra point for preserving the sample rate. Decoding G.722 or AAC-LC into 16-bit PCM or FLAC also receives the sample-width bonus. Encoding to G.722 does not receive this bonus. The first matching pair in advertised order wins when scores are equal.
+| Bonus | Points |
+| --- | ---: |
+| Copy without reencoding | 12 |
+| Encode to PCM or FLAC | 8 |
+| Encode to G.711 or G.722 | 4 |
+| Encode to AAC-LC | 0 |
+| Same sample rate | 2 |
+| Same channel count | 1 |
+
+The first four bonuses are mutually exclusive. The maximum combined bonus is 15, so preserved sample rate always takes precedence. Upsampling cannot increase the preserved rate. The first matching pair in advertised order wins when scores are equal.
 
 Example scores for mono audio (source rows, destination columns):
 
 | Source / Destination | PCM/16000 | G722/8000 | PCMA/8000 | FLAC (auto) |
 | --- | ---: | ---: | ---: | ---: |
-| PCM/16000 | 13 | 10 | 9 | 12 |
-| G722/8000 | 12 | 13 | 9 | 12 |
-| PCMA/8000 | 9 | 9 | 13 | 10 |
-| AAC/16000 | 8 | 6 | 5 | 8 |
+| PCM/16000 | 256015 | 256007 | 128005 | 256011 |
+| G722/8000 | 256011 | 256015 | 128005 | 256011 |
+| PCMA/8000 | 128009 | 128005 | 128015 | 128011 |
+| AAC-LC/16000 | 256011 | 256007 | 128005 | 256011 |
 
 Examples of competing codecs:
 
 | Source codecs | Destination codecs | Selected conversion | Why |
 | --- | --- | --- | --- |
 | PCM/16000 | PCMA/8000, G722/8000 | PCM -> G722 | Preserve the 16 kHz sample rate |
-| G722/8000 | PCMA/16000, PCM/16000 | G722 -> PCM | Prefer decoding to linear PCM |
-| PCMA/8000, G722/8000 | FLAC | G722 -> FLAC | Prefer decoded 16-bit samples |
+| G722/8000 | PCMA/16000, PCM/16000 | G722 -> PCM | Avoid additional lossy encoding |
+| PCMA/8000, G722/8000 | FLAC | G722 -> FLAC | Preserve the higher sample rate |
 | PCM/16000, G722/8000 | FLAC | PCM -> FLAC | Equal scores; first source wins |
-| PCM/16000, AAC/16000 | FLAC, AAC | AAC -> AAC | Copy wins over conversion |
-| G722/8000, PCMA/8000 | PCMA/8000 | PCMA -> PCMA | Copy wins over conversion |
+| PCM/16000, AAC/16000 | FLAC, AAC | AAC -> AAC | Wildcard copy wins |
+| G722/8000, PCMA/8000 | PCMA/8000 | PCMA -> PCMA | Equal preserved rate; prefer copy |
+| PCMU/8000, G722/8000 | PCMU/8000, PCM/48000, PCM/16000 | G722 -> PCM/16000 | Preserve 16 kHz without resampling |
+| PCMU/8000, G722/8000 | AAC/8000, AAC/48000, AAC/16000 | G722 -> AAC/16000 | Preserve 16 kHz without resampling |
 
-These scores rank conversions, not the absolute audio quality of codecs. They do not take bitrate or encoder quality into account.
+The score is a negotiation heuristic, not a measure of perceived quality. It does not account for bitrate, actual signal bandwidth, encoder quality or latency.
 
 ## Integration
 
@@ -98,7 +106,7 @@ Only an audio destination (`sendonly` media) with `AllowTranscode` enabled can r
 
 - WebRTC: outgoing audio, including backchannel.
 - RTSP: camera backchannel, including separate RTSP sessions and AAC-LC encoding when negotiated by the camera.
-- MP4/MSE: PCM, G.711, G.722 or AAC-LC to FLAC or AAC-LC when requested. FLAC is preferred over AAC encoding when both are available.
+- MP4/MSE: PCM, G.711, G.722 or AAC-LC to FLAC or AAC-LC when requested. For the same preserved sample rate, FLAC encoding is preferred over AAC encoding.
 - PCM and Wyoming: audio backchannel to the requested PCM format.
 - Tuya: conversion to the negotiated camera speaker format.
 

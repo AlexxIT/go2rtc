@@ -440,7 +440,16 @@ func TestAACReencodeRTP(t *testing.T) {
 }
 
 func TestAACEncodeRTP(t *testing.T) {
-	src := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000}
+	t.Run("PCMU with FMTP", func(t *testing.T) {
+		testAACEncodeRTP(t, &core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, false)
+	})
+	t.Run("G722 without FMTP", func(t *testing.T) {
+		testAACEncodeRTP(t, &core.Codec{Name: core.CodecG722, ClockRate: 8000, PayloadType: 9}, true)
+	})
+}
+
+func testAACEncodeRTP(t *testing.T, src *core.Codec, omitFMTP bool) {
+	t.Helper()
 	dst := autoAAC(src)
 	if dst == nil {
 		t.Fatal("missing AAC output")
@@ -450,6 +459,12 @@ func TestAACEncodeRTP(t *testing.T) {
 	decoder, err := aac.NewDecoder(aac.LCConfig(dst))
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	// The reference decoder knows the expected configuration even when the
+	// camera does not advertise it.
+	if omitFMTP {
+		dst.FmtpLine = ""
 	}
 
 	var count int
@@ -478,7 +493,9 @@ func TestAACEncodeRTP(t *testing.T) {
 	if count != 0 {
 		t.Fatal("partial AAC frame emitted")
 	}
-	h(&rtp.Packet{Payload: make([]byte, 2*aac.AUTime-160)})
+	// G.722 produces two PCM samples per input byte, unlike G.711.
+	frameBytes := aac.AUTime * int(src.ClockRate) / int(dst.ClockRate)
+	h(&rtp.Packet{Payload: make([]byte, 2*frameBytes-160)})
 	if count != 2 {
 		t.Fatalf("got %d AAC packets, want 2", count)
 	}
