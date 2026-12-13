@@ -1,4 +1,4 @@
-package pcm
+package pipe
 
 import (
 	"bytes"

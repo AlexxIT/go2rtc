@@ -9,6 +9,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 	"github.com/AlexxIT/go2rtc/pkg/pcm/s16le"
 	"github.com/pion/rtp"
 )
@@ -196,7 +197,7 @@ func (s *satellite) playAudio(codec *core.Codec, rd io.Reader) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	prod := pcm.OpenSync(codec, rd)
+	prod := pipe.OpenSync(codec, rd)
 	prod.OnClose(cancel)
 
 	if err := s.srv.SndHandler(prod); err != nil {

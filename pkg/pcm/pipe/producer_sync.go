@@ -1,10 +1,11 @@
-package pcm
+package pipe
 
 import (
 	"io"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 )
 
@@ -20,7 +21,7 @@ func OpenSync(codec *core.Codec, rd io.Reader) *ProducerSync {
 		{
 			Kind:      core.KindAudio,
 			Direction: core.DirectionRecvonly,
-			Codecs:    ProducerCodecs(),
+			Codecs:    pcm.ProducerCodecs(),
 		},
 	}
 
@@ -52,11 +53,11 @@ func (p *ProducerSync) Start() error {
 	t0 := time.Now()
 
 	dst := p.Receivers[0].Codec
-	transcode := Transcode(dst, p.src)
+	transcode := pcm.Transcode(dst, p.src)
 
 	const chunkDuration = 20 * time.Millisecond
-	chunkBytes := BytesPerDuration(p.src, chunkDuration)
-	chunkFrames := uint32(FramesPerDuration(dst, chunkDuration))
+	chunkBytes := pcm.BytesPerDuration(p.src, chunkDuration)
+	chunkFrames := uint32(pcm.FramesPerDuration(dst, chunkDuration))
 
 	for {
 		buf := make([]byte, chunkBytes)
