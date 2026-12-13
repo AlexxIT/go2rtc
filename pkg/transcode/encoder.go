@@ -130,9 +130,9 @@ func canEncode(codec *core.Codec) bool {
 
 	switch codec.Name {
 	case core.CodecAAC:
-		// Fix backchannel without FmtpLine
+		// Some cameras omit FMTP for backchannel audio. Assume AAC-LC/AAC-hbr.
 		if codec.IsRTP() && codec.FmtpLine == "" {
-			return codec.ClockRate != 0 && codec.Channels <= 2
+			return aac.SupportsRate(codec.ClockRate) && codec.Channels <= 2
 		}
 
 		// LCConfig also validates the AU headers for RTP output.

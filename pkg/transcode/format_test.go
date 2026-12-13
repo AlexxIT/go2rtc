@@ -181,9 +181,19 @@ func TestAACEncodeFormat(t *testing.T) {
 		t.Fatal("valid AAC RTP output rejected")
 	}
 
+	for _, rate := range []uint32{8000, 16000, 48000} {
+		codec := &core.Codec{Name: core.CodecAAC, ClockRate: rate, PayloadType: 96}
+		if !CanTranscode(codec, src) || Handler(codec, src, func(*rtp.Packet) {}) == nil {
+			t.Fatalf("AAC backchannel without FMTP rejected: %v", codec)
+		}
+	}
+
 	for _, invalid := range []*core.Codec{
 		nil,
 		{Name: core.CodecAAC},
+		{Name: core.CodecAAC, ClockRate: 12345, PayloadType: 96},
+		{Name: core.CodecAAC, ClockRate: 16000, Channels: 3, PayloadType: 96},
+		{Name: core.CodecAAC, ClockRate: 16000, PayloadType: core.PayloadTypeRAW},
 		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=1408;sizelength=6", PayloadType: 96},
 		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=1408;mode=AAC-lbr", PayloadType: 96},
 		aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACELD, 24000, 1, false)),
