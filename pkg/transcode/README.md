@@ -57,6 +57,8 @@ An unspecified FLAC sample rate requests the built-in FLAC encoder. The output f
 
 AAC-LC decoding supports mono/stereo, all 13 standard sample rates and 1024-sample access units (raw or complete AAC-hbr RTP AUs). Other AAC profiles and unsupported RTP configurations are not transcoded. Copy-compatible AAC and Opus still pass through unchanged. AAC-LC encoding is available via `Handler` for raw output (MP4/MSE) and AAC-hbr RTP output (RTSP backchannel). `OutputCodec` resolves both automatic AAC and FLAC requests to their concrete output formats. An unspecified AAC output preserves the input sample rate and channel count when supported. The encoder targets two bits per sample per channel, and buffers complete 1024-sample frames. RTP output uses the negotiated sample rate, channel count and payload type. When a camera omits FMTP for AAC backchannel, the encoder assumes AAC-LC with standard AAC-hbr packetization. The decoder still requires a valid configuration.
 
+For concrete RTP destinations without FMTP, copying a known AAC configuration also requires supported AAC-LC. If both endpoints omit FMTP, legacy passthrough is preserved. An unspecified AAC output or a raw destination without FMTP remains a format filter and can accept other AAC profiles without reencoding.
+
 ## Codec selection priorities
 
 `MatchMedia` evaluates compatible codec pairs within the two media being matched. A wildcard copy or a copy of a format without a native decoder wins immediately. Otherwise the highest score wins. Unsupported pairs score zero, and automatic output formats are resolved before scoring.
@@ -116,4 +118,4 @@ See [match_test.go](match_test.go) for codec negotiation and priority tests. The
 
 ## Pipeline
 
-`decoder.go` decodes all input codecs to interleaved `[]int16`, `filter.go` converts channels and sample rate, and `encoder.go` encodes all output codecs. Each encoder emits zero or more payloads, allowing AAC to buffer complete frames. `converter.go` connects those stages; `handlers.go` handles RTP depacketization, sequence numbers and timestamps. G.722 passthrough and direct PCM/G.711 to FLAC bypass unnecessary sample processing.
+`decoder.go` decodes all input codecs to interleaved `[]int16`, `filter.go` converts channels and sample rate, and `encoder.go` encodes all output codecs. Each encoder emits zero or more payloads with their durations in RTP clock ticks, allowing AAC to buffer complete frames. `converter.go` connects those stages; `handlers.go` handles RTP packetization, sequence numbers, timestamps and the negotiated RTP payload type. G.722 passthrough and direct PCM/G.711 to FLAC bypass unnecessary sample processing.
