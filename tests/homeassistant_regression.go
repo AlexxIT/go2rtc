@@ -129,7 +129,7 @@ func newCompatibilityViewer(t *scenario, conn *websocket.Conn, ip string, server
 	must(t, err)
 	pc.OnTrack(func(tr *pion.TrackRemote, _ *pion.RTPReceiver) {
 		codec := strings.ToLower(tr.Codec().MimeType)
-		if codec != "video/h264" && (codec != "audio/opus" || !audio) {
+		if codec != "video/h264" && (codec != "audio/g722" || !audio) {
 			v.unexpected.Store(true)
 		}
 		for {
@@ -145,7 +145,7 @@ func newCompatibilityViewer(t *scenario, conn *websocket.Conn, ip string, server
 				if p.Marker {
 					v.video.Add(1)
 				}
-			case "audio/opus":
+			case "audio/g722":
 				v.audio.Add(1)
 			}
 		}
