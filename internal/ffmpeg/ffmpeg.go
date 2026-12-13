@@ -2,7 +2,6 @@ package ffmpeg
 
 import (
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
@@ -12,6 +11,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/virtual"
 	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/internal/streams"
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/ffmpeg"
 	"github.com/rs/zerolog"
 )
@@ -38,18 +38,13 @@ func Init() {
 	}
 	defaults["global"] += " -v " + cfg.Log.Level
 
-	streams.RedirectFunc("ffmpeg", func(url string) (string, error) {
+	streams.HandleFunc("ffmpeg", func(source string) (core.Producer, error) {
 		if _, err := Version(); err != nil {
-			return "", err
+			return nil, err
 		}
-		args := parseArgs(url[7:])
-		if slices.Contains(args.Codecs, "auto") {
-			return "", nil // force call streams.HandleFunc("ffmpeg")
-		}
-		return "exec:" + args.String(), nil
-	})
 
-	streams.HandleFunc("ffmpeg", NewProducer)
+		return newProducer(source)
+	})
 
 	api.HandleFunc("api/ffmpeg", apiFFmpeg)
 
@@ -63,6 +58,8 @@ var defaults = map[string]string{
 	"timeout": "5",
 
 	// inputs
+	"input":    "-f nut -i {input}",
+	"nut":      "-f nut -i {input}",
 	"file":     "-re -i {input}",
 	"http":     "-fflags nobuffer -flags low_delay -i {input}",
 	"rtsp":     "-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}",
@@ -70,6 +67,7 @@ var defaults = map[string]string{
 
 	// output
 	"output":       "-f nut -write_index 0 -",
+	"output/nut":   "-f nut -write_index 0 -",
 	"output/rtsp":  "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}",
 	"output/mjpeg": "-f mjpeg -",
 	"output/raw":   "-f yuv4mpegpipe -",
@@ -187,7 +185,15 @@ func inputTemplate(name, s string, query url.Values) string {
 	return strings.Replace(template, "{input}", s, 1)
 }
 
-func parseArgs(s string) *ffmpeg.Args {
+// sourceArgs keeps the local input alongside the command arguments. A nil
+// stream means FFmpeg opens the input itself (RTSP, file, device, etc.).
+type sourceArgs struct {
+	*ffmpeg.Args
+	stream *streams.Stream
+	query  url.Values
+}
+
+func parseArgs(s string) *sourceArgs {
 	// init FFmpeg arguments
 	args := &ffmpeg.Args{
 		Bin:     defaults["bin"],
@@ -204,6 +210,8 @@ func parseArgs(s string) *ffmpeg.Args {
 		args.Audio = len(query["audio"])
 		s = s[:i]
 	}
+
+	var inputStream *streams.Stream
 
 	// Parse input:
 	//   1. Input as xxxx:// link (http or rtsp or any other)
@@ -229,21 +237,29 @@ func parseArgs(s string) *ffmpeg.Args {
 		default:
 			args.Input = "-i " + s
 		}
-	} else if streams.Get(s) != nil {
-		s = "rtsp://127.0.0.1:" + rtsp.Port + "/" + url.PathEscape(s)
-		switch {
-		case args.Video > 0 && args.Audio == 0:
-			s += "?video"
-		case args.Audio > 0 && args.Video == 0:
-			s += "?audio"
-		default:
-			s += "?video&audio"
+	} else if stream := streams.Get(s); stream != nil {
+		if input := query.Get("input"); input == "" || input == "nut" {
+			inputStream = stream
+			args.Input = inputTemplate("input", "pipe:0", query)
+		} else {
+			s = "rtsp://127.0.0.1:" + rtsp.Port + "/" + url.PathEscape(s)
+			switch {
+			case args.Video > 0 && args.Audio == 0:
+				s += "?video"
+			case args.Audio > 0 && args.Video == 0:
+				s += "?audio"
+			default:
+				s += "?video&audio"
+			}
+			s += "&source=ffmpeg:" + url.QueryEscape(source)
+			for _, source := range loopSources(stream) {
+				s += "&source=" + url.QueryEscape(source)
+			}
+			for _, v := range query["query"] {
+				s += "&" + v
+			}
+			args.Input = inputTemplate("rtsp", s, query)
 		}
-		s += "&source=ffmpeg:" + url.QueryEscape(source)
-		for _, v := range query["query"] {
-			s += "&" + v
-		}
-		args.Input = inputTemplate("rtsp", s, query)
 	} else if i = strings.Index(s, "?"); i > 0 {
 		switch s[:i] {
 		case "device":
@@ -373,5 +389,5 @@ func parseArgs(s string) *ffmpeg.Args {
 		args.Output = configTemplate("output", output)
 	}
 
-	return args
+	return &sourceArgs{Args: args, stream: inputStream, query: query}
 }

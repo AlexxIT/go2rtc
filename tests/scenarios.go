@@ -50,6 +50,17 @@ func scenarios(root, binary string) []testCase {
 		// Allow a full GOP plus 2.5 seconds of media if the first keyframe is missed.
 		s.check(t, "capture", s.rtspInput("resized"), mediaSpec{"h264", "aac", 80, 60, 48000}, 7.5)
 	})
+	for _, input := range []string{"nut", "rtsp"} {
+		for _, output := range []string{"nut", "rtsp"} {
+			add("FFmpeg"+strings.ToUpper(input)+"To"+strings.ToUpper(output), func(t *scenario) {
+				s := newConfiguredServer(t, root, binary, serverOptions{configure: func(_ *server, c map[string]any) {
+					streamsConfig(c)["converted"] = "ffmpeg:base#video=copy#audio=pcmu#input=" + input + "#output=" + output
+				}})
+				s.check(t, "capture", s.rtspInput("converted"), mediaSpec{"h264", "pcm_mulaw", 160, 120, 8000}, 2.5)
+			})
+		}
+	}
+
 	add("Snapshot", func(t *scenario) { s := newServer(t, root, binary); s.snapshot(t) })
 	add("ExecBackchannel", func(t *scenario) { s := newServer(t, root, binary); s.backchannel(t) })
 	for _, name := range []string{"rtsp_push", "rtmp_push", "http_push"} {
