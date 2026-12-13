@@ -325,35 +325,63 @@ func newConfiguredServer(t *scenario, root, binary string, opt serverOptions) *s
 			time.Sleep(100 * time.Millisecond)
 		}
 	})
-	eventually(t, waitTimeout, "go2rtc listeners and streams", func() bool {
-		s.proc.alive(t)
+	// Keep the last readiness error so a timeout identifies the failing check.
+	ready := func() error {
 		if opt.ready != nil {
-			return opt.ready(s)
+			if !opt.ready(s) {
+				return fmt.Errorf("custom readiness check failed")
+			}
+			return nil
 		}
 		status, _, body, err := request("GET", s.api("streams"), time.Second)
-		if err != nil || status != 200 {
-			return false
+		if err != nil {
+			return fmt.Errorf("/api/streams: %w", err)
+		}
+		if status != 200 {
+			return fmt.Errorf("/api/streams: HTTP %d: %s", status, body)
 		}
 		var names map[string]json.RawMessage
-		if json.Unmarshal(body, &names) != nil || len(names) != len(config["streams"].(map[string]any)) {
-			return false
+		if err = json.Unmarshal(body, &names); err != nil {
+			return fmt.Errorf("/api/streams: %w: %s", err, body)
 		}
-		for name := range config["streams"].(map[string]any) {
+		want := config["streams"].(map[string]any)
+		for name := range want {
 			if _, ok := names[name]; !ok {
-				return false
+				return fmt.Errorf("/api/streams: missing stream %q: %s", name, body)
 			}
+		}
+		if len(names) != len(want) {
+			return fmt.Errorf("/api/streams: got %d streams, want %d: %s", len(names), len(want), body)
 		}
 		for _, a := range addr[1:] {
 			c, err := net.DialTimeout("tcp", a, time.Second)
 			if err != nil {
-				return false
+				return fmt.Errorf("listener %s: %w", a, err)
 			}
 			c.Close()
 		}
 		status, _, body, err = request("GET", s.api("stream.ts", "src", "__missing"), time.Second)
-		return err == nil && status == 404 && strings.TrimSpace(string(body)) == "stream not found"
-	})
-	return s
+		if err != nil {
+			return fmt.Errorf("/api/stream.ts: %w", err)
+		}
+		if status != 404 || strings.TrimSpace(string(body)) != "stream not found" {
+			return fmt.Errorf("/api/stream.ts: HTTP %d: %s", status, body)
+		}
+		return nil
+	}
+	deadline := time.Now().Add(waitTimeout)
+	for {
+		s.proc.alive(t)
+		err := ready()
+		if err == nil {
+			return s
+		}
+		if time.Now().After(deadline) {
+			b, _ := os.ReadFile(s.proc.log)
+			t.failf("timed out waiting for go2rtc listeners and streams: %v\n%s", err, b)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 func (s *server) children(t *scenario) []string {
 	entries, err := os.ReadDir("/proc")
