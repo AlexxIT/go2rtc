@@ -9,6 +9,7 @@ func scenarios(root, binary string) []testCase {
 	var cases []testCase
 	add := func(name string, fn func(*scenario)) { cases = append(cases, testCase{name: name, run: fn}) }
 	add("MediaValidators", func(t *scenario) { mediaValidators(t, root) })
+	add("AACDecoderReference", func(t *scenario) { aacDecoderReference(t, root) })
 	av := mediaSpec{video: "h264", audio: "aac", width: 160, height: 120, rate: 48000}
 	tests := []struct {
 		name  string
