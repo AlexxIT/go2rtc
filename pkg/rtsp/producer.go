@@ -141,9 +141,10 @@ func (c *Conn) Reconnect() error {
 	// reserve the camera speaker again for a disconnected microphone.
 	c.pruneSenders()
 
-	// Close the session only after the camera answers TEARDOWN. A camera that
-	// is still releasing it may refuse the new session. For example, a Dahua
-	// doorbell answers 404 to the backchannel DESCRIBE after a refused session.
+	// Close the connection only after the camera answers TEARDOWN. A camera
+	// that is still releasing the session may refuse the new one. For example,
+	// a Dahua doorbell answers 404 to the backchannel DESCRIBE after a refused
+	// separate session.
 	_, _ = c.do(&tcp.Request{Method: MethodTeardown, URL: c.URL})
 	_ = c.closeConn()
 
