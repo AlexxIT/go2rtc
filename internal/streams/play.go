@@ -9,13 +9,11 @@ import (
 )
 
 func (s *Stream) Play(urlOrProd any) error {
-	s.mu.Lock()
-	for _, producer := range s.producers {
-		if producer.state == stateInternal && producer.conn != nil {
-			_ = producer.conn.Stop()
+	for _, producer := range s.getProducers() {
+		if conn := producer.internalConnection(); conn != nil {
+			_ = conn.Stop()
 		}
 	}
-	s.mu.Unlock()
 
 	var source string
 	var src core.Producer
@@ -29,12 +27,8 @@ func (s *Stream) Play(urlOrProd any) error {
 		src = urlOrProd.(core.Producer)
 	}
 
-	for _, producer := range s.producers {
-		if producer.conn == nil {
-			continue
-		}
-
-		cons, ok := producer.conn.(core.Consumer)
+	for _, producer := range s.getProducers() {
+		cons, ok := producer.connection().(core.Consumer)
 		if !ok {
 			continue
 		}
@@ -60,9 +54,9 @@ func (s *Stream) Play(urlOrProd any) error {
 		return nil
 	}
 
-	for _, producer := range s.producers {
+	for _, producer := range s.getProducers() {
 		// start new client
-		dst, err := GetProducer(producer.url)
+		dst, err := GetProducer(producer.source())
 		if err != nil {
 			continue
 		}

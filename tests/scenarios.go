@@ -20,7 +20,6 @@ func scenarios(root, binary string) []testCase {
 		{"ExecStdoutMPEGTS", func(s *server) []string { return s.rtspInput("exec_ts") }, av},
 		{"ExecRTSPOutput", func(s *server) []string { return s.rtspInput("exec_rtsp") }, av},
 		{"HTTPSource", func(s *server) []string { return s.rtspInput("http_relay") }, av},
-		{"FFmpegTranscode", func(s *server) []string { return s.rtspInput("resized") }, mediaSpec{"h264", "aac", 80, 60, 48000}},
 		{"MP4", func(s *server) []string { return s.httpInput("stream.mp4", "base") }, av},
 		{"MPEGTS", func(s *server) []string { return s.httpInput("stream.ts", "base") }, av},
 		{"FLV", func(s *server) []string { return s.httpInput("stream.flv", "base") }, av},
@@ -41,6 +40,12 @@ func scenarios(root, binary string) []testCase {
 	for _, tc := range tests {
 		add(tc.name, func(t *scenario) { s := newServer(t, root, binary); s.check(t, "capture", tc.input(s), tc.spec, 2.5) })
 	}
+	add("FFmpegTranscode", func(t *scenario) {
+		s := newServer(t, root, binary)
+		// The default H.264 encoder uses a 50-frame GOP (5 seconds at 10 fps).
+		// Allow a full GOP plus 2.5 seconds of media if the first keyframe is missed.
+		s.check(t, "capture", s.rtspInput("resized"), mediaSpec{"h264", "aac", 80, 60, 48000}, 7.5)
+	})
 	add("Snapshot", func(t *scenario) { s := newServer(t, root, binary); s.snapshot(t) })
 	add("ExecBackchannel", func(t *scenario) { s := newServer(t, root, binary); s.backchannel(t) })
 	for _, name := range []string{"rtsp_push", "rtmp_push", "http_push"} {

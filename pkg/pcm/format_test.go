@@ -43,3 +43,23 @@ func TestCanTranscodeLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestCanTranscodeG722(t *testing.T) {
+	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+	linear := &core.Codec{Name: core.CodecPCML, ClockRate: 16000}
+	for _, name := range []string{core.CodecPCMA, core.CodecPCMU, core.CodecPCML} {
+		codec := &core.Codec{Name: name, ClockRate: 8000}
+		if !CanTranscode(codec, wide) || !CanTranscode(wide, codec) {
+			t.Fatalf("conversion with %s rejected", name)
+		}
+	}
+	for _, invalid := range []*core.Codec{
+		{Name: core.CodecG722, ClockRate: 16000},
+		{Name: core.CodecG722, ClockRate: 8000, Channels: 2},
+		{Name: core.CodecG722},
+	} {
+		if CanTranscode(invalid, linear) || CanTranscode(linear, invalid) {
+			t.Fatalf("accepted invalid G.722 format: %v", invalid)
+		}
+	}
+}

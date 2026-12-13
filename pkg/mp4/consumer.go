@@ -150,7 +150,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 				handler.Handler = aac.RTPDepay(handler.Handler)
 			}
 		case core.CodecOpus, core.CodecMP3: // no changes
-		case core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
+		case core.CodecG722, core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
 			// Resolve the actual FLAC output format, including the stereo workaround.
 			flac := pcm.FLACCodec(track.Codec)
 			// Explicit PCM filters can bypass the transcoding capability check.

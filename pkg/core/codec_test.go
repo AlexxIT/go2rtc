@@ -48,6 +48,10 @@ func TestUnmarshalCodec(t *testing.T) {
 			want:  Codec{Name: CodecPCMU, ClockRate: 8000},
 		},
 		{
+			name: "static G722", payloadType: "9",
+			want: Codec{Name: CodecG722, ClockRate: 8000, PayloadType: 9},
+		},
+		{
 			name: "static stereo", payloadType: "10",
 			want: Codec{Name: CodecPCM, ClockRate: 44100, Channels: 2, PayloadType: 10},
 		},
@@ -67,12 +71,12 @@ func TestUnmarshalCodec(t *testing.T) {
 			want: Codec{Name: CodecG722, ClockRate: 8000, PayloadType: 9, FmtpLine: "test=1"},
 		},
 		{
-			name: "ignore other payload type", payloadType: "9",
+			name: "ignore other payload type", payloadType: "97",
 			attrs: []sdp.Attribute{
 				{Key: "rtpmap", Value: "96 H264/90000"},
 				{Key: "fmtp", Value: "96 packetization-mode=1"},
 			},
-			want: Codec{Name: "9", PayloadType: 9},
+			want: Codec{Name: "97", PayloadType: 97},
 		},
 		{
 			name: "valid mapping after malformed mapping", payloadType: "96",
@@ -121,5 +125,23 @@ func TestUnmarshalCodecMalformedRtpmap(t *testing.T) {
 				t.Fatalf("UnmarshalCodec() = %#v, want %#v", *got, want)
 			}
 		})
+	}
+}
+
+func TestG722Codec(t *testing.T) {
+	codec := ParseCodecString("g722")
+	if want := (Codec{Name: CodecG722, ClockRate: 8000}); codec == nil || *codec != want {
+		t.Fatalf("ParseCodecString(g722) = %#v, want %#v", codec, want)
+	}
+	if got := codec.SampleRate(); got != 16000 {
+		t.Fatalf("SampleRate() = %d, want 16000", got)
+	}
+
+	b, err := codec.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"codec_name":"g722","codec_type":"audio","sample_rate":16000}`; string(b) != want {
+		t.Fatalf("MarshalJSON() = %s, want %s", b, want)
 	}
 }

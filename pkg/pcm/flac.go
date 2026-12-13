@@ -53,7 +53,18 @@ var once sync.Once
 // Keep the existing stereo workaround: interleaved samples are written as
 // mono at twice the input rate. True stereo requires a different encoder.
 func FLACCodec(src *core.Codec) *core.Codec {
-	if src == nil || BytesPerSample(src) == 0 || src.Channels > 2 || src.ClockRate > 96000 {
+	if src == nil {
+		return nil
+	}
+
+	if src.Name == core.CodecG722 {
+		if !CanTranscode(src, src) {
+			return nil
+		}
+		return &core.Codec{Name: core.CodecFLAC, ClockRate: 16000, Channels: 1, PayloadType: core.PayloadTypeRAW}
+	}
+
+	if BytesPerSample(src) == 0 || src.Channels > 2 || src.ClockRate > 96000 {
 		return nil
 	}
 
@@ -96,6 +107,14 @@ func FLACEncoder(codecName string, clockRate uint32, handler core.HandlerFunc) c
 	sr := flacRateCode(clockRate)
 	if sr == 0 {
 		return nil
+	}
+
+	if codecName == core.CodecG722 {
+		// Decode G.722 and convert RTP timestamps to the PCM sample clock.
+		src := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+		dst := &core.Codec{Name: core.CodecPCM, ClockRate: clockRate}
+
+		return TranscodeHandler(dst, src, FLACEncoder(dst.Name, dst.ClockRate, handler))
 	}
 
 	once.Do(func() {

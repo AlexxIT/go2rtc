@@ -37,6 +37,10 @@ type Producer struct {
 	state    state
 	mu       sync.Mutex
 	workerID int
+
+	// infoMu protects url and conn for readers that must not wait for
+	// Dial or reconnect. Connection writes also hold mu.
+	infoMu sync.Mutex
 }
 
 const SourceTemplate = "{input}"
@@ -55,7 +59,37 @@ func NewProducer(source string) *Producer {
 	return &Producer{url: source}
 }
 
+func (p *Producer) source() string {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	return p.url
+}
+
+func (p *Producer) connection() core.Producer {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	return p.conn
+}
+
+func (p *Producer) internalConnection() core.Producer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state == stateInternal {
+		return p.conn
+	}
+	return nil
+}
+
+// setConnection is called with p.mu held.
+func (p *Producer) setConnection(conn core.Producer) {
+	p.infoMu.Lock()
+	p.conn = conn
+	p.infoMu.Unlock()
+}
+
 func (p *Producer) SetSource(s string) {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
 	if p.template == "" {
 		p.url = s
 	} else {
@@ -68,12 +102,12 @@ func (p *Producer) Dial() error {
 	defer p.mu.Unlock()
 
 	if p.state == stateNone {
-		conn, err := GetProducer(p.url)
+		conn, err := GetProducer(p.source())
 		if err != nil {
 			return err
 		}
 
-		p.conn = conn
+		p.setConnection(conn)
 		p.state = stateMedias
 	}
 
@@ -141,7 +175,12 @@ func (p *Producer) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 }
 
 func (p *Producer) MarshalJSON() ([]byte, error) {
-	if conn := p.conn; conn != nil {
+	p.infoMu.Lock()
+	conn, source := p.conn, p.url
+	p.infoMu.Unlock()
+
+	// Do not hold the producer lock while calling another marshaler.
+	if conn != nil {
 		b, err := json.Marshal(conn)
 		if err != nil || b[0] != '{' || bytes.Contains(b, []byte(`"url":`)) {
 			return b, err
@@ -156,12 +195,12 @@ func (p *Producer) MarshalJSON() ([]byte, error) {
 		if len(b) > 1 {
 			b = append(b, ',')
 		}
-		u, _ := json.Marshal(p.url)
+		u, _ := json.Marshal(source)
 		b = append(b, `"url":`...)
 		b = append(b, u...)
 		return append(b, '}'), nil
 	}
-	info := map[string]string{"url": p.url}
+	info := map[string]string{"url": source}
 	return json.Marshal(info)
 }
 
@@ -175,7 +214,7 @@ func (p *Producer) start() {
 		return
 	}
 
-	log.Debug().Msgf("[streams] start producer url=%s", p.url)
+	log.Debug().Msgf("[streams] start producer url=%s", p.source())
 
 	p.state = stateStart
 	p.workerID++
@@ -194,7 +233,7 @@ func (p *Producer) worker(conn core.Producer, workerID int) {
 			return
 		}
 
-		log.Warn().Err(err).Str("url", p.url).Caller().Send()
+		log.Warn().Err(err).Str("url", p.source()).Caller().Send()
 	}
 
 	p.reconnect(workerID, 0)
@@ -204,14 +243,15 @@ func (p *Producer) reconnect(workerID, retry int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	source := p.source()
 	if p.workerID != workerID {
-		log.Trace().Msgf("[streams] stop reconnect url=%s", p.url)
+		log.Trace().Msgf("[streams] stop reconnect url=%s", source)
 		return
 	}
 
-	log.Debug().Msgf("[streams] retry=%d to url=%s", retry, p.url)
+	log.Debug().Msgf("[streams] retry=%d to url=%s", retry, source)
 
-	conn, err := GetProducer(p.url)
+	conn, err := GetProducer(source)
 	if err != nil {
 		log.Debug().Msgf("[streams] producer=%s", err)
 
@@ -270,7 +310,7 @@ func (p *Producer) reconnect(workerID, retry int) {
 	// stop previous connection after moving tracks (fix ghost exec/ffmpeg)
 	_ = p.conn.Stop()
 	// swap connections
-	p.conn = conn
+	p.setConnection(conn)
 
 	go p.worker(conn, workerID)
 }
@@ -321,11 +361,11 @@ func (p *Producer) stopUnused() {
 		p.workerID++
 	}
 
-	log.Debug().Msgf("[streams] stop producer url=%s", p.url)
+	log.Debug().Msgf("[streams] stop producer url=%s", p.source())
 
 	if p.conn != nil {
 		_ = p.conn.Stop()
-		p.conn = nil
+		p.setConnection(nil)
 	}
 
 	p.state = stateNone

@@ -109,3 +109,27 @@ func TestFLACCodec(t *testing.T) {
 		}
 	}
 }
+
+func TestG722FLAC(t *testing.T) {
+	src := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+	flac := FLACCodec(src)
+	if flac == nil || flac.ClockRate != 16000 || flac.Channels != 1 {
+		t.Fatalf("unexpected FLAC codec: %v", flac)
+	}
+	if FLACEncoder(src.Name, 0, func(*rtp.Packet) {}) != nil {
+		t.Fatal("invalid FLAC rate accepted")
+	}
+	var frames int
+	h := FLACEncoder(src.Name, flac.ClockRate, func(p *rtp.Packet) {
+		if FLACFrameSamples(p.Payload) != 320 || p.Timestamp != uint32(frames*320) {
+			t.Fatalf("frame %d: samples=%d ts=%d", frames, FLACFrameSamples(p.Payload), p.Timestamp)
+		}
+		frames++
+	})
+	for range 3500 {
+		h(&rtp.Packet{Payload: make([]byte, 160)})
+	}
+	if frames != 3500 {
+		t.Fatalf("frames: %d", frames)
+	}
+}

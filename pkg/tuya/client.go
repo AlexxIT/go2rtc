@@ -423,7 +423,7 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 
 	// Tuya uses its own packetizer instead of webrtc.Conn.AddTrack.
 	// Convert to the negotiated encoding before collecting 240-byte frames.
-	if pcm.BytesPerSample(codec) != 0 && !pcm.SameFormat(codec, track.Codec) {
+	if pcm.BytesPerRTPTick(codec) != 0 && !pcm.SameFormat(codec, track.Codec) {
 		sender.Handler = pcm.TranscodeHandler(codec, track.Codec, sender.Handler)
 		if sender.Handler == nil {
 			return errors.New("tuya: unsupported audio transcoding")
