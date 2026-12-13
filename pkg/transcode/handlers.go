@@ -30,14 +30,13 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 		})
 	}
 
-	frameSize := pcm.BytesPerRTPTick(dst)
 	var seq uint16
 	var ts uint32
 
 	// An input packet may produce no output or several encoded frames.
 	// Encoders emit synchronously, so the current packet is available here.
 	var input *rtp.Packet
-	convert := newConverter(dst, src, func(payload []byte) {
+	convert := newConverter(dst, src, func(payload []byte, duration uint32) {
 		if len(payload) == 0 {
 			return
 		}
@@ -50,17 +49,11 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 		clone.Timestamp = ts
 		seq++
 
-		// Advance the output clock by the duration of the encoded payload.
-		switch dst.Name {
-		case core.CodecAAC:
-			// Each raw AAC-LC access unit represents 1024 samples per channel.
+		ts += duration
+
+		if dst.Name == core.CodecAAC {
 			clone.Version = aac.RTPPacketVersionAAC
 			clone.Marker = true
-			ts += aac.AUTime
-		case core.CodecFLAC:
-			ts += flac.FrameSamples(payload)
-		default:
-			ts += uint32(len(payload) / frameSize)
 		}
 
 		handler(&clone)

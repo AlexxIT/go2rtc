@@ -11,12 +11,13 @@ import (
 )
 
 // newEncoder converts interleaved signed 16-bit PCM to encoded audio.
-// It emits complete payloads synchronously and may buffer partial frames.
-func newEncoder(codec *core.Codec, emit func([]byte)) func([]int16) {
+// It emits complete payloads and their durations in RTP clock ticks.
+// The callback runs synchronously; partial frames may be buffered.
+func newEncoder(codec *core.Codec, emit func([]byte, uint32)) func([]int16) {
+	channels := int(max(codec.Channels, 1))
+
 	switch codec.Name {
 	case core.CodecAAC:
-		channels := int(max(codec.Channels, 1))
-
 		// Target two bits per sample per channel (e.g. 32 kbit/s at 16 kHz mono).
 		bitrate := int(codec.ClockRate) * channels * 2
 		encoder, err := aac.NewEncoder(codec.ClockRate, channels, bitrate)
@@ -42,7 +43,7 @@ func newEncoder(codec *core.Codec, emit func([]byte)) func([]int16) {
 				payload, err := encoder.Encode(nil, frame)
 				frame = frame[:0]
 				if err == nil {
-					emit(payload)
+					emit(payload, aac.AUTime)
 				}
 			}
 		}
@@ -54,7 +55,7 @@ func newEncoder(codec *core.Codec, emit func([]byte)) func([]int16) {
 		}
 
 		return func(src []int16) {
-			emit(encode(encodePCM(src)))
+			emit(encode(encodePCM(src)), uint32(len(src)/channels))
 		}
 
 	case core.CodecG722:
@@ -80,7 +81,7 @@ func newEncoder(codec *core.Codec, emit func([]byte)) func([]int16) {
 
 			dst := make([]byte, n/2)
 			encoder.Encode(dst, src[:n])
-			emit(dst)
+			emit(dst, uint32(len(dst)))
 		}
 
 	case core.CodecPCML:
@@ -89,11 +90,11 @@ func newEncoder(codec *core.Codec, emit func([]byte)) func([]int16) {
 			for i, sample := range src {
 				binary.LittleEndian.PutUint16(dst[2*i:], uint16(sample))
 			}
-			emit(dst)
+			emit(dst, uint32(len(src)/channels))
 		}
 	case core.CodecPCM:
 		return func(src []int16) {
-			emit(encodePCM(src))
+			emit(encodePCM(src), uint32(len(src)/channels))
 		}
 	case core.CodecPCMU:
 		return func(src []int16) {
@@ -101,7 +102,7 @@ func newEncoder(codec *core.Codec, emit func([]byte)) func([]int16) {
 			for i, sample := range src {
 				dst[i] = pcm.PCMtoPCMU(sample)
 			}
-			emit(dst)
+			emit(dst, uint32(len(src)/channels))
 		}
 	case core.CodecPCMA:
 		return func(src []int16) {
@@ -109,7 +110,7 @@ func newEncoder(codec *core.Codec, emit func([]byte)) func([]int16) {
 			for i, sample := range src {
 				dst[i] = pcm.PCMtoPCMA(sample)
 			}
-			emit(dst)
+			emit(dst, uint32(len(src)/channels))
 		}
 	}
 	return nil

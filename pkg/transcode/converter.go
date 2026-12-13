@@ -15,7 +15,7 @@ func Bytes(dst, src *core.Codec) func([]byte) []byte {
 
 	// These output codecs produce at most one payload per input call.
 	var payload []byte
-	convert := newConverter(dst, src, func(out []byte) { payload = out })
+	convert := newConverter(dst, src, func(out []byte, _ uint32) { payload = out })
 	if convert == nil {
 		return nil
 	}
@@ -29,11 +29,11 @@ func Bytes(dst, src *core.Codec) func([]byte) []byte {
 }
 
 // newConverter connects the decoder, PCM filter and encoder.
-// The encoder may emit zero or more payloads synchronously for each input.
-func newConverter(dst, src *core.Codec, emit func([]byte)) func([]byte) {
+// The encoder may emit zero or more payloads with RTP clock durations.
+func newConverter(dst, src *core.Codec, emit func([]byte, uint32)) func([]byte) {
 	// G.722 has a single supported format. Avoid decoding and reencoding it.
 	if src.Name == core.CodecG722 && dst.Name == core.CodecG722 {
-		return emit
+		return func(b []byte) { emit(b, uint32(len(b))) }
 	}
 
 	decode := newDecoder(src)
@@ -54,8 +54,6 @@ func newConverter(dst, src *core.Codec, emit func([]byte)) func([]byte) {
 			b = b[:len(b)/frameSize*frameSize]
 		}
 
-		samples := decode(b)
-		samples = filter(samples)
-		encode(samples)
+		encode(filter(decode(b)))
 	}
 }
