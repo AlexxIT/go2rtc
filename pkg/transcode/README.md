@@ -44,7 +44,7 @@ These are examples of negotiated formats, not fixed mappings. The result depends
 | G722 | G.722, 64 kbit/s, mono | 8000 | 16000 |
 | FLAC | Verbatim FLAC, output only | Sample rate | Sample rate |
 
-PCM, G.711 and G.722 can be converted in either direction, including changes in sample rate, byte order and channel count. Native conversion supports PCM and G.711 rates up to 48 kHz and up to two channels. Stereo channels are preserved when the sample rate is unchanged. Stereo-to-stereo resampling is not negotiated because the resampler operates on mono. Identical formats can be copied.
+PCM, G.711 and G.722 can be converted in either direction, including changes in sample rate, byte order and channel count. Native conversion supports PCM and G.711 rates up to 96 kHz and up to two channels. Stereo resampling preserves both channels. Identical formats can be copied.
 
 G.722 uses an 8 kHz RTP clock with 16 kHz audio samples. Matching uses the actual sample rate, not the RTP clock rate, when ranking conversions.
 

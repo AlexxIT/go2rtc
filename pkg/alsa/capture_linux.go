@@ -1,6 +1,8 @@
 package alsa
 
 import (
+	"fmt"
+
 	"github.com/AlexxIT/go2rtc/pkg/alsa/device"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
@@ -43,11 +45,15 @@ func (c *Capture) Start() error {
 		Channels:  c.dev.GetChannelsNear(dst.Channels),
 	}
 
+	convert := transcodeFunc(dst, src)
+	if convert == nil {
+		return fmt.Errorf("alsa: can't convert %s to %s", src, dst)
+	}
+
 	if err := c.dev.SetHWParams(device.SNDRV_PCM_FORMAT_S16_LE, src.ClockRate, src.Channels); err != nil {
 		return err
 	}
 
-	transcode := transcodeFunc(dst, src)
 	frameBytes := int(pcm.BytesPerFrame(src))
 
 	var ts uint32
@@ -73,7 +79,7 @@ func (c *Capture) Start() error {
 				Marker:    true,
 				Timestamp: ts,
 			},
-			Payload: transcode(b[:n]),
+			Payload: convert(b[:n]),
 		}
 		c.Receivers[0].WriteRTP(pkt)
 

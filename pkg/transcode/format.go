@@ -17,24 +17,31 @@ func SameFormat(dst, src *core.Codec) bool {
 // formats, without allocating a converter during codec negotiation.
 // It supports G.711, G.722 and signed 16-bit PCM.
 func CanTranscode(dst, src *core.Codec) bool {
-	// Restrict conversion to concrete formats up to 48 kHz and two channels.
-	// An unspecified clock rate cannot be used to calculate audio frame timing.
-	for _, codec := range []*core.Codec{dst, src} {
-		if codec == nil {
-			return false
-		}
-		if codec.Name == core.CodecG722 {
-			if codec.ClockRate != 8000 || codec.Channels > 1 {
-				return false
-			}
-			continue
-		}
-		if pcm.BytesPerSample(codec) == 0 || codec.ClockRate == 0 ||
-			codec.ClockRate > 48000 || codec.Channels > 2 {
-			return false
-		}
+	return validFormat(dst) && validFormat(src)
+}
+
+// The PCM converter supports concrete formats up to 96 kHz and two channels.
+func validFormat(codec *core.Codec) bool {
+	if codec == nil {
+		return false
 	}
-	// Preserve stereo when the sample rate is unchanged. The mono-only
-	// resampler cannot preserve stereo separation when changing rates.
-	return src.Channels < 2 || dst.Channels < 2 || src.SampleRate() == dst.SampleRate()
+	if codec.Name == core.CodecG722 {
+		return codec.ClockRate == 8000 && codec.Channels <= 1
+	}
+	return pcm.BytesPerSample(codec) != 0 && codec.ClockRate != 0 &&
+		codec.ClockRate <= 96000 && codec.Channels <= 2
+}
+
+// outputCodec resolves the format of a supported conversion. Copy and
+// wildcard capability matches are handled separately by matchScore.
+func outputCodec(dst, src *core.Codec) *core.Codec {
+	if dst.Name == core.CodecFLAC && dst.ClockRate == 0 {
+		out := FLACCodec(src)
+		if out != nil && out.Match(dst) {
+			return out
+		}
+	} else if CanTranscode(dst, src) {
+		return dst
+	}
+	return nil
 }

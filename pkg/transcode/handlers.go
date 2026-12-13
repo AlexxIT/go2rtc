@@ -7,13 +7,13 @@ import (
 )
 
 func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
-	var ts uint32
-	frameSize := pcm.BytesPerRTPTick(dst)
 	f := Bytes(dst, src)
-
-	if frameSize == 0 || f == nil {
+	if f == nil {
 		return nil
 	}
+
+	frameSize := pcm.BytesPerRTPTick(dst)
+	var ts uint32
 
 	return func(packet *rtp.Packet) {
 		payload := f(packet.Payload)

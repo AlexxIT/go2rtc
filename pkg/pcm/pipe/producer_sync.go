@@ -1,6 +1,7 @@
 package pipe
 
 import (
+	"fmt"
 	"io"
 	"time"
 
@@ -47,6 +48,10 @@ func (p *ProducerSync) Start() error {
 		return nil
 	}
 
+	if p.onClose != nil {
+		defer p.onClose()
+	}
+
 	var pktSeq uint16
 	var pktTS uint32          // time in frames
 	var pktTime time.Duration // time in seconds
@@ -55,6 +60,9 @@ func (p *ProducerSync) Start() error {
 
 	dst := p.Receivers[0].Codec
 	convert := transcode.Bytes(dst, p.src)
+	if convert == nil {
+		return fmt.Errorf("pcm: can't convert %s to %s", p.src, dst)
+	}
 
 	const chunkDuration = 20 * time.Millisecond
 	chunkBytes := pcm.BytesPerDuration(p.src, chunkDuration)
@@ -88,10 +96,6 @@ func (p *ProducerSync) Start() error {
 		pktSeq++
 		pktTS += chunkFrames
 		pktTime += chunkDuration
-	}
-
-	if p.onClose != nil {
-		p.onClose()
 	}
 
 	return nil

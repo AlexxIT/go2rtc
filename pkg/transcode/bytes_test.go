@@ -169,3 +169,23 @@ func TestStereo(t *testing.T) {
 		t.Fatalf("reverse stereo: %x, want %x", got, input)
 	}
 }
+
+func TestBytesUnsupportedFormat(t *testing.T) {
+	valid := &core.Codec{Name: core.CodecPCML, ClockRate: 96000, Channels: 2}
+	for _, invalid := range []*core.Codec{
+		nil,
+		{Name: core.CodecPCML, ClockRate: 48000, Channels: 3},
+		{Name: core.CodecPCML, ClockRate: 96001},
+		{Name: core.CodecPCML},
+		{Name: core.CodecG722, ClockRate: 16000},
+		{Name: core.CodecG722, ClockRate: 8000, Channels: 2},
+		{Name: core.CodecOpus, ClockRate: 48000},
+	} {
+		if Bytes(valid, invalid) != nil || Bytes(invalid, valid) != nil || Bytes(invalid, invalid) != nil {
+			t.Fatalf("unsupported format accepted: %v", invalid)
+		}
+	}
+	if Bytes(valid, valid) == nil {
+		t.Fatal("96 kHz stereo rejected")
+	}
+}

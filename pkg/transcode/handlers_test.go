@@ -102,3 +102,33 @@ func TestG722ResampleTimestamps(t *testing.T) {
 		t.Fatalf("chunked G.722 output: %d bytes, want %d", len(got), len(want))
 	}
 }
+
+func TestStereoResampleTimestamps(t *testing.T) {
+	src := &core.Codec{Name: core.CodecPCML, ClockRate: 96000, Channels: 2}
+	dst := &core.Codec{Name: core.CodecPCM, ClockRate: 44100, Channels: 2}
+	input := make([]byte, int(src.ClockRate)*4)
+	for i := 0; i < len(input); i += 4 {
+		binary.LittleEndian.PutUint16(input[i:], 0x1234)
+		binary.LittleEndian.PutUint16(input[i+2:], 0xfedc)
+	}
+	var ts uint32
+	h := Handler(dst, src, func(p *rtp.Packet) {
+		if p.Timestamp != ts || len(p.Payload)%4 != 0 {
+			t.Fatalf("timestamp=%d, size=%d", p.Timestamp, len(p.Payload))
+		}
+		for i := 0; i < len(p.Payload); i += 4 {
+			if binary.BigEndian.Uint16(p.Payload[i:]) != 0x1234 || binary.BigEndian.Uint16(p.Payload[i+2:]) != 0xfedc {
+				t.Fatal("stereo separation lost")
+			}
+		}
+		ts += uint32(len(p.Payload) / 4)
+	})
+	for i := 0; i < len(input); {
+		n := min(4*(1+i%137), len(input)-i)
+		h(&rtp.Packet{Payload: input[i : i+n]})
+		i += n
+	}
+	if ts != dst.ClockRate {
+		t.Fatalf("timestamp=%d, want %d", ts, dst.ClockRate)
+	}
+}

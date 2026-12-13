@@ -3,29 +3,17 @@ package transcode
 import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flac"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
 // FLACCodec describes the output of the verbatim encoder without creating it.
 // Keep the existing stereo workaround: interleaved samples are written as
 // mono at twice the input rate. True stereo requires a different encoder.
 func FLACCodec(src *core.Codec) *core.Codec {
-	if src == nil {
+	if !validFormat(src) {
 		return nil
 	}
 
-	if src.Name == core.CodecG722 {
-		if !CanTranscode(src, src) {
-			return nil
-		}
-		return &core.Codec{Name: core.CodecFLAC, ClockRate: 16000, Channels: 1, PayloadType: core.PayloadTypeRAW}
-	}
-
-	if pcm.BytesPerSample(src) == 0 || src.Channels > 2 || src.ClockRate > 96000 {
-		return nil
-	}
-
-	rate := src.ClockRate
+	rate := src.SampleRate()
 	if src.Channels == 2 {
 		rate *= 2
 	}
