@@ -18,6 +18,7 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 	}
 
 	frameSize := pcm.BytesPerRTPTick(dst)
+	var seq uint16
 	var ts uint32
 
 	return func(packet *rtp.Packet) {
@@ -28,8 +29,11 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 
 		clone := *packet
 		clone.Payload = payload
+		clone.SequenceNumber = seq
 		clone.Timestamp = ts
 
+		// Number only emitted packets; resampling may produce no output.
+		seq++
 		// Advance by the actual number of output audio frames.
 		ts += uint32(len(payload) / frameSize)
 

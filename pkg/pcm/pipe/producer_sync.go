@@ -66,7 +66,8 @@ func (p *ProducerSync) Start() error {
 
 	const chunkDuration = 20 * time.Millisecond
 	chunkBytes := pcm.BytesPerDuration(p.src, chunkDuration)
-	chunkFrames := uint32(pcm.FramesPerDuration(dst, chunkDuration))
+	srcFrameSize := pcm.BytesPerRTPTick(p.src)
+	dstFrameSize := pcm.BytesPerRTPTick(dst)
 
 	for {
 		buf := make([]byte, chunkBytes)
@@ -76,6 +77,18 @@ func (p *ProducerSync) Start() error {
 			break
 		}
 
+		payload := convert(buf[:n])
+		p.Recv += n
+
+		if d := pktTime - time.Since(t0); d > 0 {
+			time.Sleep(d)
+		}
+		pktTime += time.Duration(n/srcFrameSize) * time.Second / time.Duration(p.src.ClockRate)
+
+		if len(payload) == 0 {
+			continue
+		}
+
 		pkt := &core.Packet{
 			Header: rtp.Header{
 				Version:        2,
@@ -83,19 +96,13 @@ func (p *ProducerSync) Start() error {
 				SequenceNumber: pktSeq,
 				Timestamp:      pktTS,
 			},
-			Payload: convert(buf[:n]),
-		}
-
-		if d := pktTime - time.Since(t0); d > 0 {
-			time.Sleep(d)
+			Payload: payload,
 		}
 
 		p.Receivers[0].WriteRTP(pkt)
-		p.Recv += n
 
 		pktSeq++
-		pktTS += chunkFrames
-		pktTime += chunkDuration
+		pktTS += uint32(len(payload) / dstFrameSize)
 	}
 
 	return nil

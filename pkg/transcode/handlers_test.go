@@ -132,3 +132,26 @@ func TestStereoResampleTimestamps(t *testing.T) {
 		t.Fatalf("timestamp=%d, want %d", ts, dst.ClockRate)
 	}
 }
+
+func TestHandlerSequenceNumber(t *testing.T) {
+	src := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
+	dst := &core.Codec{Name: core.CodecPCM, ClockRate: 8000}
+	var seq uint16
+	h := Handler(dst, src, func(p *rtp.Packet) {
+		if p.SequenceNumber != seq || p.Timestamp != uint32(seq) || len(p.Payload) != 2 {
+			t.Fatalf("sequence=%d timestamp=%d size=%d", p.SequenceNumber, p.Timestamp, len(p.Payload))
+		}
+		seq++
+	})
+	for i := range uint16(6) {
+		p := &rtp.Packet{Payload: []byte{0, 0}}
+		p.SequenceNumber = 100 + i
+		h(p)
+		if p.SequenceNumber != 100+i {
+			t.Fatal("source packet modified")
+		}
+	}
+	if seq != 3 {
+		t.Fatalf("emitted %d packets, want 3", seq)
+	}
+}
