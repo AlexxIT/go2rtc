@@ -10,7 +10,8 @@ import (
 // shared by all decoders and are constructed only when decoding is requested.
 type lcHuffman [][2]int16
 
-var lcHuffmanTables = sync.OnceValue(func() (tables [12]lcHuffman) {
+var lcHuffmanTables = sync.OnceValue(func() *[12]lcHuffman {
+	tables := new([12]lcHuffman)
 	for i, words := range lcCodebooks {
 		tree := make(lcHuffman, 1, len(words)-1)
 		for symbol, word := range words {
@@ -30,7 +31,7 @@ var lcHuffmanTables = sync.OnceValue(func() (tables [12]lcHuffman) {
 		}
 		tables[i] = tree
 	}
-	return
+	return tables
 })
 
 func (t lcHuffman) read(r *bits.Reader) (int, error) {

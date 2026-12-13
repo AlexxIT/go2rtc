@@ -47,3 +47,63 @@ func aacDecoderReference(t *scenario, root string) {
 		}
 	}
 }
+
+// Encode synthetic camera-like audio and decode it with both implementations.
+// This also checks the raw access units in a real ADTS container.
+func aacEncoderReference(t *scenario, root string) {
+	for _, rate := range []int{7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000} {
+		for channels := 1; channels <= 2; channels++ {
+			name := fmt.Sprintf("aac-native-%d-%d", rate, channels)
+			bitrate := min(rate*2, 64000) * channels
+			e, err := aac.NewEncoder(uint32(rate), channels, bitrate)
+			must(t, err)
+			d, err := aac.NewDecoder(e.Config())
+			must(t, err)
+			src := make([]int16, e.FrameSize()*channels)
+			header := aac.CodecToADTS(aac.ConfigToCodec(e.Config()))
+			var data []byte
+			var pcm []int16
+			var au []byte
+			frames := 12
+			for frame := 0; frame < frames; frame++ {
+				for i := 0; i < e.FrameSize(); i++ {
+					for ch := 0; ch < channels; ch++ {
+						x := float64(frame*e.FrameSize()+i) / float64(rate)
+						v := 7000*math.Sin(2*math.Pi*440*x) + 3000*math.Sin(2*math.Pi*float64(740+110*ch)*x)
+						if frame == 0 || frame == 4 || frame == frames-1 {
+							v = 0
+						}
+						if frame == 5 && i == 512 {
+							v = 26000
+						}
+						src[i*channels+ch] = int16(v)
+					}
+				}
+				au, err = e.Encode(au[:0], src)
+				must(t, err)
+				var h [7]byte
+				copy(h[:], header)
+				aac.WriteADTSSize(h[:], uint16(len(au)+len(h)))
+				data = append(data, h[:]...)
+				data = append(data, au...)
+				pcm, err = d.Decode(pcm, au)
+				must(t, err)
+			}
+			require(t, len(pcm) == frames*len(src), "%s: PCM length mismatch", name)
+			require(t, int64(len(data)-7*frames)*8*int64(rate) <= int64(bitrate)*int64(frames)*int64(e.FrameSize()), "%s: bitrate exceeded", name)
+			path := name + ".aac"
+			must(t, os.WriteFile(filepath.Join(root, path), data, 0600))
+			ref := ffmpeg(t, root, name+"-decode", "-f", "aac", "-i", path, "-f", "s16le", "-")
+			require(t, len(ref) == len(pcm)*2, "%s: reference PCM length mismatch", name)
+			var energy, noise float64
+			for i, v := range pcm {
+				want := float64(int16(binary.LittleEndian.Uint16(ref[i*2:])))
+				delta := float64(v) - want
+				energy += want * want
+				noise += delta * delta
+			}
+			snr := 10 * math.Log10(energy/noise)
+			require(t, energy > 0 && snr >= 80, "%s: decoder SNR %.2f dB", name, snr)
+		}
+	}
+}

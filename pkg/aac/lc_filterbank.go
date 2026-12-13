@@ -169,11 +169,29 @@ func (d *Decoder) synth(c *lcChannel, dst []int16, ch int) {
 	for k := 0; k < 1024; k++ {
 		v := buf[k] + c.overlap[k]
 		c.overlap[k] = buf[1024+k]
-		// Malformed but syntactically valid input must never emit a non-finite value.
-		if math.IsNaN(float64(v)) {
-			v = 0
-		}
-		dst[k*d.channels+ch] = int16(math.Round(float64(max(-32768, min(32767, v)))))
+		dst[k*d.channels+ch] = lcPCM(v)
 	}
 	c.prevShape = cur
+}
+
+// Round to the nearest PCM sample, with ties away from zero. Keep the hot
+// synthesis loop in float32 and clamp before converting to an integer.
+func lcPCM(v float32) int16 {
+	if v != v {
+		return 0
+	} // NaN on malformed input
+	if v >= 32767 {
+		return 32767
+	}
+	if v <= -32768 {
+		return -32768
+	}
+	i := int32(v)
+	switch delta := v - float32(i); {
+	case delta >= .5:
+		i++
+	case delta <= -.5:
+		i--
+	}
+	return int16(i)
 }

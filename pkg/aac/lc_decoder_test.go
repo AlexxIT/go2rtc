@@ -401,3 +401,20 @@ func BenchmarkLCDecode(b *testing.B) {
 		}
 	}
 }
+
+func TestLCPCM(t *testing.T) {
+	// Check half-way values and their immediate float32 neighbors, including
+	// clipping limits. The previous conversion used float64 math.Round.
+	for i := -32770; i <= 32770; i++ {
+		v := float32(i) + .5
+		for _, x := range []float32{v, math.Nextafter32(v, float32(math.Inf(-1))), math.Nextafter32(v, float32(math.Inf(1)))} {
+			want := int16(math.Round(float64(max(-32768, min(32767, x)))))
+			if got := lcPCM(x); got != want {
+				t.Fatalf("%g: %d != %d", x, got, want)
+			}
+		}
+	}
+	if lcPCM(float32(math.NaN())) != 0 || lcPCM(float32(math.Inf(1))) != 32767 || lcPCM(float32(math.Inf(-1))) != -32768 {
+		t.Fatal("non-finite sample")
+	}
+}
