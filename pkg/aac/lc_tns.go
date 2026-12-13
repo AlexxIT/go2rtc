@@ -34,7 +34,9 @@ func (c *lcChannel) readTNS(r *bits.Reader) error {
 		}
 		res := r.ReadBit()
 		for j := 0; j < n; j++ {
-			f := &c.tns[w][j]
+			// Long: one window, up to three filters. Short: eight windows,
+			// at most one filter each. In either case w+j is unique.
+			f := &c.tns[w+j]
 			f.length = int(r.ReadBits8(lBits))
 			f.order = int(r.ReadBits8(oBits))
 			if f.order > maxOrder {
@@ -68,7 +70,7 @@ func (c *lcChannel) applyTNS(rate int) error {
 	for w := 0; w < i.windows; w++ {
 		bottom := len(i.bands) - 1
 		for j := 0; j < c.filters[w]; j++ {
-			f := &c.tns[w][j]
+			f := &c.tns[w+j]
 			top := bottom
 			bottom = max(0, top-f.length)
 			if f.order == 0 {

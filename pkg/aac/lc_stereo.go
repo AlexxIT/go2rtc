@@ -27,18 +27,18 @@ func (d *Decoder) spectralTools(common bool) error {
 		off := 0
 		for g := 0; g < i.groups; g++ {
 			for s := 0; s < i.maxSFB; s++ {
-				if c.books[g][s] != lcNoise {
+				if c.books[lcBand(g, s)] != lcNoise {
 					continue
 				}
 				for w := 0; w < i.group[g]; w++ {
 					a, b := off+w*i.width+i.bands[s], off+w*i.width+i.bands[s+1]
-					if ch == 1 && common && d.ms[g][s] && d.ch[0].books[g][s] == lcNoise {
-						ratio := c.scale[g][s] / d.ch[0].scale[g][s]
+					if ch == 1 && common && d.ms[lcBand(g, s)] && d.ch[0].books[lcBand(g, s)] == lcNoise {
+						ratio := c.scale[lcBand(g, s)] / d.ch[0].scale[lcBand(g, s)]
 						for k := a; k < b; k++ {
 							c.spec[k] = d.ch[0].spec[k] * ratio
 						}
 					} else {
-						d.noise(c.spec[a:b], c.scale[g][s])
+						d.noise(c.spec[a:b], c.scale[lcBand(g, s)])
 					}
 				}
 			}
@@ -51,18 +51,18 @@ func (d *Decoder) spectralTools(common bool) error {
 		off := 0
 		for g := 0; g < i.groups; g++ {
 			for s := 0; s < i.maxSFB; s++ {
-				lb, rb := l.books[g][s], r.books[g][s]
+				lb, rb := l.books[lcBand(g, s)], r.books[lcBand(g, s)]
 				for w := 0; w < i.group[g]; w++ {
 					a, b := off+w*i.width+i.bands[s], off+w*i.width+i.bands[s+1]
 					if rb == lcIntensity || rb == lcIntensity2 {
-						factor := r.scale[g][s]
-						if (rb == lcIntensity2) != d.ms[g][s] {
+						factor := r.scale[lcBand(g, s)]
+						if (rb == lcIntensity2) != d.ms[lcBand(g, s)] {
 							factor = -factor
 						}
 						for k := a; k < b; k++ {
 							r.spec[k] = l.spec[k] * factor
 						}
-					} else if d.ms[g][s] && lb < lcNoise && rb < lcNoise {
+					} else if d.ms[lcBand(g, s)] && lb < lcNoise && rb < lcNoise {
 						for k := a; k < b; k++ {
 							m, s := l.spec[k], r.spec[k]
 							l.spec[k], r.spec[k] = m+s, m-s

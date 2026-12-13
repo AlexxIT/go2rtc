@@ -8,7 +8,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/bits"
 )
 
-// Quantize and count exactly the bits written by writeChannel and writeInfo.
+// Quantize and count the complete access unit.
 func (e *Encoder) quantize(bands []int, windows, offset int) int {
 	n := 7 + 3 // element type/tag and END
 	maxSFB := 0
@@ -50,27 +50,28 @@ func (c *lcEncodeChannel) quantize(bands []int, windows, offset int) {
 	factors := lcQuantFactors()
 	costs := lcBookCosts()
 	for s := 0; s < len(bands)-1; s++ {
-		sf := max(0, min(255, c.base[s]+offset))
+		sf := max(0, min(255, int(c.base[s])+offset))
 		if last >= 0 {
 			sf = max(last-60, min(last+60, sf))
 		}
 		factor := factors[sf]
-		peak := 0
+		c.scale[s] = byte(sf)
+		c.books[s] = 0
+		c.cost[s] = 0
+		// If the largest coefficient rounds to zero, the entire band is
+		// ZERO_HCB. No quantized coefficients will be read for this band.
+		peak := int(min(float32(8191), c.peak[s]*factor+.5))
+		if peak == 0 {
+			continue
+		}
 		for w := 0; w < windows; w++ {
 			for k := w*width + bands[s]; k < w*width+bands[s+1]; k++ {
 				v := int(min(float32(8191), c.pow[k]*factor+.5))
-				peak = max(peak, v)
 				if c.spec[k] < 0 {
 					v = -v
 				}
 				c.quant[k] = int16(v)
 			}
-		}
-		c.scale[s] = sf
-		c.books[s] = 0
-		c.cost[s] = 0
-		if peak == 0 {
-			continue
 		}
 		if last < 0 {
 			c.gain = sf
@@ -90,7 +91,7 @@ func (c *lcEncodeChannel) quantize(bands []int, windows, offset int) {
 				best, bestBits = byte(book+1), alt
 			}
 		}
-		c.cost[s] = bestBits
+		c.cost[s] = uint16(bestBits) // at most 1024 coefficients, < 65536 bits
 		c.books[s] = best
 	}
 	if last < 0 {
@@ -140,26 +141,46 @@ var lcBookCosts = sync.OnceValue(func() *[6][]uint32 {
 })
 
 func (c *lcEncodeChannel) bandCost(bands []int, windows, s, book int, costs []uint32) (int, int) {
-	radix, shift, dim := lcBookParams(book)
 	width := AUTime / windows
 	var total uint32
 	extra := 0
 	for w := 0; w < windows; w++ {
 		q := c.quant[w*width+bands[s] : w*width+bands[s+1]]
-		for k := 0; k < len(q); k += dim {
-			symbol := 0
-			for _, v := range q[k : k+dim] {
-				x := int(v)
-				if shift == 0 {
-					x = lcAbs(x)
-				}
-				if book == 11 && x >= 16 {
-					extra += 2*stdbits.Len16(uint16(x)) - 5
-					x = 16
-				}
-				symbol = symbol*radix + x + shift
+		// These are the same tuple indices as bandBits. Specialize the small
+		// fixed dimensions here to avoid per-coefficient branches in the search.
+		switch book {
+		case 1: // signed quads, radix 3
+			for k := 0; k < len(q); k += 4 {
+				x := ((int(q[k])*3+int(q[k+1]))*3+int(q[k+2]))*3 + int(q[k+3]) + 40
+				total += costs[x]
 			}
-			total += costs[symbol]
+		case 3: // unsigned quads, radix 3
+			for k := 0; k < len(q); k += 4 {
+				x := ((lcAbs(int(q[k]))*3+lcAbs(int(q[k+1])))*3+lcAbs(int(q[k+2])))*3 + lcAbs(int(q[k+3]))
+				total += costs[x]
+			}
+		case 5: // signed pairs, radix 9
+			for k := 0; k < len(q); k += 2 {
+				total += costs[int(q[k])*9+int(q[k+1])+40]
+			}
+		case 7, 9: // unsigned pairs
+			radix, _, _ := lcBookParams(book)
+			for k := 0; k < len(q); k += 2 {
+				total += costs[lcAbs(int(q[k]))*radix+lcAbs(int(q[k+1]))]
+			}
+		case 11: // unsigned pairs with escape suffixes
+			for k := 0; k < len(q); k += 2 {
+				a, b := lcAbs(int(q[k])), lcAbs(int(q[k+1]))
+				if a >= 16 {
+					extra += 2*stdbits.Len16(uint16(a)) - 5
+					a = 16
+				}
+				if b >= 16 {
+					extra += 2*stdbits.Len16(uint16(b)) - 5
+					b = 16
+				}
+				total += costs[a*17+b]
+			}
 		}
 	}
 	return int(total&0xffff) + extra, int(total >> 16)
@@ -261,14 +282,14 @@ func (c *lcEncodeChannel) writeData(w *bits.Writer, bands []int, windows int) in
 	last := c.gain
 	for s := 0; s < c.maxSFB; s++ {
 		if c.books[s] != 0 {
-			n += lcWord(w, 0, c.scale[s]-last+60)
-			last = c.scale[s]
+			n += lcWord(w, 0, int(c.scale[s])-last+60)
+			last = int(c.scale[s])
 		}
 	}
 	n += lcWrite(w, 0, 3) // no pulse, TNS or gain control
 	for s := 0; s < c.maxSFB; s++ {
 		if w == nil {
-			n += c.cost[s]
+			n += int(c.cost[s])
 		} else {
 			n += c.bandBits(bands, windows, s, int(c.books[s]), w)
 		}

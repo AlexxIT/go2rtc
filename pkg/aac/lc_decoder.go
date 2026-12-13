@@ -22,7 +22,8 @@ var (
 type Decoder struct {
 	rate, channels int
 	ch             []lcChannel
-	ms             [8][64]bool
+	ms             [lcBandSlots]bool
+	quant          [AUTime]int16
 	random         uint32
 	fft            [512]complex64
 	windowed       [2048]float32
@@ -111,7 +112,7 @@ func (d *Decoder) Decode(dst []int16, src []byte) ([]int16, error) {
 				return dst, errLCUnsupported
 			}
 			r.ReadBits8(4)
-			if err := d.ch[0].read(r, d.rate, false, false); err != nil {
+			if err := d.ch[0].read(r, d.rate, false, false, &d.quant); err != nil {
 				return dst, err
 			}
 			found = true
@@ -133,14 +134,14 @@ func (d *Decoder) Decode(dst []int16, src []byte) ([]int16, error) {
 				}
 				for g := 0; g < d.ch[0].info.groups; g++ {
 					for s := 0; s < d.ch[0].info.maxSFB; s++ {
-						d.ms[g][s] = mask == 2 || mask == 1 && r.ReadBit() != 0
+						d.ms[lcBand(g, s)] = mask == 2 || mask == 1 && r.ReadBit() != 0
 					}
 				}
 			}
-			if err := d.ch[0].read(r, d.rate, common, false); err != nil {
+			if err := d.ch[0].read(r, d.rate, common, false, &d.quant); err != nil {
 				return dst, err
 			}
-			if err := d.ch[1].read(r, d.rate, common, common); err != nil {
+			if err := d.ch[1].read(r, d.rate, common, common, &d.quant); err != nil {
 				return dst, err
 			}
 			found = true

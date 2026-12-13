@@ -418,3 +418,84 @@ func TestLCPCM(t *testing.T) {
 		t.Fatal("non-finite sample")
 	}
 }
+
+// Exercise the largest long-window band count and all eight independent
+// short-window groups. The compact band and TNS buffers must fit both layouts.
+func TestLCBandStorage(t *testing.T) {
+	for _, tc := range []struct{ rate, seq, groups, bands int }{
+		{5, lcLong, 1, 51}, {11, lcShort, 8, 15},
+	} {
+		var w lcTestWriter
+		w.put(1, 3) // CPE
+		w.put(0, 4)
+		w.put(1, 1) // common window
+		w.put(0, 1)
+		w.put(tc.seq, 2)
+		w.put(0, 1)
+		sectionBits := 5
+		if tc.seq == lcShort {
+			w.put(tc.bands, 4)
+			w.put(0, 7) // eight independent groups
+			sectionBits = 3
+		} else {
+			w.put(tc.bands, 6)
+			w.put(0, 1)
+		}
+		w.put(2, 2) // all M/S bits set
+		for range 2 {
+			w.put(160, 8)
+			for range tc.groups {
+				w.put(0, 4) // ZERO_HCB
+				count, escape := tc.bands-1, (1<<sectionBits)-1
+				for count >= escape {
+					w.put(escape, sectionBits)
+					count -= escape
+				}
+				w.put(count, sectionBits)
+				w.put(lcNoise, 4)
+				w.put(1, sectionBits)
+			}
+			w.put(256, 9) // first noise scalefactor
+			for g := 1; g < tc.groups; g++ {
+				w.huff(0, 60)
+			}
+			w.put(0, 1) // no pulse
+			w.put(1, 1) // TNS
+			for range tc.groups {
+				n, nBits, lBits, oBits := 3, 2, 6, 5
+				if tc.seq == lcShort {
+					n, nBits, lBits, oBits = 1, 1, 4, 3
+				}
+				w.put(n, nBits)
+				w.put(0, 1) // coefficient resolution
+				for range n {
+					w.put(1, lBits)
+					w.put(1, oBits)
+					w.put(0, 1) // direction
+					w.put(0, 1) // compression
+					w.put(1, 3)
+				}
+			}
+			w.put(0, 1) // no gain control
+		}
+		w.put(7, 3)
+		d, err := NewDecoder(lcTestConfig(tc.rate, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pcm, err := d.Decode(nil, w.Bytes())
+		if err != nil || len(pcm) != AUTime*2 {
+			t.Fatalf("seq %d: %v", tc.seq, err)
+		}
+		var nonzero bool
+		for k := 0; k < len(pcm); k += 2 {
+			if pcm[k] != pcm[k+1] {
+				t.Fatalf("seq %d: uncorrelated noise", tc.seq)
+			}
+			nonzero = nonzero || pcm[k] != 0
+		}
+		if !nonzero {
+			t.Fatalf("seq %d: silent noise", tc.seq)
+		}
+	}
+}

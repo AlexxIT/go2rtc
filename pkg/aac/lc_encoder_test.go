@@ -444,3 +444,38 @@ func BenchmarkLCEncodeNoise(b *testing.B) {
 		}
 	}
 }
+
+// A band that quantizes to zero must not emit stale coefficients from an
+// earlier iteration. The precomputed peak must select the same codebook as
+// inspecting every quantized coefficient, including at the rounding boundary.
+func TestLCQuantizePeak(t *testing.T) {
+	var c lcEncodeChannel
+	bands := []int{0, 4}
+	c.base[0] = 100
+	c.pow[0], c.pow[1], c.pow[2], c.pow[3] = .499, .5, 1, 2
+	c.spec[1] = -1
+	c.peak[0] = 2
+	for offset := -100; offset <= 155; offset++ {
+		c.quantize(bands, 1, offset)
+		factor := lcQuantFactors()[100+offset]
+		peak := int(min(float32(8191), c.peak[0]*factor+.5))
+		if peak == 0 {
+			if c.maxSFB != 0 || c.books[0] != 0 || c.cost[0] != 0 {
+				t.Fatalf("offset %d: nonzero band", offset)
+			}
+			continue
+		}
+		for k := range 4 {
+			want := int16(min(float32(8191), c.pow[k]*factor+.5))
+			if c.spec[k] < 0 {
+				want = -want
+			}
+			if c.quant[k] != want {
+				t.Fatalf("offset %d: coefficient %d: %d != %d", offset, k, c.quant[k], want)
+			}
+		}
+		if book := int(c.books[0]); book == 0 || int(c.cost[0]) != c.bandBits(bands, 1, 0, book, nil) {
+			t.Fatalf("offset %d: invalid band cost", offset)
+		}
+	}
+}

@@ -90,6 +90,29 @@ func (t *lcTransform) inverse(dst, src []float32, scratch []complex64) {
 	}
 }
 
+// forward is the transpose of the inverse MDCT permutation and rotations.
+// The factor 2*N compensates for the 1/N normalization of inverse.
+func (t *lcTransform) forward(dst, src []float32, scratch []complex64) {
+	n := len(dst)
+	q, h := n/2, n/4
+	x := scratch[:q]
+	clear(x)
+	for k := 0; k < h; k++ {
+		x[h+k] += complex(src[n+2*k], src[2*k])
+		x[h-1-k] -= complex(src[2*k+1], src[n+2*k+1])
+		x[k] += complex(src[q+2*k], -src[n+q+2*k])
+		x[q-1-k] += complex(src[n+q+2*k+1], -src[q+2*k+1])
+	}
+	for k, z := range t.twiddle {
+		x[k] *= complex(real(z), -imag(z))
+	}
+	t.fft(x, false)
+	for k, z := range t.twiddle {
+		v := x[k] * complex(real(z), -imag(z)) * complex(float32(2*n), 0)
+		dst[n-1-2*k], dst[2*k] = real(v), imag(v)
+	}
+}
+
 // fft performs an unnormalized complex FFT or IFFT in place.
 func (t *lcTransform) fft(x []complex64, inverse bool) {
 	q := len(x)
@@ -108,7 +131,10 @@ func (t *lcTransform) fft(x []complex64, inverse bool) {
 		half := size / 2
 		stride := q / size
 		for start := 0; start < q; start += size {
-			for k := 0; k < half; k++ {
+			// The first butterfly in each group has a unit root.
+			a, b := x[start], x[start+half]
+			x[start], x[start+half] = a+b, a-b
+			for k := 1; k < half; k++ {
 				root := t.roots[k*stride]
 				if !inverse {
 					root = complex(real(root), -imag(root))
@@ -117,6 +143,32 @@ func (t *lcTransform) fft(x []complex64, inverse bool) {
 				b := x[start+k+half] * root
 				x[start+k], x[start+k+half] = a+b, a-b
 			}
+		}
+	}
+}
+
+// windowLong applies the long or transition window in either direction.
+// prev and cur are the shapes of the left and right halves respectively.
+func (t *lcFilterTables) windowLong(buf []float32, seq, prev, cur int) {
+	left, right := buf[:AUTime], buf[AUTime:]
+	if seq == lcStop {
+		clear(left[:448])
+		for k := range 128 {
+			left[448+k] *= t.shortWin[prev][k]
+		}
+	} else {
+		for k := range left {
+			left[k] *= t.longWin[prev][k]
+		}
+	}
+	if seq == lcStart {
+		for k := range 128 {
+			right[448+k] *= t.shortWin[cur][127-k]
+		}
+		clear(right[576:])
+	} else {
+		for k := range right {
+			right[k] *= t.longWin[cur][AUTime-1-k]
 		}
 	}
 }
@@ -143,28 +195,7 @@ func (d *Decoder) synth(c *lcChannel, dst []int16, ch int) {
 		}
 	} else {
 		t.long.inverse(buf, c.spec[:], d.fft[:])
-		for k := 0; k < 1024; k++ {
-			switch i.seq {
-			case lcStop:
-				if k < 448 {
-					buf[k] = 0
-				} else if k < 576 {
-					buf[k] *= t.shortWin[prev][k-448]
-				}
-			default:
-				buf[k] *= t.longWin[prev][k]
-			}
-			switch i.seq {
-			case lcStart:
-				if k >= 576 {
-					buf[1024+k] = 0
-				} else if k >= 448 {
-					buf[1024+k] *= t.shortWin[cur][575-k]
-				}
-			default:
-				buf[1024+k] *= t.longWin[cur][1023-k]
-			}
-		}
+		t.windowLong(buf, i.seq, prev, cur)
 	}
 	for k := 0; k < 1024; k++ {
 		v := buf[k] + c.overlap[k]

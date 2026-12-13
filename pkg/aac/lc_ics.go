@@ -60,13 +60,18 @@ func (i *lcInfo) read(r *bits.Reader, rate int) error {
 	return nil
 }
 
+// Long windows have one group (up to 51 bands). Short windows have up to
+// eight groups of at most 15 bands each. A stride of 16 fits both layouts.
+const lcBandSlots = 8 * 16
+
+func lcBand(group, band int) int { return group*16 + band }
+
 type lcChannel struct {
 	info      lcInfo
-	books     [8][64]byte
-	scale     [8][64]float32
-	quant     [1024]int16
+	books     [lcBandSlots]byte
+	scale     [lcBandSlots]float32
 	spec      [1024]float32
-	tns       [8][3]lcTNSFilter
+	tns       [8]lcTNSFilter
 	filters   [8]int
 	overlap   [1024]float32
 	prevShape int
@@ -79,17 +84,19 @@ var lcIQ = sync.OnceValue(func() *[8192]float32 {
 	}
 	return a
 })
-var lcScales = sync.OnceValue(func() *[512]float32 {
-	a := new([512]float32)
+
+// Scalefactors, PNS energy and intensity positions use exponents -100..155.
+var lcScales = sync.OnceValue(func() *[256]float32 {
+	a := new([256]float32)
 	for i := range a {
-		a[i] = float32(math.Exp2(float64(i-256) / 4))
+		a[i] = float32(math.Exp2(float64(i-100) / 4))
 	}
 	return a
 })
 
-func lcScale(n int) float32 { return lcScales()[n+256] }
+func lcScale(n int) float32 { return lcScales()[n+100] }
 
-func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool) error {
+func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool, quant *[AUTime]int16) error {
 	gain := int(r.ReadBits8(8))
 	if !common {
 		if err := c.info.read(r, rate); err != nil {
@@ -123,7 +130,7 @@ func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool) 
 				return errLCData
 			}
 			for k := s; k < s+n; k++ {
-				c.books[g][k] = book
+				c.books[lcBand(g, k)] = book
 			}
 			s += n
 		}
@@ -133,9 +140,9 @@ func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool) 
 	h := lcHuffmanTables()[0]
 	for g := 0; g < i.groups; g++ {
 		for s := 0; s < i.maxSFB; s++ {
-			book := c.books[g][s]
+			book := c.books[lcBand(g, s)]
 			if book == 0 {
-				c.scale[g][s] = 0
+				c.scale[lcBand(g, s)] = 0
 				continue
 			}
 			if book == lcNoise && firstNoise {
@@ -158,14 +165,14 @@ func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool) 
 			}
 			switch book {
 			case lcNoise:
-				c.scale[g][s] = lcScale(max(-100, min(155, noise)))
+				c.scale[lcBand(g, s)] = lcScale(max(-100, min(155, noise)))
 			case lcIntensity, lcIntensity2:
-				c.scale[g][s] = lcScale(-max(-155, min(100, pos)))
+				c.scale[lcBand(g, s)] = lcScale(-max(-155, min(100, pos)))
 			default:
 				if sf < 0 || sf > 255 {
 					return errLCData
 				}
-				c.scale[g][s] = lcScale(sf - 100)
+				c.scale[lcBand(g, s)] = lcScale(sf - 100)
 			}
 		}
 	}
@@ -199,12 +206,12 @@ func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool) 
 	if r.ReadBit() != 0 {
 		return errLCUnsupported
 	}
-	clear(c.quant[:])
+	clear(quant[:])
 	clear(c.spec[:])
 	off := 0
 	for g := 0; g < i.groups; g++ {
 		for s := 0; s < i.maxSFB; s++ {
-			book := int(c.books[g][s])
+			book := int(c.books[lcBand(g, s)])
 			if book == 0 || book >= lcNoise {
 				continue
 			}
@@ -213,7 +220,7 @@ func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool) 
 			for w := 0; w < i.group[g]; w++ {
 				base := off + w*i.width
 				for p := a; p < b; p += dim {
-					if err := lcSpectral(r, book, c.quant[base+p:base+p+dim]); err != nil {
+					if err := lcSpectral(r, book, quant[base+p:base+p+dim]); err != nil {
 						return err
 					}
 				}
@@ -223,7 +230,7 @@ func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool) 
 	}
 	for j := 0; j < pulses; j++ {
 		p := pulsePos[j]
-		v := int(c.quant[p])
+		v := int(quant[p])
 		if v > 0 {
 			v += pulseAmp[j]
 		} else {
@@ -232,22 +239,22 @@ func (c *lcChannel) read(r *bits.Reader, rate int, common bool, intensity bool) 
 		if v < -8191 || v > 8191 {
 			return errLCData
 		}
-		c.quant[p] = int16(v)
+		quant[p] = int16(v)
 	}
 	// The sign and amplitude are applied before inverse quantization.
 	iq := lcIQ()
 	off = 0
 	for g := 0; g < i.groups; g++ {
 		for s := 0; s < i.maxSFB; s++ {
-			book := c.books[g][s]
+			book := c.books[lcBand(g, s)]
 			if book == 0 || book >= lcNoise {
 				continue
 			}
-			scale := c.scale[g][s]
+			scale := c.scale[lcBand(g, s)]
 			for w := 0; w < i.group[g]; w++ {
 				base := off + w*i.width
 				for p := i.bands[s]; p < i.bands[s+1]; p++ {
-					v := int(c.quant[base+p])
+					v := int(quant[base+p])
 					if v < 0 {
 						c.spec[base+p] = -iq[-v] * scale
 					} else {

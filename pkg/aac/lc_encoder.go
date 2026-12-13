@@ -21,13 +21,15 @@ type Encoder struct {
 }
 
 type lcEncodeChannel struct {
-	prev              [AUTime]int16
-	spec, pow         [AUTime]float32
-	quant             [AUTime]int16
-	base, scale, cost [64]int
-	books             [64]byte
-	maxSFB            int
-	gain              int
+	prev        [AUTime]int16
+	spec, pow   [AUTime]float32
+	quant       [AUTime]int16
+	base, scale [64]byte
+	cost        [64]uint16
+	peak        [64]float32
+	books       [64]byte
+	maxSFB      int
+	gain        int
 }
 
 // NewEncoder accepts the standard AAC sample rates and one or two channels.
@@ -110,15 +112,20 @@ func (e *Encoder) Encode(dst []byte, src []int16) ([]byte, error) {
 	// The budget is deliberately a ceiling; silence needs only a small AU.
 	// Raise the common quantization offset until the complete coded AU fits.
 	lo, hi := -24, 256
+	offset, n := 0, 0
 	for lo < hi {
-		mid := lo + (hi-lo)/2
-		if e.quantize(bands, windows, mid) <= budget {
-			hi = mid
+		offset = lo + (hi-lo)/2
+		n = e.quantize(bands, windows, offset)
+		if n <= budget {
+			hi = offset
 		} else {
-			lo = mid + 1
+			lo = offset + 1
 		}
 	}
-	n := e.quantize(bands, windows, lo)
+	// Reuse the last complete probe if it matches the selected offset.
+	if offset != lo {
+		n = e.quantize(bands, windows, lo)
+	}
 	// At the maximum offset every coefficient quantizes to zero and the
 	// minimum bitrate guarantees room for the channel headers.
 	if n > budget {
@@ -204,50 +211,8 @@ func (e *Encoder) analyze(c *lcEncodeChannel, src []int16, stride int) {
 		}
 		return
 	}
-	for k := 0; k < 1024; k++ {
-		if e.seq == lcStop {
-			if k < 448 {
-				e.window[k] = 0
-			} else if k < 576 {
-				e.window[k] *= t.shortWin[0][k-448]
-			}
-		} else {
-			e.window[k] *= t.longWin[0][k]
-		}
-		if e.seq == lcStart {
-			if k >= 576 {
-				e.window[1024+k] = 0
-			} else if k >= 448 {
-				e.window[1024+k] *= t.shortWin[0][575-k]
-			}
-		} else {
-			e.window[1024+k] *= t.longWin[0][1023-k]
-		}
-	}
+	t.windowLong(e.window[:], e.seq, 0, 0)
 	t.long.forward(c.spec[:], e.window[:], e.fft[:])
-}
-
-// forward is the transpose of the inverse MDCT permutation and rotations.
-// The factor 2*N compensates for the 1/N normalization of inverse.
-func (t *lcTransform) forward(dst, src []float32, scratch []complex64) {
-	n := len(dst)
-	q, h := n/2, n/4
-	x := scratch[:q]
-	clear(x)
-	for k := 0; k < h; k++ {
-		x[h+k] += complex(src[n+2*k], src[2*k])
-		x[h-1-k] -= complex(src[2*k+1], src[n+2*k+1])
-		x[k] += complex(src[q+2*k], -src[n+q+2*k])
-		x[q-1-k] += complex(src[n+q+2*k+1], -src[q+2*k+1])
-	}
-	for k, z := range t.twiddle {
-		x[k] *= complex(real(z), -imag(z))
-	}
-	t.fft(x, false)
-	for k, z := range t.twiddle {
-		v := x[k] * complex(real(z), -imag(z)) * complex(float32(2*n), 0)
-		dst[n-1-2*k], dst[2*k] = real(v), imag(v)
-	}
 }
 
 // Classical M/S stereo: encode correlated bands as (L+R)/2 and (L-R)/2.
@@ -285,14 +250,17 @@ func (c *lcEncodeChannel) prepare(bands []int, windows int) {
 	var peakEnergy float64
 	width := AUTime / windows
 	for s := 0; s < len(bands)-1; s++ {
+		var peak float32
 		for w := 0; w < windows; w++ {
 			for k := w*width + bands[s]; k < w*width+bands[s+1]; k++ {
 				v := math.Abs(float64(c.spec[k]))
 				energy[s] += v * v
 				// x^(3/4) = sqrt(x * sqrt(x)).
 				c.pow[k] = float32(math.Sqrt(v * math.Sqrt(v)))
+				peak = max(peak, c.pow[k])
 			}
 		}
+		c.peak[s] = peak
 		energy[s] /= float64(windows * (bands[s+1] - bands[s]))
 		peakEnergy = max(peakEnergy, energy[s])
 	}
@@ -312,6 +280,6 @@ func (c *lcEncodeChannel) prepare(bands []int, windows int) {
 		if scale < 1 {
 			scale = 1
 		}
-		c.base[s] = max(0, min(255, 100+int(math.Round(4*math.Log2(scale)))))
+		c.base[s] = byte(max(0, min(255, 100+int(math.Round(4*math.Log2(scale))))))
 	}
 }
