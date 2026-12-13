@@ -10,9 +10,10 @@ func TestCanTranscode(t *testing.T) {
 	mono := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
 	stereo := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, Channels: 2}
 	g711 := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000, Channels: 1}
-	// Mono conversion, downmixing and copying an unchanged stereo format
-	// are supported; converting between different stereo formats is not.
-	if !CanTranscode(g711, mono) || !CanTranscode(g711, stereo) || !CanTranscode(stereo, stereo) {
+	// Mono conversion, downmixing and stereo conversion at the same
+	// sample rate are supported.
+	if !CanTranscode(g711, mono) || !CanTranscode(g711, stereo) || !CanTranscode(stereo, stereo) ||
+		!CanTranscode(&core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: 2}, stereo) {
 		t.Fatal("valid format rejected")
 	}
 	if CanTranscode(mono, nil) || CanTranscode(&core.Codec{Name: core.CodecPCM}, mono) ||

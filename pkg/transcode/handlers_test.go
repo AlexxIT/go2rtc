@@ -1,6 +1,8 @@
 package transcode
 
 import (
+	"bytes"
+	"encoding/binary"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -66,5 +68,37 @@ func TestG722TranscodeTimestamps(t *testing.T) {
 		if n != 3 {
 			t.Fatalf("packets: %d", n)
 		}
+	}
+}
+
+func TestG722ResampleTimestamps(t *testing.T) {
+	src := &core.Codec{Name: core.CodecPCM, ClockRate: 44100}
+	dst := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
+	input := make([]byte, int(src.ClockRate)*2)
+	for i := range len(input) / 2 {
+		binary.BigEndian.PutUint16(input[2*i:], uint16(i*1237))
+	}
+	want := Bytes(dst, src)(input)
+	if len(want) != int(dst.ClockRate) {
+		t.Fatalf("expected one second of G.722, got %d bytes", len(want))
+	}
+
+	var got []byte
+	h := Handler(dst, src, func(p *rtp.Packet) {
+		if p.Timestamp != uint32(len(got)) || len(p.Payload) == 0 {
+			t.Fatalf("timestamp=%d, size=%d", p.Timestamp, len(p.Payload))
+		}
+		got = append(got, p.Payload...)
+	})
+
+	// Vary the packet size to produce fractional resampling intervals and
+	// odd sample counts at the encoder input.
+	for i := 0; i < len(input); {
+		n := min(2*(1+i%137), len(input)-i)
+		h(&rtp.Packet{Payload: input[i : i+n]})
+		i += n
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("chunked G.722 output: %d bytes, want %d", len(got), len(want))
 	}
 }

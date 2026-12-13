@@ -34,8 +34,7 @@ func CanTranscode(dst, src *core.Codec) bool {
 			return false
 		}
 	}
-	// The converter downmixes to mono before resampling and duplicates the
-	// mono signal when producing stereo. Do not lose stereo separation
-	// when both formats are stereo. Identical formats can be copied.
-	return src.Channels < 2 || dst.Channels < 2 || SameFormat(dst, src)
+	// Preserve stereo when the sample rate is unchanged. The mono-only
+	// resampler cannot preserve stereo separation when changing rates.
+	return src.Channels < 2 || dst.Channels < 2 || src.SampleRate() == dst.SampleRate()
 }

@@ -2,6 +2,7 @@ package transcode
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -134,11 +135,37 @@ func TestG722Transcode(t *testing.T) {
 func TestG722OddSamples(t *testing.T) {
 	src := &core.Codec{Name: core.CodecPCM, ClockRate: 16000}
 	dst := &core.Codec{Name: core.CodecG722, ClockRate: 8000}
-	f := Bytes(dst, src)
-	if got := f(make([]byte, 2)); len(got) != 0 {
-		t.Fatal("unpaired PCM sample must be ignored")
+	input := make([]byte, 64)
+	for i := range len(input) / 2 {
+		binary.BigEndian.PutUint16(input[2*i:], uint16(i*1237))
 	}
-	if got := f(make([]byte, 6)); len(got) != 1 {
-		t.Fatal("expected one encoded byte from three PCM samples")
+	want := Bytes(dst, src)(input)
+
+	convert := Bytes(dst, src)
+	var got []byte
+	for i := 0; i < len(input); i += 2 {
+		got = append(got, convert(input[i:i+2])...)
+		if len(got) != (i+2)/4 {
+			t.Fatal("wrong number of encoded sample pairs")
+		}
+		if len(convert(nil)) != 0 {
+			t.Fatal("empty input produced output")
+		}
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("chunked PCM input changed encoded stream")
+	}
+}
+
+func TestStereo(t *testing.T) {
+	src := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, Channels: 2}
+	dst := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: 2}
+	input := []byte{0x12, 0x34, 0x80, 0x00, 0xab, 0xcd, 0x7f, 0xff}
+	want := []byte{0x34, 0x12, 0x00, 0x80, 0xcd, 0xab, 0xff, 0x7f}
+	if got := Bytes(dst, src)(input); !bytes.Equal(got, want) {
+		t.Fatalf("stereo: %x, want %x", got, want)
+	}
+	if got := Bytes(src, dst)(want); !bytes.Equal(got, input) {
+		t.Fatalf("reverse stereo: %x, want %x", got, input)
 	}
 }

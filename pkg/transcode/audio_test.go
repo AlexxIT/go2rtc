@@ -109,8 +109,8 @@ func TestMatchMediaConversionPriority(t *testing.T) {
 		{"G711 width before rate", pcmu16, []*core.Codec{pcm, pcmu48}, pcmu48},
 		{"prefer advertised order on ties", pcml, []*core.Codec{pcmu48, pcma16, pcmu16}, pcma16},
 		{"resampling fallback", pcml, []*core.Codec{pcmu48}, pcmu48},
-		// The current converter cannot preserve stereo when changing encoding.
-		{"unsupported stereo conversion", pcmlStereo, []*core.Codec{pcmStereo}, nil},
+		{"preserve stereo", pcmlStereo, []*core.Codec{pcmStereo}, pcmStereo},
+		{"unsupported stereo resampling", pcmlStereo, []*core.Codec{{Name: core.CodecPCM, ClockRate: 48000, Channels: 2}}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
