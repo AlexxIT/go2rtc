@@ -530,6 +530,29 @@ func TestBackchannelReconnectWaitsTeardown(t *testing.T) {
 	waitBackchannelRTP(t, cam, mic, 2)
 }
 
+// TestGetTrackReconnectWaitsTeardown - a second consumer asks for a track that
+// the first one did not, while the session plays. The reconnect must wait for
+// the answer to TEARDOWN, because the camera allows one backchannel connection
+// and is slow to release it.
+func TestGetTrackReconnectWaitsTeardown(t *testing.T) {
+	sdp := strings.Replace(backchannelSDP, "a=sendonly\r\n", "", 1) // the audio can be read
+	cam := startFakeCamera(t, &fakeCamera{rejectSetup: -1, sdp: sdp, dahua: true})
+	defer cam.ln.Close()
+
+	client, audio := playingClient(t, cam)
+	defer client.Stop()
+
+	if _, err := client.GetTrack(audio, audio.Codecs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitPlayed(t, cam); got != 1 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 1)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(1); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(1) = %v, want %v", got, want)
+	}
+}
+
 // TestBackchannelReconnectNoAnswer - a camera that does not answer TEARDOWN must
 // not hold the reconnect: a closed connection ends the wait at once, and a
 // silent camera ends it after a time limit.
