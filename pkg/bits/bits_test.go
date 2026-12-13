@@ -133,7 +133,8 @@ func FuzzBitFields(f *testing.F) {
 func BenchmarkReadFields(b *testing.B) {
 	data := bytes.Repeat([]byte{0xa7, 0x35, 0x9d, 0xc3}, 64)
 	b.ReportAllocs()
-	for b.Loop() {
+	b.ResetTimer()
+	for range b.N {
 		r := NewReader(data)
 		for range 16 {
 			r.ReadBit()
@@ -151,7 +152,8 @@ func BenchmarkReadFields(b *testing.B) {
 func BenchmarkWriteFields(b *testing.B) {
 	w := NewWriter(make([]byte, 0, 256))
 	b.ReportAllocs()
-	for b.Loop() {
+	b.ResetTimer()
+	for range b.N {
 		w.Reset()
 		for range 16 {
 			w.WriteBit(1)
