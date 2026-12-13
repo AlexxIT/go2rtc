@@ -27,6 +27,12 @@ type Muxer struct {
 	baseCount uint64
 	distance  int // bytes since the last syncpoint, or -1 before the first
 
+	// Reuse scratch space across writes. io.Writer may cause local arrays
+	// to escape to the heap, but it must not retain the supplied slices.
+	frameHeader [64]byte
+	startHeader [24]byte
+	syncBody    [24]byte
+
 	err error
 }
 
@@ -151,8 +157,7 @@ func (m *Muxer) WriteFrame(f Frame) error {
 		return errInvalid
 	}
 
-	var buf [64]byte
-	b := buf[:0]
+	b := m.frameHeader[:0]
 
 	// Use the full PTS representation instead of tracking wrap state in
 	// the muxer. The header CRC protects large packets and PTS jumps.
@@ -172,11 +177,9 @@ func (m *Muxer) WriteFrame(f Frame) error {
 	// FFmpeg checks the distance from the most recent syncpoint at every
 	// frame boundary. Large frames need a fresh syncpoint before the next.
 	if m.distance < 0 || m.distance+len(b)+len(f.Data) > muxDistance {
-		var sync [24]byte
-
 		// global_key_pts packs a PTS and its time base ID into one integer.
 		pts := uint64(f.PTS)*m.baseCount + uint64(m.baseIDs[f.StreamID])
-		s := appendFields(sync[:0], pts, 0) // zero back_ptr: no seek on a pipe
+		s := appendFields(m.syncBody[:0], pts, 0) // zero back_ptr: no seek on a pipe
 		m.distance = m.writeHeader(syncCode, s)
 	}
 
@@ -190,8 +193,7 @@ func (m *Muxer) WriteFrame(f Frame) error {
 // writeHeader writes a start-code packet, including the optional CRC for
 // large forward pointers and the mandatory CRC for the body.
 func (m *Muxer) writeHeader(code uint64, body []byte) int {
-	var buf [24]byte
-	b := binary.BigEndian.AppendUint64(buf[:0], code)
+	b := binary.BigEndian.AppendUint64(m.startHeader[:0], code)
 	n := len(body) + 4
 	b = appendFields(b, uint64(n))
 
@@ -202,9 +204,10 @@ func (m *Muxer) writeHeader(code uint64, body []byte) int {
 	m.write(b)
 	m.write(body)
 
-	var sum [4]byte
-	binary.BigEndian.PutUint32(sum[:], crc(0, body))
-	m.write(sum[:])
+	// The start-code header has already been written, so its scratch
+	// space can now hold the body checksum.
+	binary.BigEndian.PutUint32(m.startHeader[:4], crc(0, body))
+	m.write(m.startHeader[:4])
 
 	return len(b) + n
 }

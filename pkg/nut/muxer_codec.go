@@ -138,16 +138,7 @@ func codecStream(codec *core.Codec) (Stream, error) {
 func videoDimensions(s *Stream, codec *core.Codec, data []byte) bool {
 	switch codec.Name {
 	case core.CodecH264, core.CodecH265:
-		for len(data) > 0 {
-			n := annexb.AVCCNALUSize(data)
-			if n <= 4 {
-				break
-			}
-			if setVideoSize(s, codec.Name, data[4:n]) {
-				return true
-			}
-			data = data[n:]
-		}
+		updateVideoConfig(s, codec, data)
 
 	case core.CodecJPEG:
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
@@ -160,6 +151,50 @@ func videoDimensions(s *Stream, codec *core.Codec, data []byte) bool {
 	}
 
 	return s.Width != 0 && s.Height != 0
+}
+
+// updateVideoConfig uses parameter sets from the first keyframe in preference
+// to the SDP. Keep SDP sets as a fallback if the frame contains only some of
+// them. Update the dimensions and extradata together, only with a valid SPS.
+func updateVideoConfig(s *Stream, codec *core.Codec, data []byte) {
+	var vps, sps, pps []byte
+	if codec.Name == core.CodecH264 {
+		sps, pps = h264.GetParameterSet(codec.FmtpLine)
+	} else {
+		vps, sps, pps = h265.GetParameterSet(codec.FmtpLine)
+	}
+
+	for len(data) > 0 {
+		n := annexb.AVCCNALUSize(data)
+		if n <= 4 {
+			break
+		}
+
+		nalu := data[4:n]
+		if codec.Name == core.CodecH264 {
+			switch h264.NALUType(data) {
+			case h264.NALUTypeSPS:
+				sps = nalu
+			case h264.NALUTypePPS:
+				pps = nalu
+			}
+		} else {
+			switch h265.NALUType(data) {
+			case h265.NALUTypeVPS:
+				vps = nalu
+			case h265.NALUTypeSPS:
+				sps = nalu
+			case h265.NALUTypePPS:
+				pps = nalu
+			}
+		}
+
+		data = data[n:]
+	}
+
+	if setVideoSize(s, codec.Name, sps) {
+		s.Extra = annexb.DecodeAVCC(h264.JoinNALU(vps, sps, pps), false)
+	}
 }
 
 // setVideoSize inspects a single NAL unit without copying it. Leave the

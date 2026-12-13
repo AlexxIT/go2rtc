@@ -3,6 +3,7 @@ package aac
 import (
 	"bytes"
 	"encoding/hex"
+	"slices"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -74,5 +75,35 @@ func TestMalformedRTP(t *testing.T) {
 				t.Fatalf("RTPToCodec(tt.payload) = %v, want nil", got)
 			}
 		})
+	}
+}
+
+func TestRTPDepayTimestamp(t *testing.T) {
+	var timestamps []uint32
+	depay := RTPDepay(func(packet *core.Packet) {
+		timestamps = append(timestamps, packet.Timestamp)
+	})
+
+	// Two one-byte AUs, crossing the 32-bit timestamp boundary.
+	depay(&rtp.Packet{
+		Header:  rtp.Header{Timestamp: 0xfffffc00},
+		Payload: []byte{0, 32, 0, 8, 0, 8, 1, 2},
+	})
+
+	// One AU was lost: preserve the gap in the source clock.
+	depay(&rtp.Packet{
+		Header:  rtp.Header{Timestamp: 2048},
+		Payload: []byte{0, 16, 0, 8, 3},
+	})
+
+	// Cameras sending ADTS directly must also retain the input timestamp.
+	depay(&rtp.Packet{
+		Header:  rtp.Header{Timestamp: 3072},
+		Payload: []byte{0xff, 0xf1, 0x60, 0x40, 0x01, 0x1f, 0xfc, 4},
+	})
+
+	want := []uint32{0xfffffc00, 0, 2048, 3072}
+	if !slices.Equal(timestamps, want) {
+		t.Fatalf("timestamps = %v, want %v", timestamps, want)
 	}
 }

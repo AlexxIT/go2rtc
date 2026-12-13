@@ -10,8 +10,6 @@ import (
 const RTPPacketVersionAAC = 0
 
 func RTPDepay(handler core.HandlerFunc) core.HandlerFunc {
-	var timestamp uint32
-
 	return func(packet *rtp.Packet) {
 		// support ONLY 2 bytes header size!
 		// streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1408
@@ -24,7 +22,6 @@ func RTPDepay(handler core.HandlerFunc) core.HandlerFunc {
 			if IsADTS(packet.Payload) {
 				clone := *packet
 				clone.Version = RTPPacketVersionAAC
-				clone.Timestamp = timestamp
 				clone.Payload = clone.Payload[ADTSHeaderSize:]
 				handler(&clone)
 			}
@@ -35,6 +32,10 @@ func RTPDepay(handler core.HandlerFunc) core.HandlerFunc {
 
 		headers := packet.Payload[2 : 2+headersSize]
 		units := packet.Payload[2+headersSize:]
+
+		// The RTP timestamp belongs to the first AU. Subsequent AAC-LC AUs
+		// follow at 1024-sample intervals. Preserve gaps between RTP packets.
+		timestamp := packet.Timestamp
 
 		for len(headers) >= 2 {
 			unitSize := binary.BigEndian.Uint16(headers) >> 3
@@ -48,8 +49,6 @@ func RTPDepay(handler core.HandlerFunc) core.HandlerFunc {
 			headers = headers[2:]
 			units = units[unitSize:]
 
-			timestamp += AUTime
-
 			clone := *packet
 			clone.Version = RTPPacketVersionAAC
 			clone.Timestamp = timestamp
@@ -59,6 +58,8 @@ func RTPDepay(handler core.HandlerFunc) core.HandlerFunc {
 				clone.Payload = unit
 			}
 			handler(&clone)
+
+			timestamp += AUTime
 		}
 	}
 }
