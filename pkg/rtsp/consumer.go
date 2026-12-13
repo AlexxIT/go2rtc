@@ -23,10 +23,10 @@ func (c *Conn) GetMedias() []*core.Media {
 func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) (err error) {
 	var channel byte
 
-	// Reject an unsupported PCM conversion before SETUP or reconnect.
+	// Reject an unsupported audio conversion before SETUP or reconnect.
 	// AddTrack may also be called directly, outside stream negotiation.
-	if c.mode == core.ModeActiveProducer && pcm.BytesPerRTPTick(codec) != 0 &&
-		!transcode.SameFormat(codec, track.Codec) && !transcode.CanTranscode(codec, track.Codec) {
+	if c.mode == core.ModeActiveProducer && backchannelNeedsTranscode(codec, track.Codec) &&
+		!transcode.CanTranscode(codec, track.Codec) {
 		return errors.New("rtsp: unsupported audio transcoding")
 	}
 
@@ -104,6 +104,11 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 	return nil
 }
 
+func backchannelNeedsTranscode(dst, src *core.Codec) bool {
+	return (pcm.BytesPerRTPTick(dst) != 0 || dst.Name == core.CodecAAC) &&
+		!transcode.SameFormat(dst, src)
+}
+
 // backchannelWriter builds the same audio pipeline for the main and separate
 // RTSP sessions. It converts samples only when the destination format differs
 // from the source. The existing sender queue serializes calls to the handler.
@@ -111,14 +116,16 @@ func (c *Conn) backchannelWriter(dst, src *core.Codec, channel byte) core.Handle
 	// When copying, packetWriter still needs the source's raw/RTP format.
 	wire := src
 
-	convert := pcm.BytesPerRTPTick(dst) != 0 && !transcode.SameFormat(dst, src)
+	convert := backchannelNeedsTranscode(dst, src)
 	if convert {
-		// The converter produces samples in the destination encoding and
-		// byte order. Mark the clone as raw so packetWriter does not apply
-		// RTP-specific input processing (such as LittleToBig) again.
-		// Do not change the codec advertised by the camera.
-		wire = dst.Clone()
-		wire.PayloadType = core.PayloadTypeRAW
+		// AAC is already packetized by the transcoder. PCM/G.711/G.722
+		// payloads are passed directly to the writer in the output byte order.
+		wire = dst
+		if dst.Name != core.CodecAAC {
+			// Avoid applying RTP-specific input processing (LittleToBig) again.
+			wire = dst.Clone()
+			wire.PayloadType = core.PayloadTypeRAW
+		}
 	}
 
 	// Use the actual sample format for packetization, but always use the

@@ -54,7 +54,7 @@ G.722 uses an 8 kHz RTP clock with 16 kHz audio samples. Matching uses the actua
 
 An unspecified FLAC sample rate requests the built-in FLAC encoder. The output format is derived from the source. G.722 and AAC-LC are decoded to PCM before FLAC encoding. PCM and G.711 use the direct FLAC encoder. The verbatim FLAC encoder supports 8000, 16000, 22050, 24000, 32000, 44100, 48000 and 96000 Hz, preserving mono or stereo without changing the sample rate. Native FLAC is not decoded by this package.
 
-AAC-LC decoding supports mono/stereo, all 13 standard sample rates and 1024-sample access units (raw or complete AAC-hbr RTP AUs). Other AAC profiles and unsupported RTP configurations are not transcoded. Copy-compatible AAC and Opus still pass through unchanged. AAC-LC encoding is available for raw output via `Handler` (MP4/MSE). `OutputCodec` resolves both automatic AAC and FLAC requests to their concrete output formats. An unspecified AAC output preserves the input sample rate and channel count when supported. The encoder targets two bits per sample per channel, and buffers complete 1024-sample frames. RTP AAC output is not enabled yet.
+AAC-LC decoding supports mono/stereo, all 13 standard sample rates and 1024-sample access units (raw or complete AAC-hbr RTP AUs). Other AAC profiles and unsupported RTP configurations are not transcoded. Copy-compatible AAC and Opus still pass through unchanged. AAC-LC encoding is available via `Handler` for raw output (MP4/MSE) and AAC-hbr RTP output (RTSP backchannel). `OutputCodec` resolves both automatic AAC and FLAC requests to their concrete output formats. An unspecified AAC output preserves the input sample rate and channel count when supported. The encoder targets two bits per sample per channel, and buffers complete 1024-sample frames. RTP output uses the negotiated sample rate, channel count and payload type.
 
 ## Codec selection priorities
 
@@ -97,7 +97,7 @@ These scores rank conversions, not the absolute audio quality of codecs. They do
 Only an audio destination (`sendonly` media) with `AllowTranscode` enabled can request a conversion. Incoming media retain their original codecs. The flag is a local capability, not part of SDP.
 
 - WebRTC: outgoing audio, including backchannel.
-- RTSP: camera backchannel, including separate RTSP sessions.
+- RTSP: camera backchannel, including separate RTSP sessions and AAC-LC encoding when negotiated by the camera.
 - MP4/MSE: PCM, G.711, G.722 or AAC-LC to FLAC or AAC-LC when requested. FLAC is preferred over AAC encoding when both are available.
 - PCM and Wyoming: audio backchannel to the requested PCM format.
 - Tuya: conversion to the negotiated camera speaker format.

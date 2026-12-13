@@ -20,6 +20,16 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 		return flac.Encoder(src.Name, dst.ClockRate, dst.Channels, handler)
 	}
 
+	// The AAC encoder produces raw access units. Add RTP AU headers only
+	// when the destination requests RTP, using its negotiated payload type.
+	if dst.Name == core.CodecAAC && dst.IsRTP() {
+		write := handler
+		handler = aac.RTPPay(func(packet *rtp.Packet) {
+			packet.PayloadType = dst.PayloadType
+			write(packet)
+		})
+	}
+
 	frameSize := pcm.BytesPerRTPTick(dst)
 	var seq uint16
 	var ts uint32

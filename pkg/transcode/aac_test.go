@@ -171,13 +171,18 @@ func TestAACEncodeFormat(t *testing.T) {
 	if dst == nil || !CanTranscode(dst, src) {
 		t.Fatal("valid AAC output rejected")
 	}
+
 	rtpCodec := *dst
 	rtpCodec.PayloadType = 96
+	if !CanTranscode(&rtpCodec, src) {
+		t.Fatal("valid AAC RTP output rejected")
+	}
+
 	for _, invalid := range []*core.Codec{
 		nil,
 		{Name: core.CodecAAC},
-		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=1408", PayloadType: 96},
-		&rtpCodec,
+		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=1408;sizelength=6", PayloadType: 96},
+		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=1408;mode=AAC-lbr", PayloadType: 96},
 		aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACELD, 24000, 1, false)),
 		aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 12345, 1, false)),
 	} {

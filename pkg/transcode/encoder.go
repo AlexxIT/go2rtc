@@ -130,8 +130,13 @@ func canEncode(codec *core.Codec) bool {
 
 	switch codec.Name {
 	case core.CodecAAC:
-		// The encoder produces raw access units, not AAC RTP packets.
-		return !codec.IsRTP() && aac.LCConfig(codec) != nil
+		// Fix backchannel without FmtpLine
+		if codec.IsRTP() && codec.FmtpLine == "" {
+			return codec.ClockRate != 0 && codec.Channels <= 2
+		}
+
+		// LCConfig also validates the AU headers for RTP output.
+		return aac.LCConfig(codec) != nil
 	case core.CodecFLAC:
 		return !codec.IsRTP() && flac.SupportsRate(codec.ClockRate) && codec.Channels <= 2
 	default:

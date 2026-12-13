@@ -16,7 +16,7 @@ func SameFormat(dst, src *core.Codec) bool {
 
 // CanTranscode reports whether the native transcoder supports both
 // formats, without allocating a converter during codec negotiation.
-// AAC-LC encoding produces raw access units through Handler.
+// Handler supports both raw AAC-LC access units and AAC-hbr RTP output.
 func CanTranscode(dst, src *core.Codec) bool {
 	if !canDecode(src) || !canEncode(dst) {
 		return false
