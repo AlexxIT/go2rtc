@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	server "github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 )
@@ -27,7 +28,7 @@ func TestRTSPStartupTimeout(t *testing.T) {
 
 	path := "/test-rtsp-timeout"
 	started := time.Now()
-	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "sleep"}, path, url.Values{"starttimeout": {"1s"}})
+	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "sleep"}, path, url.Values{"starttimeout": {"1s"}}, nil)
 	if prod != nil {
 		t.Fatalf("producer = %v, want nil", prod)
 	}
@@ -65,7 +66,7 @@ func TestRTSPStartupExitError(t *testing.T) {
 	}
 
 	// Disabling the startup timeout must still report a process exit.
-	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "exit-error"}, "/test-rtsp-exit", url.Values{"starttimeout": {"-1"}})
+	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "exit-error"}, "/test-rtsp-exit", url.Values{"starttimeout": {"-1"}}, nil)
 	if prod != nil {
 		t.Fatalf("producer = %v, want nil", prod)
 	}
@@ -218,7 +219,7 @@ func startTestRTSPProducer(t *testing.T, timeout string) (*rtspProducer, <-chan 
 	source := "rtsp://" + ln.Addr().String() + path
 	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestRTSPHelperProcess$", "--", source}, path, url.Values{
 		"starttimeout": {"10"}, "timeout": {timeout},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,6 +355,13 @@ func TestRTSPHelperProcess(t *testing.T) {
 	if len(args) < 3 || args[len(args)-2] != "--" {
 		return
 	}
+	if len(args) >= 4 && args[len(args)-3] == "stdin" {
+		var b [1]byte
+		if _, err := io.ReadFull(os.Stdin, b[:]); err != nil || b[0] != 42 {
+			t.Fatalf("stdin: %v, %v", b, err)
+		}
+	}
+
 	u, err := url.Parse(args[len(args)-1])
 	if err != nil {
 		t.Fatal(err)
@@ -390,4 +398,86 @@ func TestRTSPHelperProcess(t *testing.T) {
 
 	// Send no media data and stay alive until go2rtc terminates the process.
 	time.Sleep(time.Minute)
+}
+
+func TestOpenRTSPInput(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	oldPort := server.Port
+	defer func() { server.Port = oldPort }()
+	_, server.Port, _ = net.SplitHostPort(ln.Addr().String())
+
+	accepted := make(chan error, 1)
+	go func() {
+		raw, err := ln.Accept()
+		if err == nil {
+			conn := rtsp.NewServer(raw)
+			err = conn.Accept()
+			if err == nil && !offerRTSP(conn) {
+				err = errors.New("RTSP connection was not accepted")
+			}
+			if err != nil {
+				_ = conn.Close()
+			}
+		}
+		accepted <- err
+	}()
+
+	command := fmt.Sprintf(`"%s" -test.run=^TestRTSPHelperProcess$ stdin -- {output}`, os.Args[0])
+	var done <-chan struct{}
+	prod, err := Open("test", command, url.Values{"starttimeout": {"5"}}, func(w io.WriteCloser, exited <-chan struct{}) error {
+		done = exited
+		_, err := w.Write([]byte{42})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prod.Stop()
+
+	if _, ok := prod.(*rtspProducer); !ok {
+		t.Fatalf("producer = %T, want RTSP", prod)
+	}
+	if err = <-accepted; err != nil {
+		t.Fatal(err)
+	}
+	if err = prod.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("process not reaped")
+	}
+}
+
+func TestRTSPInputError(t *testing.T) {
+	path := "/test-rtsp-input-error"
+	want := errors.New("input attachment failed")
+	args := []string{os.Args[0], "-test.run=^TestPipeHelperProcess$", "--", "sleep"}
+	var done <-chan struct{}
+
+	prod, err := handleRTSP("test", args, path, nil, func(_ io.WriteCloser, exited <-chan struct{}) error {
+		done = exited
+		return want
+	})
+	if prod != nil || !errors.Is(err, want) {
+		t.Fatalf("producer = %v, error = %v", prod, err)
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("process not reaped")
+	}
+
+	waitersMu.Lock()
+	_, ok := waiters[path]
+	waitersMu.Unlock()
+	if ok {
+		t.Fatal("waiter was not removed")
+	}
 }

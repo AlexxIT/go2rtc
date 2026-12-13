@@ -114,16 +114,19 @@ func (s *Stream) RemoveProducer(prod core.Producer) {
 }
 
 func (s *Stream) stopProducers() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if s.pending.Load() > 0 {
 		log.Trace().Msg("[streams] skip stop pending producer")
 		return
 	}
 
-	for _, producer := range s.producers {
-		producer.stopUnused()
+	// Never hold the stream lock while waiting for a producer lock. A
+	// producer may be attaching its own input consumer during Dial.
+	for _, producer := range s.getProducers() {
+		producer.mu.Lock()
+		if s.pending.Load() == 0 {
+			producer.stopUnusedLocked()
+		}
+		producer.mu.Unlock()
 	}
 }
 

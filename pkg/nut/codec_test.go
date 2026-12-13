@@ -1,9 +1,13 @@
 package nut
 
 import (
+	"bytes"
+	"encoding/base64"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/h264"
+	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
 )
 
 // TestG711CodecTags verifies the FourCC aliases used for A-law and mu-law
@@ -52,5 +56,62 @@ func TestRawSize(t *testing.T) {
 		if got := rawSize(Stream{Tag: tc.tag, Width: tc.width, Height: tc.height}); got != tc.want {
 			t.Fatalf("%+v: %d", tc, got)
 		}
+	}
+}
+
+func TestVideoDimensions(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		fmtp string
+		sets []string
+	}{
+		{
+			name: core.CodecH264,
+			fmtp: "sprop-parameter-sets=Z2QADKzZQUH7ARAAAAMAEAAAAwAg8UKZYA==,aOvjyyLA",
+			sets: []string{
+				"Z2QAFqzZQKA9sBEAAAMAAQAAAwACDxYtlg==",
+				"aOvjyyLA",
+			},
+		},
+		{
+			name: core.CodecH265,
+			fmtp: "sprop-vps=QAEMAf//AWAAAAMAkAAAAwAAAwA8lZgJ;" +
+				"sprop-sps=QgEBAWAAAAMAkAAAAwAAAwA8oAoIDxZZWaSTK8BaAgAAAwACAAADAAIQ;" +
+				"sprop-pps=RAHBcrRiQA==",
+			sets: []string{
+				"QAEMAf//AWAAAAMAkAAAAwAAAwBalZgJ",
+				"QgEBAWAAAAMAkAAAAwAAAwBaoAUCAeFllZpJMrwFoCAAAAMAIAAAAwAh",
+				"RAHBcrRiQA==",
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			codec := &core.Codec{Name: tt.name, ClockRate: 90000, FmtpLine: tt.fmtp}
+			s, err := codecStream(codec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Width != 320 || s.Height != 240 {
+				t.Fatalf("SDP dimensions = %dx%d", s.Width, s.Height)
+			}
+
+			var sets [][]byte
+			for _, value := range tt.sets {
+				b, err := base64.StdEncoding.DecodeString(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sets = append(sets, b)
+			}
+
+			// The first keyframe advertises a different resolution than SDP.
+			avcc := h264.JoinNALU(sets...)
+			if !videoDimensions(&s, codec, avcc) || s.Width != 640 || s.Height != 480 {
+				t.Fatalf("in-band dimensions = %dx%d", s.Width, s.Height)
+			}
+			if want := annexb.DecodeAVCC(avcc, true); !bytes.Equal(s.Extra, want) {
+				t.Fatalf("extradata = %x, want %x", s.Extra, want)
+			}
+		})
 	}
 }

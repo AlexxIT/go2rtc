@@ -60,10 +60,7 @@ func removeWaiter(path string, waiter chan *rtsp.Conn) {
 }
 
 // handleRTSP launches an external RTSP publisher and waits for its connection.
-// The media travels over RTSP, so neither stdin nor stdout pipes are needed.
-func handleRTSP(source string, args []string, path string, query url.Values) (core.Producer, error) {
-	opt := processOptions(query)
-
+func handleRTSP(source string, args []string, path string, query url.Values, input Input) (core.Producer, error) {
 	// Register before starting the process: it may connect immediately.
 	waiter := make(chan *rtsp.Conn, 1)
 	waitersMu.Lock()
@@ -73,7 +70,7 @@ func handleRTSP(source string, args []string, path string, query url.Values) (co
 	log.Debug().Strs("args", args).Msg("[exec] run rtsp")
 	started := time.Now()
 
-	process, err := exec.Start(args, opt)
+	process, err := startProcess(args, query, "rtsp", input)
 	if err != nil {
 		removeWaiter(path, waiter)
 		log.Error().Err(err).Str("source", source).Send()

@@ -226,7 +226,7 @@ func TestParseArgsStreamName(t *testing.T) {
 		}
 		t.Cleanup(func() { streams.Delete(name) })
 
-		args := parseArgs(name + "#audio=opus")
+		args := parseArgs(name + "#audio=opus#input=rtsp")
 		i := strings.Index(args.Input, "rtsp://")
 		if i <= 0 {
 			t.Fatalf("RTSP input not found: %s", args.Input)
@@ -505,6 +505,7 @@ func TestParseArgsOutput(t *testing.T) {
 	}{
 		{"default", "", "-f nut -write_index 0 -"},
 		{"empty", "#output=", "-f nut -write_index 0 -"},
+		{"NUT", "#output=nut", "-f nut -write_index 0 -"},
 		{"RTSP", "#output=rtsp", "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}"},
 		{"MJPEG", "#video=mjpeg#output=mjpeg", "-f mjpeg -"},
 		{"RAW", "#video=raw/yuv420p#output=raw", "-f yuv4mpegpipe -"},
@@ -531,5 +532,115 @@ func TestParseArgsOutput(t *testing.T) {
 	}
 	if got, want := parseArgs("/media/bbb.mp4#video=mjpeg#output=mjpeg").Output, "-f mjpeg -"; got != want {
 		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+func TestParseArgsNUT(t *testing.T) {
+	const name = "test-nut-pipe-camera"
+	stream, err := streams.New(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete(name) })
+
+	original := defaults
+	defaults = maps.Clone(defaults)
+	t.Cleanup(func() { defaults = original })
+	defaults["input/custom"] = "-i {input}"
+	defaults["output/custom"] = "-f rtsp {output}"
+
+	for _, tt := range []struct {
+		params string
+		pipe   bool
+	}{
+		{"", true},
+		{"#audio=opus", true},
+		{"#video=h264", true},
+		{"#video=h264#hardware=cuda", true},
+		{"#async", true},
+		{"#audio=auto", true},
+		{"#input=nut", true},
+		{"#input=rtsp", false},
+		{"#input=rtsp/udp", false},
+		{"#input=custom", false},
+		{"#input=-i {input}", false},
+		{"#input=rtsp#query=video", false},
+		{"#output=rtsp", true},
+		{"#output=custom", true},
+		{"#output=mjpeg", true},
+		{"#input=nut#output=nut", true},
+		{"#input=rtsp#output=nut", false},
+		{"#input=rtsp#output=rtsp", false},
+		{"#input=nut#output=rtsp", true},
+	} {
+		t.Run(tt.params, func(t *testing.T) {
+			source := name + tt.params
+			args := parseArgs(source)
+			if got := strings.Contains(args.Input, "-f nut -i pipe:0"); got != tt.pipe {
+				t.Fatalf("input = %q, want NUT pipe = %v", args.Input, tt.pipe)
+			}
+			if !tt.pipe && !strings.Contains(args.Input, "rtsp://") {
+				t.Fatalf("RTSP input not found: %s", args.Input)
+			}
+			if got := args.stream == stream; got != tt.pipe {
+				t.Fatalf("local pipe = %v, want %v", got, tt.pipe)
+			}
+		})
+	}
+
+	for _, params := range []string{"#query=video", "#input=nut#query=video"} {
+		if prod, err := newProducer("ffmpeg:" + name + params); prod != nil || err == nil {
+			t.Fatalf("%s: producer = %v, error = %v", params, prod, err)
+		}
+	}
+
+	defaults["output"] = "-f rtsp {output}"
+	if args := parseArgs(name); args.stream != stream || args.Output != defaults["output"] {
+		t.Fatal("configured RTSP output must not change NUT input")
+	}
+	if args := parseArgs(name + "#output=nut"); args.Output != defaults["output/nut"] {
+		t.Fatal("explicit NUT output must override configured RTSP output")
+	}
+
+	defaults["input"] = "-f nut -probesize 32 -i {input}"
+	defaults["nut"] = defaults["input"]
+	for _, params := range []string{"", "#input=nut"} {
+		if args := parseArgs(name + params); args.Input != "-f nut -probesize 32 -i pipe:0" {
+			t.Fatalf("NUT input template: %s", args.Input)
+		}
+	}
+}
+
+func TestProducerAutoInput(t *testing.T) {
+	const name = "test-nut-auto-camera"
+	stream, err := streams.New(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete(name) })
+
+	for _, input := range []string{"", "nut", "rtsp"} {
+		source := "ffmpeg:" + name + "#audio=auto"
+		if input != "" {
+			source += "#input=" + input
+		}
+
+		prod, err := newProducer(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, ok := prod.(*Producer)
+		if !ok {
+			t.Fatalf("producer = %T, want auto producer", prod)
+		}
+
+		media := p.Medias[0]
+		if _, err = p.GetTrack(media, media.Codecs[0]); err != nil {
+			t.Fatal(err)
+		}
+
+		if got, want := parseArgs(p.newURL()[7:]).stream == stream, input != "rtsp"; got != want {
+			t.Fatalf("%s: NUT input = %v, want %v", p.newURL(), got, want)
+		}
 	}
 }

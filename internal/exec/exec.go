@@ -45,25 +45,29 @@ var allowPaths []string
 
 func execHandle(rawURL string) (core.Producer, error) {
 	rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
-	query := streams.ParseQuery(rawQuery)
+	return Open(rawURL, rawURL[5:], streams.ParseQuery(rawQuery), nil)
+}
 
-	// Preserve a stable source URL for diagnostics, without the per-launch path.
-	source := rawURL
+// Input attaches stdin before the output is opened. The callback owns its
+// media tracks and releases them when the process exits.
+type Input func(io.WriteCloser, <-chan struct{}) error
 
+// Open starts a producer with optional stdin and either stdout or RTSP output.
+func Open(source, command string, query url.Values, input Input) (core.Producer, error) {
 	var path string
 
 	// The output placeholder selects RTSP; otherwise media travels over pipes.
-	if i := strings.Index(rawURL, "{output}"); i > 0 {
+	if i := strings.Index(command, "{output}"); i >= 0 {
 		if rtsp.Port == "" {
 			return nil, errors.New("exec: rtsp module disabled")
 		}
 
 		// Each launch needs its own path, including retries of the same command.
 		path = "/" + core.RandString(32, 16)
-		rawURL = rawURL[:i] + "rtsp://127.0.0.1:" + rtsp.Port + path + rawURL[i+8:]
+		command = command[:i] + "rtsp://127.0.0.1:" + rtsp.Port + path + command[i+8:]
 	}
 
-	args := shell.QuoteSplit(rawURL[5:]) // remove `exec:`
+	args := shell.QuoteSplit(command)
 	if len(args) == 0 || args[0] == "" {
 		return nil, errors.New("exec: empty command")
 	}
@@ -72,12 +76,43 @@ func execHandle(rawURL string) (core.Producer, error) {
 	}
 
 	if query.Get("backchannel") == "1" {
+		if input != nil {
+			return nil, errors.New("exec: backchannel owns stdin")
+		}
 		return handleBackchannel(source, args, query)
 	}
 	if path != "" {
-		return handleRTSP(source, args, path, query)
+		return handleRTSP(source, args, path, query, input)
 	}
-	return handlePipe(source, args, query)
+	return handlePipe(source, args, query, input)
+}
+
+func startProcess(args []string, query url.Values, transport string, input Input) (*exec.Process, error) {
+	opt := processOptions(query)
+	opt.Stdin = input != nil
+	opt.Stdout = transport == "pipe"
+
+	process, err := exec.Start(args, opt)
+	if err != nil {
+		return nil, err
+	}
+
+	// The child may need input before it can open its output.
+	if input != nil {
+		if err = input(core.NewTimeoutWriter(pipeInput{process}, ioTimeout(query)), process.Done()); err != nil {
+			return nil, finishStartup(process, err, transport)
+		}
+	}
+	return process, nil
+}
+
+// Closing stdin must not close the process or discard unread stdout.
+type pipeInput struct {
+	*exec.Process
+}
+
+func (p pipeInput) Close() error {
+	return p.CloseStdin()
 }
 
 // processOptions enables termination for go2rtc sources. Unlike pkg/exec,

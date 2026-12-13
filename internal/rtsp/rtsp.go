@@ -219,10 +219,17 @@ func tcpHandler(conn *rtsp.Conn) {
 				}
 			}
 
-			// will help to protect looping requests to same source
+			// Local producer inputs may have multiple recursive sources to
+			// exclude. Like pipe inputs, they can be opened under a producer lock.
 			conn.Connection.Source = query.Get("source")
 
-			if err := stream.AddConsumer(conn); err != nil {
+			var err error
+			if sources := query["source"]; len(sources) != 0 {
+				err = stream.AddConsumerForProducer(conn, sources)
+			} else {
+				err = stream.AddConsumer(conn)
+			}
+			if err != nil {
 				log.WithLevel(level).Err(err).Str("stream", name).Msg("[rtsp]")
 				return
 			}
