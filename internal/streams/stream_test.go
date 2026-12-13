@@ -1,7 +1,9 @@
 package streams
 
 import (
+	"encoding/json"
 	"net/url"
+	"sync"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -17,6 +19,79 @@ func resetTestStreams(t *testing.T) {
 	streams = map[string]*Stream{}
 	handlers = map[string]Handler{}
 	redirects = map[string]Redirect{}
+}
+
+func TestProducerMetadataDuringDial(t *testing.T) {
+	resetTestStreams(t)
+	p := NewProducer("race:camera")
+	HandleFunc("race", func(string) (core.Producer, error) {
+		// Dial holds p.mu while calling the handler. Metadata must remain
+		// readable here (for example during an FFmpeg loopback request).
+		if got := p.source(); got != "race:camera" {
+			t.Fatalf("source = %q", got)
+		}
+		if _, err := json.Marshal(p); err != nil {
+			t.Fatal(err)
+		}
+		return &testProducer{}, nil
+	})
+	if err := p.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	p.stopUnused()
+}
+
+func TestStreamConcurrentSerialization(t *testing.T) {
+	resetTestStreams(t)
+	HandleFunc("race", func(string) (core.Producer, error) { return &testProducer{}, nil })
+	s, err := New("camera", "race:camera")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.producers[0]
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			if _, err := Patch("camera", "race:other"); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := p.Dial(); err != nil {
+				t.Error(err)
+				return
+			}
+			p.stopUnused()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			prod, cons := &testProducer{}, &testConsumer{}
+			s.AddProducer(prod)
+			s.AddInternalConsumer(cons)
+			s.RemoveInternalConsumer(cons)
+			s.RemoveProducer(prod)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			if _, err := json.Marshal(s); err != nil {
+				t.Error(err)
+				return
+			}
+			_ = AppendDOT(nil, s)
+			_ = GetAllSources()
+		}
+	}()
+	close(start)
+	wg.Wait()
 }
 
 func TestStreamAlias(t *testing.T) {
