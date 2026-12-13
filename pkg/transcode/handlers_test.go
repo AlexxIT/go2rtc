@@ -500,3 +500,33 @@ func testAACEncodeRTP(t *testing.T, src *core.Codec, omitFMTP bool) {
 		t.Fatalf("got %d AAC packets, want 2", count)
 	}
 }
+
+func TestHandlerPayloadType(t *testing.T) {
+	src := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0}
+	for _, dst := range []*core.Codec{
+		{Name: core.CodecPCMA, ClockRate: 8000, PayloadType: 8},
+		{Name: core.CodecG722, ClockRate: 8000, PayloadType: 9},
+		{Name: core.CodecPCM, ClockRate: 8000, PayloadType: 96},
+		{Name: core.CodecPCML, ClockRate: 8000, PayloadType: core.PayloadTypeRAW},
+	} {
+		want := dst.PayloadType
+		if !dst.IsRTP() {
+			want = src.PayloadType
+		}
+		count := 0
+		h := Handler(dst, src, func(p *rtp.Packet) {
+			count++
+			if p.PayloadType != want {
+				t.Fatalf("%s: payload type %d, want %d", dst, p.PayloadType, want)
+			}
+		})
+		if h == nil {
+			t.Fatalf("%s: unsupported conversion", dst)
+		}
+		p := &rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: src.PayloadType}, Payload: make([]byte, 160)}
+		h(p)
+		if count != 1 || p.PayloadType != src.PayloadType {
+			t.Fatalf("%s: unexpected output or modified input", dst)
+		}
+	}
+}
