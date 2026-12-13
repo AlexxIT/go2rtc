@@ -27,13 +27,13 @@ func Bytes(dst, src *core.Codec) func([]byte) []byte {
 	srcChannels, dstChannels := int(max(src.Channels, 1)), int(max(dst.Channels, 1))
 
 	if srcChannels > dstChannels {
-		filters = append(filters, pcm.Downsample(2))
+		filters = append(filters, pcm.StereoToMono)
 	}
 	if srcRate != dstRate {
 		filters = append(filters, pcm.Resample(srcRate, dstRate, min(srcChannels, dstChannels)))
 	}
 	if srcChannels < dstChannels {
-		filters = append(filters, pcm.Upsample(2))
+		filters = append(filters, pcm.MonoToStereo)
 	}
 
 	frameSize := pcm.BytesPerRTPTick(src)

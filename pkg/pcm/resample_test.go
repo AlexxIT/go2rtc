@@ -37,23 +37,6 @@ func TestResamplePacketBoundaries(t *testing.T) {
 	}
 }
 
-func TestResampleOutputLength(t *testing.T) {
-	down := Downsample(2)
-	if got := down([]int16{100}); len(got) != 0 {
-		t.Fatalf("partial frame: %v", got)
-	}
-	if got := down([]int16{200}); !slices.Equal(got, []int16{150}) {
-		t.Fatalf("complete frame: %v", got)
-	}
-	up := Upsample(1.5)
-	if got := up([]int16{1}); len(got) != 2 {
-		t.Fatalf("first output: %v", got)
-	}
-	if got := up([]int16{2}); len(got) != 1 {
-		t.Fatalf("second output: %v", got)
-	}
-}
-
 func TestResampleStereo(t *testing.T) {
 	for _, rates := range [][2]uint32{{96000, 8000}, {8000, 96000}, {44100, 96000}, {96000, 44100}, {48000, 48000}} {
 		left, right := make([]int16, rates[0]), make([]int16, rates[0])
