@@ -56,10 +56,13 @@ type fakeCamera struct {
 
 	// dahua models a Dahua doorbell. The first backchannel DESCRIBE holds the
 	// speaker, and other sessions get 404 until it is released. A session
-	// releases it slowly, only after it answers TEARDOWN.
+	// releases it slowly, only after it answers TEARDOWN. It plays the speaker
+	// without PLAY, a second PLAY fails (500) and silences the speaker.
 	dahua bool
 	// closeOnTeardown closes the connection on TEARDOWN without an answer.
 	closeOnTeardown bool
+	// noLateSetup refuses SETUP in a session that is already playing.
+	noLateSetup bool
 
 	holder int // session that holds the speaker, for dahua
 }
@@ -128,6 +131,8 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 	defer cam.release(i)
 	r := bufio.NewReader(conn)
 
+	var plays int // PLAY requests in this session
+
 	for {
 		b, err := r.Peek(1)
 		if err != nil {
@@ -143,7 +148,10 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 			if _, err = io.ReadFull(r, data); err != nil {
 				return
 			}
-			cam.rtp <- fakeRTP{session: i, channel: header[1], data: data}
+			// the speaker is silent after a failed second PLAY
+			if !cam.dahua || plays < 2 {
+				cam.rtp <- fakeRTP{session: i, channel: header[1], data: data}
+			}
 			continue
 		}
 
@@ -164,6 +172,10 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 		switch {
 		case req.Method == MethodSetup && i == cam.rejectSetup:
 			res = "RTSP/1.0 453 Not Enough Bandwidth\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n\r\n"
+		case req.Method == MethodSetup && plays > 0 && cam.noLateSetup:
+			res = "RTSP/1.0 455 Method Not Valid in This State\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n\r\n"
+		case req.Method == MethodPlay && cam.dahua && plays > 0:
+			res = "RTSP/1.0 500 Internal Server Error\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n\r\n"
 		case req.Method == MethodDescribe:
 			if cam.dahua && strings.Contains(req.Header.Get("Require"), "backchannel") && !cam.hold(i) {
 				res = "RTSP/1.0 404 Not Found\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n\r\n"
@@ -190,9 +202,16 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 		}
 
 		if req.Method == MethodPlay {
+			plays++
 			cam.played <- i
 		}
 	}
+}
+
+func (cam *fakeCamera) sessionCount() int {
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	return len(cam.sessions)
 }
 
 func waitPlayed(t *testing.T, cam *fakeCamera) int {
@@ -504,7 +523,7 @@ func TestBackchannelReconnectWaitsTeardown(t *testing.T) {
 	cam := startFakeCamera(t, &fakeCamera{rejectSetup: -1, sdp: backchannelSDP, dahua: true})
 	defer cam.ln.Close()
 
-	client, backchannel := playingClient(t, cam)
+	client, backchannel := playingClient(t, cam, false)
 	defer client.Stop()
 
 	mic := core.NewReceiver(
@@ -531,7 +550,7 @@ func TestBackchannelReconnectClosed(t *testing.T) {
 	cam := startFakeCamera(t, &fakeCamera{rejectSetup: 1, sdp: backchannelSDP, closeOnTeardown: true})
 	defer cam.ln.Close()
 
-	client, backchannel := playingClient(t, cam)
+	client, backchannel := playingClient(t, cam, false)
 	defer client.Stop()
 
 	mic := core.NewReceiver(
@@ -558,7 +577,7 @@ func TestBackchannelSendCounter(t *testing.T) {
 	cam := newFakeCamera(t, 1)
 	defer cam.ln.Close()
 
-	client, backchannel := playingClient(t, cam)
+	client, backchannel := playingClient(t, cam, false)
 	defer client.Stop()
 
 	mics := []*core.Receiver{
@@ -619,12 +638,81 @@ func TestBackchannelSendCounter(t *testing.T) {
 	}
 }
 
+// TestBackchannelNoPlay - a camera that plays the speaker without PLAY and fails
+// a second PLAY. The speaker is set up in the playing session: no separate
+// session, no reconnect, no PLAY.
+func TestBackchannelNoPlay(t *testing.T) {
+	cam := startFakeCamera(t, &fakeCamera{rejectSetup: -1, sdp: backchannelSDP, dahua: true})
+	defer cam.ln.Close()
+
+	client, backchannel := playingClient(t, cam, true)
+	defer client.Stop()
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+	if got := cam.sessionCount(); got != 1 {
+		t.Fatalf("sessions = %d, want 1", got)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay, MethodSetup}, cam.methods(0); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(0) = %v, want %v", got, want)
+	}
+	waitBackchannelRTP(t, cam, mic, 0)
+
+	// the next microphone reuses the SETUP
+	mic.Close()
+	mic2 := core.NewReceiver(mic.Media, mic.Codec)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic2); err != nil {
+		t.Fatal(err)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay, MethodSetup}, cam.methods(0); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(0) = %v, want %v", got, want)
+	}
+	waitBackchannelRTP(t, cam, mic2, 0)
+}
+
+// TestBackchannelNoPlayRefused - the camera refuses SETUP in the playing
+// session, so the main session is reconnected, still without a separate session.
+func TestBackchannelNoPlayRefused(t *testing.T) {
+	cam := startFakeCamera(t, &fakeCamera{rejectSetup: -1, sdp: backchannelSDP, noLateSetup: true})
+	defer cam.ln.Close()
+
+	client, backchannel := playingClient(t, cam, true)
+	defer client.Stop()
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitPlayed(t, cam); got != 1 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 1)
+	}
+	if got := cam.sessionCount(); got != 2 {
+		t.Fatalf("sessions = %d, want 2", got)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodPlay, MethodSetup, MethodTeardown}, cam.methods(0); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(0) = %v, want %v", got, want)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(1); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(1) = %v, want %v", got, want)
+	}
+	waitBackchannelRTP(t, cam, mic, 1)
+}
+
 // playingClient starts the video of the camera and returns its backchannel media.
-func playingClient(t *testing.T, cam *fakeCamera) (*Conn, *core.Media) {
+func playingClient(t *testing.T, cam *fakeCamera, noPlay bool) (*Conn, *core.Media) {
 	t.Helper()
 
 	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
 	client.Backchannel = true
+	client.NoPlay = noPlay
 	if err := client.Dial(); err != nil {
 		t.Fatal(err)
 	}

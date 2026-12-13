@@ -406,7 +406,7 @@ func (c *Conn) setupMedia(media *core.Media) (byte, error) {
 		},
 	}
 
-	res, err := c.Do(req)
+	res, err := c.do(req)
 	if err != nil {
 		if conn1 != nil {
 			_ = conn1.Close()

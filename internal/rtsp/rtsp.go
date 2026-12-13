@@ -102,6 +102,7 @@ func rtspHandler(rawURL string) (core.Producer, error) {
 	if rawQuery != "" {
 		query := streams.ParseQuery(rawQuery)
 		conn.Backchannel = query.Get("backchannel") != "0"
+		conn.NoPlay = query.Get("backchannel") == "noplay"
 		conn.Keepalive = core.Atoi(query.Get("keepalive"))
 		conn.Keyframe = query.Get("keyframe")
 		conn.Media = query.Get("media")

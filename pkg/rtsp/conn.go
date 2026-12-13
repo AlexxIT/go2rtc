@@ -28,6 +28,7 @@ type Conn struct {
 	Keepalive   int    // keepalive interval in seconds, 0 - auto, -1 - disabled
 	Keyframe    string // how video tracks request keyframes
 	Media       string
+	NoPlay      bool // add the backchannel to the playing session with SETUP only, without PLAY
 	PacketSize  uint16
 	SessionName string
 	Timeout     time.Duration
