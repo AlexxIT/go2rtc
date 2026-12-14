@@ -93,7 +93,7 @@ func TestDecoderHybridPacketAndErrors(t *testing.T) {
 	before, pcm := d, got
 	stereo := slices.Clone(p)
 	stereo[0] |= 4
-	for _, bad := range [][]byte{stereo, decoderTestPacket(t), p[:1]} {
+	for _, bad := range [][]byte{stereo, p[:1]} {
 		if _, _, _, err := d.Decode(got[:], bad); err == nil || d != before || got != pcm {
 			t.Fatalf("error not atomic: %v", err)
 		}

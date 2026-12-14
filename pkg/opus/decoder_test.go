@@ -152,7 +152,6 @@ func TestDecoderErrorsAndReset(t *testing.T) {
 		{"empty", nil, len(dst), false},
 		{"framing", []byte{3}, len(dst), false},
 		{"hybrid", []byte{12 << 3, 0, 0}, len(dst), false},
-		{"mode change", []byte{31 << 3, 0, 0}, len(dst), false},
 		{"missing", p[:1], len(dst), false},
 		{"dtx", p[:2], len(dst), false},
 		{"truncated VBR", []byte{p[0] | 2, 252}, len(dst), false},

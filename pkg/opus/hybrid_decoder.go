@@ -24,7 +24,7 @@ func (d *Decoder) decodeHybrid(r *rangeDecoder, f celtFrame, dst []int16) error 
 		}
 		redundantRange = d.celt.seed
 	}
-	if d.mode == "celt" && !d.prevRedundancy {
+	if d.mode != "" && d.mode != "hybrid" && !d.prevRedundancy {
 		d.celt = celtDecoder{}
 	}
 

@@ -8,8 +8,8 @@ import (
 
 // Decoder decodes Opus packets to interleaved signed 16-bit PCM.
 // The zero value is ready to use. Use one decoder per audio stream.
-// Supports SILK, CELT and Hybrid, including transitions between CELT and Hybrid.
-// PLC, FEC recovery and transitions to/from SILK-only are not implemented.
+// Supports SILK, CELT and Hybrid, including mode transitions.
+// PLC and FEC recovery are not implemented.
 // Reset is required when changing CELT/Hybrid channel count.
 // Decoder is not safe for concurrent use.
 type Decoder struct {
@@ -43,10 +43,6 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 	config := packet[0] >> 3
 	mode := parseMode(config)
 
-	if d.mode != "" && d.mode != mode && (d.mode == "silk" || mode == "silk") {
-		return 0, 0, 0, errors.New("opus: mode changed (reset required)")
-	}
-
 	rate = int(parseSampleRate(config))
 	channels = int(parseChannels(packet[0] >> 2 & 1))
 	ms := int(parseFrameSize(config) / time.Millisecond)
@@ -54,7 +50,7 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 	f, isCELT := celtFrameFromTOC(packet[0])
 	if isCELT {
 		rate, samples = 48000, f.samples()*channels
-		if d.celt.channels != 0 && d.celt.channels != channels {
+		if (d.mode != "silk" || d.prevRedundancy) && d.celt.channels != 0 && d.celt.channels != channels {
 			return 0, 0, 0, errors.New("opus: CELT channel count changed (reset required)")
 		}
 	}
@@ -78,13 +74,8 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 		return n, rate, channels, nil
 	}
 
-	// All checks precede decoding. SILK can omit trailing zero bytes, so
-	// the range decoder may legitimately consume more bits than are stored.
-	subframes, count := min(ms, 20)/5, max(1, ms/20)
-	for i, frame := range frames {
-		r := newRangeDecoder(frame)
-		d.silk.decode(&r, dst[i*samples:(i+1)*samples], rate, subframes, count, channels)
+	if err = d.decodeSILKPacket(dst[:n], frames, rate, ms, channels); err != nil {
+		return 0, 0, 0, err
 	}
-	d.mode = mode
 	return n, rate, channels, nil
 }

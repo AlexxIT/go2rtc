@@ -58,7 +58,7 @@ func (d *Decoder) decodeCELTPacket(dst []int16, frames [][]byte, f celtFrame, mo
 				return err
 			}
 		} else {
-			if next.mode == "hybrid" && !next.prevRedundancy {
+			if next.mode != "" && next.mode != "celt" && !next.prevRedundancy {
 				next.celt = celtDecoder{}
 			}
 			if err := next.celt.decode(&r, f, out); err != nil {

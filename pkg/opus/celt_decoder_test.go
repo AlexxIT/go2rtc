@@ -104,7 +104,6 @@ func TestDecoderCELTErrorsAndReset(t *testing.T) {
 		packet []byte
 		short  bool
 	}{
-		{decoderTestPacket(t), false},
 		{stereo, false},
 		{[]byte{0xf8}, false},
 		{[]byte{0xf8, 255}, false},
@@ -149,8 +148,8 @@ func TestDecoderCELTErrorsAndReset(t *testing.T) {
 	if _, _, _, err := d.Decode(dst[:], decoderTestPacket(t)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := d.Decode(dst[:], packet); err == nil {
-		t.Fatal("mode transition accepted")
+	if _, _, _, err := d.Decode(dst[:], packet); err != nil {
+		t.Fatal(err)
 	}
 	d.Reset()
 	if _, _, _, err := d.Decode(dst[:], packet); err != nil {
