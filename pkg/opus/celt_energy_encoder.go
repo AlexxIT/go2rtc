@@ -104,3 +104,48 @@ func encodeCELTCoarseEnergy(e *rangeEncoder, f celtFrame, intra bool, target, en
 	}
 	return
 }
+
+// encodeCELTFineEnergy quantizes the residual within the coarse energy step.
+// The caller has already reserved these raw bits in the band allocation.
+func encodeCELTFineEnergy(e *rangeEncoder, f celtFrame, a *celtBitAllocation, energy, residual *celtEnergy) {
+	for i := f.start; i < f.end; i++ {
+		n := a.fine[i]
+		if n == 0 {
+			continue
+		}
+
+		for c := 0; c < f.channels; c++ {
+			q := (min(max(residual[c][i], -512), 511) + 512) >> (10 - n)
+			e.rawBits(uint32(q), n)
+			offset := ((q<<10)+512)>>n - 512
+			energy[c][i] += offset
+			residual[c][i] -= offset
+		}
+	}
+}
+
+// finalizeCELTEnergyEncoding spends any remaining bits after PVQ and
+// anti-collapse, in the same priority order as finalizeCELTEnergy.
+func finalizeCELTEnergyEncoding(e *rangeEncoder, f celtFrame, a *celtBitAllocation, energy, residual *celtEnergy) {
+	remaining := len(e.data)*8 - e.tell()
+	for _, priority := range [...]bool{false, true} {
+		for i := f.start; i < f.end && remaining >= f.channels; i++ {
+			n := a.fine[i]
+			if n >= celtMaxFineBits || a.finePriority[i] != priority {
+				continue
+			}
+
+			for c := 0; c < f.channels; c++ {
+				var q int32
+				if residual[c][i] >= 0 {
+					q = 1
+				}
+				e.rawBits(uint32(q), 1)
+				offset := ((q << 10) - 512) >> (n + 1)
+				energy[c][i] += offset
+				residual[c][i] -= offset
+			}
+			remaining -= f.channels
+		}
+	}
+}
