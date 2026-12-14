@@ -12,7 +12,13 @@ OPUS_TEST_VECTORS="$PWD/opus_newvectors" go test ./pkg/opus -run '^TestOpusConfo
 
 The test reads all 12 `.bit` streams, preserving decoder state within each stream, and compares the final range of every decoded packet. It reports the first failed packet in each stream. Missing files are errors when the environment variable is set. Without it, the external test is skipped and the regular regression tests still run.
 
-This is an entropy decoding check, not a full RFC conformance test. PCM conformance requires a fixed output sampling rate and channel count and comparison against the `.dec` reference files using libopus `opus_compare`. Use the fixed output API described below for PCM comparison. PLC and FEC recovery are not implemented.
+For PCM conformance, build `opus_compare` from the official [libopus source](https://github.com/xiph/opus) and run:
+
+```sh
+OPUS_TEST_VECTORS="$PWD/opus_newvectors" OPUS_COMPARE=/path/to/opus_compare go test ./pkg/opus -run '^TestOpusConformancePCM$' -count=1 -v
+```
+
+The PCM test decodes each stream at 48 kHz in mono and stereo, checks the final range of every packet and invokes `opus_compare` on the signed 16-bit little-endian PCM. Either `.dec` or `m.dec` may match, as in the official test runner. `OPUS_COMPARE` defaults to `opus_compare` on PATH. The tool is only required when running the external PCM test; a missing tool is an error when the test vectors are configured. No delay compensation is applied. Lower output rates are not tested here. PLC and FEC recovery are not implemented.
 
 ## Decoder output format
 
