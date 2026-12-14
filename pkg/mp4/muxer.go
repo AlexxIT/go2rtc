@@ -45,11 +45,12 @@ func (m *Muxer) GetInit() ([]byte, error) {
 
 			var width, height uint16
 			if s := h264.DecodeSPS(sps); s != nil {
-				width = s.Width()
-				height = s.Height()
-			} else {
-				width = 1920
-				height = 1080
+				width, height = s.Size()
+			}
+
+			// Fall back when the SPS is missing or its dimensions are invalid.
+			if width == 0 || height == 0 {
+				width, height = 1920, 1080
 			}
 
 			mv.WriteVideoTrack(
@@ -71,11 +72,12 @@ func (m *Muxer) GetInit() ([]byte, error) {
 
 			var width, height uint16
 			if s := h265.DecodeSPS(sps); s != nil {
-				width = s.Width()
-				height = s.Height()
-			} else {
-				width = 1920
-				height = 1080
+				width, height = s.Size()
+			}
+
+			// Fall back when the SPS is missing or its dimensions are invalid.
+			if width == 0 || height == 0 {
+				width, height = 1920, 1080
 			}
 
 			mv.WriteVideoTrack(

@@ -18,11 +18,8 @@ func TestDecodeSPS(t *testing.T) {
 	if got := sps; got == nil {
 		t.Fatalf("sps = %v, want non-nil", got)
 	}
-	if got := sps.Width(); got != uint16(5120) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(5120))
-	}
-	if got := sps.Height(); got != uint16(1440) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(1440))
+	if w, h := sps.Size(); w != 5120 || h != 1440 {
+		t.Fatalf("sps.Size() = %dx%d, want 5120x1440", w, h)
 	}
 }
 
@@ -37,11 +34,8 @@ func TestDecodeSPS2(t *testing.T) {
 	if got := sps; got == nil {
 		t.Fatalf("sps = %v, want non-nil", got)
 	}
-	if got := sps.Width(); got != uint16(640) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(640))
-	}
-	if got := sps.Height(); got != uint16(360) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(360))
+	if w, h := sps.Size(); w != 640 || h != 360 {
+		t.Fatalf("sps.Size() = %dx%d, want 640x360", w, h)
 	}
 }
 
@@ -66,8 +60,9 @@ func TestDecodeSPSProfiles(t *testing.T) {
 			if s == nil {
 				t.Fatal("missing SPS")
 			}
-			if s.general_profile_idc != tt.profile || s.Width() != 320 || s.Height() != 240 {
-				t.Fatalf("profile=%d, size=%dx%d", s.general_profile_idc, s.Width(), s.Height())
+			w, h := s.Size()
+			if s.general_profile_idc != tt.profile || w != 320 || h != 240 {
+				t.Fatalf("profile=%d, size=%dx%d", s.general_profile_idc, w, h)
 			}
 		})
 	}

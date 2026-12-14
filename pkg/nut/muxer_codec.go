@@ -222,7 +222,7 @@ func setVideoSize(s *Stream, name string, nalu []byte) bool {
 			return false
 		}
 		if ps := h264.DecodeSPS(nalu); ps != nil {
-			w, h = ps.Width(), ps.Height()
+			w, h = ps.Size()
 		}
 
 	case core.CodecH265:
@@ -230,7 +230,7 @@ func setVideoSize(s *Stream, name string, nalu []byte) bool {
 			return false
 		}
 		if ps := h265.DecodeSPS(nalu); ps != nil {
-			w, h = ps.Width(), ps.Height()
+			w, h = ps.Size()
 		}
 	}
 
