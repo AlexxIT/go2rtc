@@ -53,6 +53,8 @@ func Init() {
 		return
 	}
 
+	streams.HandlePublisherFunc("rtsp", newPublisher)
+
 	_, Port, _ = net.SplitHostPort(address)
 
 	log.Info().Str("addr", address).Msg("[rtsp] listen")
@@ -79,18 +81,11 @@ func Init() {
 	}()
 }
 
-type Handler func(conn *rtsp.Conn) bool
-
-func HandleFunc(handler Handler) {
-	handlers = append(handlers, handler)
-}
-
 var Port string
 
 // internal
 
 var log zerolog.Logger
-var handlers []Handler
 var defaultMedias []*core.Media
 
 func rtspHandler(rawURL string) (core.Producer, error) {
@@ -279,10 +274,8 @@ func tcpHandler(conn *rtsp.Conn) {
 		return
 	}
 
-	for _, handler := range handlers {
-		if handler(conn) {
-			return
-		}
+	if offerPublisher(conn) {
+		return
 	}
 
 	if closer != nil {

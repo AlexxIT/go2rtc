@@ -2,12 +2,15 @@ package wav
 
 import (
 	"errors"
+	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 )
 
-func NewBackchannel(wr pipe.PipeWriter, audio string) (*pipe.Backchannel, error) {
+// NewBackchannel prepares a WAV sink without writing to the transport.
+// The header is generated later from the codec selected during AddTrack.
+func NewBackchannel(wr io.WriteCloser, audio string) (*pipe.Backchannel, error) {
 	var codecs []*core.Codec
 	if audio != "" {
 		codec := core.ParseCodecString(audio)

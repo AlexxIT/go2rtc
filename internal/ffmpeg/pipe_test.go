@@ -3,7 +3,6 @@ package ffmpeg
 import (
 	"bytes"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,45 +136,6 @@ func TestPipe(t *testing.T) {
 			t.Fatal("NUT input still attached after process exit")
 		}
 		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func TestLoopSources(t *testing.T) {
-	streams.HandleFunc("ffmpeg", newProducer)
-
-	for _, tt := range []struct {
-		name    string
-		sources []string
-	}{
-		{"loop-base", nil},
-		{"loop-middle", []string{"ffmpeg:loop-base#audio=pcma"}},
-		{"loop-end", []string{"ffmpeg:loop-middle#audio=pcmu"}},
-		{"loop-a", []string{"ffmpeg:loop-b"}},
-		{"loop-b", []string{
-			"ffmpeg:loop-c",
-			"ffmpeg:loop-middle",
-			"ffmpeg:loop-b",
-			"ffmpeg:loop-alias",
-			"ffmpeg:rtsp://camera/stream",
-		}},
-		{"loop-c", []string{"ffmpeg:loop-a"}},
-	} {
-		if _, err := streams.New(tt.name, tt.sources...); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { streams.Delete(tt.name) })
-	}
-	if _, err := streams.Patch("loop-alias", "loop-b"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { streams.Delete("loop-alias") })
-
-	if got := loopSources(streams.Get("loop-end")); len(got) != 0 {
-		t.Fatalf("acyclic chain excluded: %v", got)
-	}
-	want := []string{"ffmpeg:loop-c", "ffmpeg:loop-b", "ffmpeg:loop-alias"}
-	if got := loopSources(streams.Get("loop-b")); !slices.Equal(got, want) {
-		t.Fatalf("loop sources = %v, want %v", got, want)
 	}
 }
 

@@ -11,9 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
 )
+
+func openTestPipe(source string) (core.Producer, error) {
+	source, query, _ := strings.Cut(source, "#")
+	return Open(source, source[5:], streams.ParseQuery(query), nil)
+}
 
 func TestPipeProbeTimeout(t *testing.T) {
 	t.Parallel()
@@ -29,7 +35,7 @@ func TestPipeProbeTimeout(t *testing.T) {
 	)
 
 	ts := time.Now()
-	prod, err := execHandle(source)
+	prod, err := openTestPipe(source)
 	elapsed := time.Since(ts)
 
 	if prod != nil {
@@ -65,7 +71,7 @@ func TestPipeProbeError(t *testing.T) {
 		exe,
 	)
 
-	prod, err := execHandle(source)
+	prod, err := openTestPipe(source)
 
 	if prod != nil {
 		t.Fatalf("producer = %v, want nil", prod)
@@ -90,11 +96,11 @@ func TestPipeProducerEOF(t *testing.T) {
 			t.Parallel()
 
 			source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- eof#starttimeout=%s`, exe, timeout)
-			prod, err := execHandle(source)
+			prod, err := openTestPipe(source)
 			if err != nil {
 				t.Fatal(err)
 			}
-			p := prod.(*pipeProducer)
+			p := prod.(*producer)
 			defer p.Stop()
 
 			err = p.Start()
@@ -119,7 +125,7 @@ func TestPipeProducerExitError(t *testing.T) {
 	}
 
 	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- exit-error#starttimeout=5`, exe)
-	prod, err := execHandle(source)
+	prod, err := openTestPipe(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,11 +147,11 @@ func TestPipeProducerStop(t *testing.T) {
 	}
 
 	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- mjpeg#starttimeout=1#timeout=-1`, exe)
-	prod, err := execHandle(source)
+	prod, err := openTestPipe(source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := prod.(*pipeProducer)
+	p := prod.(*producer)
 	defer p.Stop()
 
 	// The wrapper must preserve metadata and JSON output of the demuxer.
@@ -203,11 +209,11 @@ func TestPipeProducerReadTimeout(t *testing.T) {
 	}
 
 	source := fmt.Sprintf(`exec:"%s" -test.run=^TestPipeHelperProcess$ -- delayed#starttimeout=10#timeout=250ms`, exe)
-	prod, err := execHandle(source)
+	prod, err := openTestPipe(source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := prod.(*pipeProducer)
+	p := prod.(*producer)
 	defer p.Stop()
 
 	time.Sleep(300 * time.Millisecond)
@@ -283,6 +289,13 @@ func TestPipeHelperProcess(t *testing.T) {
 		if args[len(args)-1] == "echo" {
 			time.Sleep(time.Minute)
 		}
+	case "echo-close":
+		// Output is produced only after stdin has been closed.
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil || len(b) != 4 {
+			os.Exit(1)
+		}
+		_, _ = os.Stdout.Write(b)
 	case "sleep":
 		_, _ = os.Stderr.WriteString("startup stalled")
 		time.Sleep(time.Minute)
@@ -315,32 +328,35 @@ func TestPipeHelperProcess(t *testing.T) {
 }
 
 func TestOpenPipe(t *testing.T) {
-	for _, mode := range []string{"echo", "echo-eof"} {
+	for _, mode := range []string{"echo", "echo-eof", "echo-close"} {
 		t.Run(mode, func(t *testing.T) {
 			command := fmt.Sprintf(`"%s" -test.run=^TestPipeHelperProcess$ -- %s`, os.Args[0], mode)
 			query := url.Values{"starttimeout": {"5"}}
-			var exited <-chan struct{}
-			var input io.WriteCloser
+			cleaned := make(chan struct{})
+			var stdin io.WriteCloser
 
-			prod, err := Open("test", command, query, func(w io.WriteCloser, done <-chan struct{}) error {
-				exited = done
-				input = w
+			prod, err := Open("test", command, query, func(w io.WriteCloser) (func(), error) {
+				stdin = w
 				_, err := w.Write([]byte{0xff, 0xd8, 0xff, 0xdb})
-				return err
+				if err == nil && mode == "echo-close" {
+					err = w.Close()
+				}
+				return func() { close(cleaned) }, err
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer prod.Stop()
 
-			if mode == "echo-eof" {
-				// Done means the child exited, not that stdout was drained.
-				select {
-				case <-exited:
-				case <-time.After(5 * time.Second):
-					t.Fatal("process did not exit")
-				}
-				if err = input.Close(); err != nil {
+			if _, ok := prod.(core.Consumer); ok {
+				t.Fatal("stdout producer exposes a reverse channel")
+			}
+			p := prod.(*producer)
+
+			if mode != "echo" {
+				// Cleanup may run before the remaining stdout has been read.
+				waitPipeCleanup(t, cleaned)
+				if err := stdin.Close(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -356,7 +372,7 @@ func TestOpenPipe(t *testing.T) {
 
 			select {
 			case err = <-finished:
-				if mode == "echo-eof" && !errors.Is(err, io.EOF) {
+				if mode != "echo" && !errors.Is(err, io.EOF) {
 					t.Fatalf("Start: %v", err)
 				}
 			case <-time.After(5 * time.Second):
@@ -364,10 +380,11 @@ func TestOpenPipe(t *testing.T) {
 			}
 
 			select {
-			case <-exited:
+			case <-p.process.Done():
 			default:
 				t.Fatal("process not reaped")
 			}
+			waitPipeCleanup(t, cleaned)
 		})
 	}
 }
@@ -378,14 +395,14 @@ func TestOpenPipeError(t *testing.T) {
 			command := fmt.Sprintf(`"%s" -test.run=^TestPipeHelperProcess$ -- garbage`, os.Args[0])
 			query := url.Values{"starttimeout": {"5"}}
 			want := errors.New("input attachment failed")
-			var exited <-chan struct{}
+			cleaned := make(chan struct{})
 
-			prod, err := Open("test", command, query, func(_ io.WriteCloser, done <-chan struct{}) error {
-				exited = done
+			prod, err := Open("test", command, query, func(io.WriteCloser) (func(), error) {
+				cleanup := func() { close(cleaned) }
 				if mode == "attach" {
-					return want
+					return cleanup, want
 				}
-				return nil
+				return cleanup, nil
 			})
 			if prod != nil || err == nil {
 				t.Fatalf("producer = %v, error = %v", prod, err)
@@ -394,11 +411,17 @@ func TestOpenPipeError(t *testing.T) {
 				t.Fatalf("error = %v, want %v", err, want)
 			}
 
-			select {
-			case <-exited:
-			default:
-				t.Fatal("process not reaped after startup failure")
-			}
+			waitPipeCleanup(t, cleaned)
 		})
+	}
+}
+
+func waitPipeCleanup(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("input cleanup did not run")
 	}
 }

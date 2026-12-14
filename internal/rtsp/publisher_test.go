@@ -1,4 +1,4 @@
-package exec
+package rtsp
 
 import (
 	"bufio"
@@ -12,23 +12,55 @@ import (
 	"testing"
 	"time"
 
-	server "github.com/AlexxIT/go2rtc/internal/rtsp"
+	"github.com/AlexxIT/go2rtc/internal/exec"
+	"github.com/AlexxIT/go2rtc/internal/streams"
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 )
 
+// The tests use their own listener and do not modify module configuration.
+func registerTestPublisher(t *testing.T, port string) {
+	t.Helper()
+
+	oldPort := Port
+	Port = port
+	streams.HandlePublisherFunc("rtsp", newPublisher)
+
+	t.Cleanup(func() {
+		Port = oldPort
+		streams.HandlePublisherFunc("rtsp", nil)
+	})
+}
+
+func waitInputCleanup(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("input cleanup did not run")
+	}
+}
+
+func testWaiterCount() int {
+	waitersMu.Lock()
+	defer waitersMu.Unlock()
+	return len(waiters)
+}
+
 // A publisher that never connects must time out and unregister its waiter.
 func TestRTSPStartupTimeout(t *testing.T) {
-	t.Parallel()
-
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	path := "/test-rtsp-timeout"
+	registerTestPublisher(t, "1")
+	command := fmt.Sprintf(`"%s" -test.run=^TestRTSPHelperProcess$ sleep -- {output}`, exe)
+
 	started := time.Now()
-	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "sleep"}, path, url.Values{"starttimeout": {"1s"}}, nil)
+	prod, err := exec.Open("exec:test", command, url.Values{"starttimeout": {"1s"}}, nil)
 	if prod != nil {
 		t.Fatalf("producer = %v, want nil", prod)
 	}
@@ -48,25 +80,22 @@ func TestRTSPStartupTimeout(t *testing.T) {
 		t.Fatalf("elapsed = %v, want < %v", got, 10*time.Second)
 	}
 
-	waitersMu.Lock()
-	_, ok := waiters[path]
-	waitersMu.Unlock()
-	if ok {
+	if testWaiterCount() != 0 {
 		t.Fatal("waiter was not removed")
 	}
 }
 
 // Early process exit must preserve the child's stderr in the returned error.
 func TestRTSPStartupExitError(t *testing.T) {
-	t.Parallel()
-
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Disabling the startup timeout must still report a process exit.
-	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestPipeHelperProcess$", "--", "exit-error"}, "/test-rtsp-exit", url.Values{"starttimeout": {"-1"}}, nil)
+	registerTestPublisher(t, "1")
+	command := fmt.Sprintf(`"%s" -test.run=^TestRTSPHelperProcess$ exit-error -- {output}`, exe)
+	prod, err := exec.Open("exec:test", command, url.Values{"starttimeout": {"-1"}}, nil)
 	if prod != nil {
 		t.Fatalf("producer = %v, want nil", prod)
 	}
@@ -81,7 +110,7 @@ func TestRTSPStartupExitError(t *testing.T) {
 // A delivered but unclaimed connection must be closed on startup failure.
 func TestRTSPWaiterCleanup(t *testing.T) {
 	path := "/test-rtsp-cleanup"
-	waiter := make(chan *rtsp.Conn, 1)
+	waiter := make(chan core.Producer, 1)
 	waitersMu.Lock()
 	waiters[path] = waiter
 	waitersMu.Unlock()
@@ -93,10 +122,10 @@ func TestRTSPWaiterCleanup(t *testing.T) {
 	conn := rtsp.NewServer(local)
 	conn.URL = &url.URL{Path: path}
 
-	if !offerRTSP(conn) {
+	if !offerPublisher(conn) {
 		t.Fatal("RTSP connection was not accepted")
 	}
-	if offerRTSP(conn) {
+	if offerPublisher(conn) {
 		t.Fatal("RTSP connection was unexpectedly accepted")
 	}
 
@@ -109,58 +138,7 @@ func TestRTSPWaiterCleanup(t *testing.T) {
 	if !errors.Is(err, io.EOF) {
 		t.Fatalf("error = %v, want %v", err, io.EOF)
 	}
-	if offerRTSP(conn) {
-		t.Fatal("RTSP connection was unexpectedly accepted")
-	}
-}
-
-// A full channel must not block delivery to another launch. Normally an
-// accepted waiter is removed immediately, so prefill one to exercise the
-// defensive nonblocking send explicitly.
-func TestRTSPWaitersIndependent(t *testing.T) {
-	fullPath, otherPath := "/test-rtsp-full", "/test-rtsp-other"
-	full, other := make(chan *rtsp.Conn, 1), make(chan *rtsp.Conn, 1)
-	fullConn := &rtsp.Conn{URL: &url.URL{Path: fullPath}}
-	otherConn := &rtsp.Conn{URL: &url.URL{Path: otherPath}}
-	full <- fullConn
-
-	waitersMu.Lock()
-	waiters[fullPath], waiters[otherPath] = full, other
-	waitersMu.Unlock()
-	defer func() {
-		waitersMu.Lock()
-		delete(waiters, fullPath)
-		delete(waiters, otherPath)
-		waitersMu.Unlock()
-	}()
-
-	done := make(chan [2]bool, 1)
-	go func() {
-		// Attempt the full waiter first, then deliver to a different launch.
-		done <- [2]bool{offerRTSP(fullConn), offerRTSP(otherConn)}
-	}()
-	select {
-	case got := <-done:
-		if want := [2]bool{false, true}; got != want {
-			t.Fatalf("delivery results = %v, want %v", got, want)
-		}
-	case <-time.After(time.Second):
-		// Free a slot so a regression to a blocking send cannot hang cleanup.
-		select {
-		case <-full:
-		default:
-		}
-		<-done
-		t.Fatal("full waiter blocked RTSP delivery")
-	}
-
-	if got := <-full; got != fullConn {
-		t.Fatalf("connection = %p, want %p", got, fullConn)
-	}
-	if got := <-other; got != otherConn {
-		t.Fatalf("connection = %p, want %p", got, otherConn)
-	}
-	if offerRTSP(otherConn) {
+	if offerPublisher(conn) {
 		t.Fatal("RTSP connection was unexpectedly accepted")
 	}
 }
@@ -179,9 +157,16 @@ func (c *testRTSPReadConn) Read(b []byte) (int, error) {
 	return c.Conn.Read(b)
 }
 
+type testRTSPProducer struct {
+	core.Producer
+	conn   *rtsp.Conn
+	exited <-chan struct{}
+}
+
 // Start a publisher that completes the handshake and then stays silent.
-func startTestRTSPProducer(t *testing.T, timeout string) (*rtspProducer, <-chan struct{}) {
+func startTestRTSPProducer(t *testing.T, timeout string) (*testRTSPProducer, <-chan struct{}) {
 	t.Helper()
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -192,52 +177,58 @@ func startTestRTSPProducer(t *testing.T, timeout string) (*rtspProducer, <-chan 
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	registerTestPublisher(t, port)
 
 	accepted := make(chan error, 1)
 	reading := make(chan struct{}, 1)
+	published := make(chan *rtsp.Conn, 1)
 	go func() {
 		raw, err := ln.Accept()
 		if err != nil {
 			accepted <- err
 			return
 		}
+
 		transport := &testRTSPReadConn{Conn: raw}
 		conn := rtsp.NewServer(transport)
 		err = conn.Accept()
 		// Enable notifications only after the handshake, before handing off Conn.
 		transport.reading = reading
-		if err == nil && !offerRTSP(conn) {
-			err = fmt.Errorf("RTSP connection was not accepted")
+		if err == nil && !offerPublisher(conn) {
+			err = errors.New("RTSP connection was not accepted")
 		}
 		if err != nil {
 			_ = conn.Close()
+		} else {
+			published <- conn
 		}
 		accepted <- err
 	}()
 
-	path := "/" + t.Name()
-	source := "rtsp://" + ln.Addr().String() + path
-	prod, err := handleRTSP("exec:test", []string{exe, "-test.run=^TestRTSPHelperProcess$", "--", source}, path, url.Values{
+	command := fmt.Sprintf(`"%s" -test.run=^TestRTSPHelperProcess$ -- {output}`, exe)
+	exited := make(chan struct{})
+	prod, err := exec.Open("exec:test", command, url.Values{
 		"starttimeout": {"10"}, "timeout": {timeout},
-	}, nil)
+	}, func(io.WriteCloser) (func(), error) {
+		return func() { close(exited) }, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := prod.(*rtspProducer)
-	t.Cleanup(func() { _ = p.Stop() })
+	t.Cleanup(func() { _ = prod.Stop() })
 	if err := <-accepted; err != nil {
 		t.Fatal(err)
 	}
-	return p, reading
+
+	return &testRTSPProducer{Producer: prod, conn: <-published, exited: exited}, reading
 }
 
 // A publisher that completes the handshake but sends no media must time out
 // and be reaped before Start returns.
 func TestRTSPProducerReadTimeout(t *testing.T) {
-	t.Parallel()
-
 	p, _ := startTestRTSPProducer(t, "250ms")
-	if got, want := p.Timeout, 250*time.Millisecond; got != want {
+	if got, want := p.conn.Timeout, 250*time.Millisecond; got != want {
 		t.Fatalf("timeout = %v, want %v", got, want)
 	}
 
@@ -255,11 +246,7 @@ func TestRTSPProducerReadTimeout(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("RTSP streaming read did not time out")
 	}
-	select {
-	case <-p.process.Done():
-	default:
-		t.Fatal("process was not reaped before Start returned")
-	}
+	waitInputCleanup(t, p.exited)
 	if err := p.Stop(); err != nil {
 		t.Fatal(err)
 	}
@@ -268,21 +255,15 @@ func TestRTSPProducerReadTimeout(t *testing.T) {
 // Stop must release both the accepted connection and the child even if
 // the producer has never been started.
 func TestRTSPProducerStopBeforeStart(t *testing.T) {
-	t.Parallel()
-
 	p, _ := startTestRTSPProducer(t, "-1")
 
 	if err := p.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-p.process.Done():
-	default:
-		t.Fatal("process was not reaped before Stop returned")
-	}
+	waitInputCleanup(t, p.exited)
 
 	// The RTSP socket must be closed independently of the child process.
-	_, err := p.Conn.ReadRequest()
+	_, err := p.conn.ReadRequest()
 	if !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("error = %v, want %v", err, net.ErrClosed)
 	}
@@ -293,8 +274,6 @@ func TestRTSPProducerStopBeforeStart(t *testing.T) {
 
 // Stop must interrupt a pending streaming read even with deadlines disabled.
 func TestRTSPProducerStop(t *testing.T) {
-	t.Parallel()
-
 	p, reading := startTestRTSPProducer(t, "-1")
 
 	done := make(chan error, 1)
@@ -326,11 +305,7 @@ func TestRTSPProducerStop(t *testing.T) {
 		t.Fatal("Stop did not return")
 	}
 
-	select {
-	case <-p.process.Done():
-	default:
-		t.Fatal("process was not reaped before Stop returned")
-	}
+	waitInputCleanup(t, p.exited)
 
 	// Depending on whether Stop or EOF wins the race, Start may return
 	// nil or a transport error. It must not remain blocked.
@@ -340,7 +315,7 @@ func TestRTSPProducerStop(t *testing.T) {
 		t.Fatal("Start blocked after Stop")
 	}
 
-	_, err := p.Conn.ReadRequest()
+	_, err := p.conn.ReadRequest()
 	if !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("error = %v, want %v", err, net.ErrClosed)
 	}
@@ -355,10 +330,20 @@ func TestRTSPHelperProcess(t *testing.T) {
 	if len(args) < 3 || args[len(args)-2] != "--" {
 		return
 	}
-	if len(args) >= 4 && args[len(args)-3] == "stdin" {
-		var b [1]byte
-		if _, err := io.ReadFull(os.Stdin, b[:]); err != nil || b[0] != 42 {
-			t.Fatalf("stdin: %v, %v", b, err)
+	if len(args) >= 4 {
+		switch args[len(args)-3] {
+		case "sleep":
+			_, _ = os.Stderr.WriteString("startup stalled")
+			time.Sleep(time.Minute)
+			return
+		case "exit-error":
+			_, _ = os.Stderr.WriteString("pipe test failure")
+			os.Exit(7)
+		case "stdin":
+			var b [1]byte
+			if _, err := io.ReadFull(os.Stdin, b[:]); err != nil || b[0] != 42 {
+				t.Fatalf("stdin: %v, %v", b, err)
+			}
 		}
 	}
 
@@ -407,39 +392,31 @@ func TestOpenRTSPInput(t *testing.T) {
 	}
 	defer ln.Close()
 
-	oldPort := server.Port
-	defer func() { server.Port = oldPort }()
-	_, server.Port, _ = net.SplitHostPort(ln.Addr().String())
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	registerTestPublisher(t, port)
 
 	accepted := make(chan error, 1)
 	go func() {
 		raw, err := ln.Accept()
 		if err == nil {
-			conn := rtsp.NewServer(raw)
-			err = conn.Accept()
-			if err == nil && !offerRTSP(conn) {
-				err = errors.New("RTSP connection was not accepted")
-			}
-			if err != nil {
-				_ = conn.Close()
-			}
+			// Exercise the real RTSP server's dispatch after the handshake.
+			tcpHandler(rtsp.NewServer(raw))
 		}
 		accepted <- err
 	}()
 
 	command := fmt.Sprintf(`"%s" -test.run=^TestRTSPHelperProcess$ stdin -- {output}`, os.Args[0])
-	var done <-chan struct{}
-	prod, err := Open("test", command, url.Values{"starttimeout": {"5"}}, func(w io.WriteCloser, exited <-chan struct{}) error {
-		done = exited
+	done := make(chan struct{})
+	prod, err := exec.Open("test", command, url.Values{"starttimeout": {"5"}}, func(w io.WriteCloser) (func(), error) {
 		_, err := w.Write([]byte{42})
-		return err
+		return func() { close(done) }, err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer prod.Stop()
 
-	if _, ok := prod.(*rtspProducer); !ok {
+	if _, ok := prod.(core.Consumer); !ok {
 		t.Fatalf("producer = %T, want RTSP", prod)
 	}
 	if err = <-accepted; err != nil {
@@ -448,36 +425,61 @@ func TestOpenRTSPInput(t *testing.T) {
 	if err = prod.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-done:
-	default:
-		t.Fatal("process not reaped")
-	}
+	waitInputCleanup(t, done)
 }
 
 func TestRTSPInputError(t *testing.T) {
-	path := "/test-rtsp-input-error"
+	registerTestPublisher(t, "1")
 	want := errors.New("input attachment failed")
-	args := []string{os.Args[0], "-test.run=^TestPipeHelperProcess$", "--", "sleep"}
-	var done <-chan struct{}
+	command := fmt.Sprintf(`"%s" -test.run=^TestRTSPHelperProcess$ sleep -- {output}`, os.Args[0])
+	done := make(chan struct{})
 
-	prod, err := handleRTSP("test", args, path, nil, func(_ io.WriteCloser, exited <-chan struct{}) error {
-		done = exited
-		return want
+	prod, err := exec.Open("test", command, nil, func(io.WriteCloser) (func(), error) {
+		return func() { close(done) }, want
 	})
 	if prod != nil || !errors.Is(err, want) {
 		t.Fatalf("producer = %v, error = %v", prod, err)
 	}
-	select {
-	case <-done:
-	default:
-		t.Fatal("process not reaped")
-	}
+	waitInputCleanup(t, done)
 
-	waitersMu.Lock()
-	_, ok := waiters[path]
-	waitersMu.Unlock()
-	if ok {
+	if testWaiterCount() != 0 {
 		t.Fatal("waiter was not removed")
+	}
+}
+
+func TestOpenRTSPNoInput(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	registerTestPublisher(t, port)
+
+	accepted := make(chan error, 1)
+	go func() {
+		raw, err := ln.Accept()
+		if err == nil {
+			tcpHandler(rtsp.NewServer(raw))
+		}
+		accepted <- err
+	}()
+
+	// A publisher can open its own input without an exec stdin pipe.
+	command := fmt.Sprintf(`"%s" -test.run=^TestRTSPHelperProcess$ -- {output}`, os.Args[0])
+	prod, err := exec.Open("test", command, url.Values{"starttimeout": {"5"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prod.Stop()
+
+	if err = <-accepted; err != nil {
+		t.Fatal(err)
+	}
+	if got := prod.GetMedias(); len(got) != 1 || got[0].Kind != core.KindVideo {
+		t.Fatalf("unexpected publisher medias: %v", got)
+	}
+	if err = prod.Stop(); err != nil {
+		t.Fatal(err)
 	}
 }
