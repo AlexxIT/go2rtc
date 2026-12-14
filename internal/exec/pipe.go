@@ -1,8 +1,6 @@
 package exec
 
 import (
-	"encoding/json"
-	"errors"
 	"net/url"
 	"os"
 	"time"
@@ -12,46 +10,11 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/magic"
 )
 
-// handlePipe starts a stdout producer and transfers ownership only after probing.
-func handlePipe(source string, args []string, query url.Values, input Input) (core.Producer, error) {
-	log.Debug().Strs("args", args).Msg("[exec] run pipe")
-	started := time.Now()
-
-	process, err := startProcess(args, query, "pipe", input)
-	if err != nil {
-		log.Error().Err(err).Str("source", source).Send()
-		return nil, err
-	}
-
-	// Keep the process alive only if we can return a usable producer.
-	prod, err := openPipe(process, query)
-	if err != nil {
-		err = finishStartup(process, err, "pipe")
-		log.Error().Err(err).Str("source", source).Send()
-		return nil, err
-	}
-
-	info, ok := prod.(core.Info)
-	if !ok {
-		return nil, finishProcess(process, errors.New("exec: missing producer info"), "pipe")
-	}
-	info.SetProtocol("pipe")
-	setRemoteInfo(info, source, args)
-
-	log.Debug().Stringer("launch", time.Since(started)).Msg("[exec] run pipe")
-
-	return &pipeProducer{Producer: prod, Info: info, process: process}, nil
-}
-
-func openPipe(process *exec.Process, query url.Values) (core.Producer, error) {
-	timeout := startTimeout(query)
-
+func openPipe(process *exec.Process, query url.Values, deadline time.Time) (core.Producer, error) {
 	// Buffer transport reads, but do not renew the absolute startup deadline.
 	rd := core.NewTimeoutReaderSize(process, 0, core.BufferSize)
 
-	var deadline time.Time
-	if timeout > 0 {
-		deadline = time.Now().Add(timeout)
+	if !deadline.IsZero() {
 		if err := rd.SetReadDeadline(deadline); err != nil {
 			return nil, err
 		}
@@ -80,27 +43,11 @@ func openPipe(process *exec.Process, query url.Values) (core.Producer, error) {
 	return prod, nil
 }
 
-// pipeProducer owns the process independently of the media tracks. Streams
-// moves tracks to the next producer before calling Stop on the old one.
-type pipeProducer struct {
-	core.Producer
-	core.Info
-	process *exec.Process
+// Closing stdin must not close the process or discard unread stdout.
+type pipeInput struct {
+	*exec.Process
 }
 
-func (p *pipeProducer) Start() error {
-	// Reap the old process before streams attempts to open a replacement.
-	// Do not stop the embedded producer here: its tracks are still needed.
-	return finishProcess(p.process, p.Producer.Start(), "pipe")
-}
-
-func (p *pipeProducer) Stop() error {
-	// Interrupt blocked I/O before stopping media tracks and joining the child.
-	_ = p.process.Close()
-	return errors.Join(p.Producer.Stop(), p.process.Wait())
-}
-
-func (p *pipeProducer) MarshalJSON() ([]byte, error) {
-	// Keep the demuxer's original JSON representation instead of exposing the wrapper.
-	return json.Marshal(p.Producer)
+func (p pipeInput) Close() error {
+	return p.CloseStdin()
 }
