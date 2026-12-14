@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -103,6 +104,65 @@ func TestConsumerAudioOnly(t *testing.T) {
 		if err != nil || f.PTS != pts {
 			t.Fatalf("frame: %+v %v", f, err)
 		}
+	}
+}
+
+// TestConsumerELD covers both MPEG4-GENERIC and the legacy HomeKit codec.
+func TestConsumerELD(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		clock uint32
+	}{
+		{core.CodecAAC, 24000},
+		{core.CodecELD, 24000},
+		{core.CodecELD, 16000},
+	} {
+		t.Run(tc.name+"/"+strconv.Itoa(int(tc.clock)), func(t *testing.T) {
+			w := &consumerBuffer{}
+			c := NewConsumer(w, nil)
+			defer c.Stop()
+
+			codec := &core.Codec{
+				Name: tc.name, ClockRate: tc.clock, Channels: 1,
+				PayloadType: 96, FmtpLine: "config=F8EC3000",
+			}
+			media := c.Medias[1]
+			if err := c.AddTrack(media, codec, core.NewReceiver(media, codec)); err != nil {
+				t.Fatal(err)
+			}
+
+			// Two RTP packets, each carrying one AAC access unit.
+			for _, ts := range []uint32{1000, 1480} {
+				c.Senders[0].Handler(&rtp.Packet{
+					Header: rtp.Header{Version: 2, Timestamp: ts},
+					Payload: []byte{0, 16, 0, 24, 1, 2, 3},
+				})
+			}
+
+			d, err := NewDemuxer(w)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			s := d.Streams[0]
+			if s.Tag != "\xff\x00\x00\x00" || s.SampleRate != 24000 || s.Channels != 1 ||
+				s.TimeBase.Den != tc.clock || !bytes.Equal(s.Extra, []byte{0xf8, 0xec, 0x30, 0}) {
+				t.Fatalf("stream: %+v", s)
+			}
+
+			got, _ := streamCodec(s)
+			if got == nil || got.Name != core.CodecAAC || got.ClockRate != 24000 || got.Channels != 1 ||
+				core.Between(got.FmtpLine, "config=", ";") != "f8ec3000" {
+				t.Fatalf("codec: %v", got)
+			}
+
+			for _, pts := range []int64{0, 480} {
+				f, err := d.ReadFrame()
+				if err != nil || f.PTS != pts || !bytes.Equal(f.Data, []byte{1, 2, 3}) {
+					t.Fatalf("frame: %+v %v", f, err)
+				}
+			}
+		})
 	}
 }
 
@@ -231,6 +291,10 @@ func TestConsumerStopBlockedWrite(t *testing.T) {
 func TestConsumerInvalidCodec(t *testing.T) {
 	for _, codec := range []core.Codec{
 		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=1408zz"},
+		{Name: core.CodecAAC, ClockRate: 24000, FmtpLine: "config=F8EC30"},
+		{Name: core.CodecAAC, ClockRate: 16000, FmtpLine: "config=F8EC3000"},
+		{Name: core.CodecAAC, ClockRate: 24000, Channels: 2, FmtpLine: "config=F8EC3000"},
+		{Name: core.CodecELD, ClockRate: 16000, FmtpLine: "config=1408"},
 		{Name: core.CodecG722, ClockRate: 16000},
 		{Name: core.CodecRAW, ClockRate: 90000, FmtpLine: "width=3;height=2;colorspace=420jpeg"},
 	} {

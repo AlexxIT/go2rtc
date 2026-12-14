@@ -54,6 +54,7 @@ func NewConsumer(w io.WriteCloser, medias []*core.Media) *Consumer {
 				Direction: core.DirectionSendonly,
 				Codecs: []*core.Codec{
 					{Name: core.CodecAAC},
+					{Name: core.CodecELD},
 					{Name: core.CodecOpus},
 					{Name: core.CodecPCMA},
 					{Name: core.CodecPCMU},
@@ -133,7 +134,7 @@ func depay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 			return mjpeg.RTPDepay(handler)
 		}
 
-	case core.CodecAAC:
+	case core.CodecAAC, core.CodecELD:
 		if codec.IsRTP() {
 			return aac.RTPDepay(handler)
 		}

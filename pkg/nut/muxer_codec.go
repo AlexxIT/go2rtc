@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"image/jpeg"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
@@ -99,14 +100,27 @@ func codecStream(codec *core.Codec) (Stream, error) {
 		}
 		s.Tag = "\x8f\x02\x00\x00"
 
-	case core.CodecAAC:
+	case core.CodecAAC, core.CodecELD:
 		s.Tag = "\xff\x00\x00\x00"
 
 		// FFmpeg needs the AudioSpecificConfig, not an ADTS header.
-		// Match the existing NUT reader: AAC-LC with standard sample rates.
 		var err error
 		s.Extra, err = hex.DecodeString(core.Between(codec.FmtpLine, "config=", ";"))
-		if err != nil || !validAACConfig(s) {
+		if err != nil {
+			return s, errInvalid
+		}
+
+		if codec.Name == core.CodecELD {
+			// HomeKit advertises a fixed ELD config for FFmpeg. Preserve
+			// the RTP clock in TimeBase, but use the ASC sample rate.
+			objType, _, _, rate := aac.DecodeConfig(s.Extra)
+			if objType != aac.TypeAACELD {
+				return s, errInvalid
+			}
+			s.SampleRate = rate
+		}
+
+		if !validAACConfig(s) {
 			return s, errInvalid
 		}
 
