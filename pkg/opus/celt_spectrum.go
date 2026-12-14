@@ -34,7 +34,7 @@ func decodeCELTSpectrum(d *rangeDecoder, f celtFrame, h celtHeader, energy, prev
 	if a.antiCollapse {
 		total -= celtBit
 	}
-	seed = decodeCELTBands(d, f, h.transient, tf, a.spread, &b, total, seed, out)
+	seed = codeCELTBands(celtBandCoder{d: d, spread: a.spread, seed: seed}, f, h.transient, tf, &b, total, out)
 
 	anti := a.antiCollapse && d.rawBits(1) != 0
 	finalizeCELTEnergy(d, f, &b, energy)
@@ -43,22 +43,22 @@ func decodeCELTSpectrum(d *rangeDecoder, f celtFrame, h celtHeader, energy, prev
 	}
 }
 
-// decodeCELTBands apportions the remaining budget across successive bands.
+// codeCELTBands apportions the remaining budget across successive bands.
 // Folding uses normalized spectra separate from the reconstructed channels.
-func decodeCELTBands(d *rangeDecoder, f celtFrame, transient bool, tf [celtBandCount]int, spread int, a *celtBitAllocation, total int, seed uint32, out *celtSpectrum) uint32 {
+func codeCELTBands(p celtBandCoder, f celtFrame, transient bool, tf [celtBandCount]int, a *celtBitAllocation, total int, out *celtSpectrum) uint32 {
 	blocks := 1
 	if transient {
 		blocks <<= f.lm
 	}
 	var norm [2][960]float32
-	p := celtBandCoder{d: d, spread: spread, seed: seed}
+	coder := celtAllocationCoder{d: p.d, e: p.e}
 	base := celtBands[f.start] << f.lm
 	balance, lowbandOffset := a.balance, 0
 	updateLowband, dual := true, a.dualStereo
 	for i := f.start; i < f.end; i++ {
 		start, end := celtBands[i]<<f.lm, celtBands[i+1]<<f.lm
 		n := end - start
-		tell := d.tellFrac()
+		tell := coder.tellFrac()
 		if i != f.start {
 			balance -= tell
 		}
@@ -86,7 +86,7 @@ func decodeCELTBands(d *rangeDecoder, f celtFrame, transient bool, tf [celtBandC
 		var low [2][]float32
 		mask := uint32(1<<blocks) - 1
 		xMask, yMask := mask, mask
-		if lowbandOffset != 0 && (spread != celtSpreadAggressive || blocks > 1 || tf[i] < 0) {
+		if lowbandOffset != 0 && (p.spread != celtSpreadAggressive || blocks > 1 || tf[i] < 0) {
 			offset := max(base, (celtBands[lowbandOffset]<<f.lm)-n)
 			low[0], low[1] = norm[0][offset:offset+n], norm[1][offset:offset+n]
 			xMask, yMask = 0, 0
