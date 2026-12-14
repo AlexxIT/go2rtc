@@ -5,6 +5,8 @@ import (
 	"math/bits"
 )
 
+var errRangeEncoderOverflow = errors.New("opus: range encoder overflow")
+
 // rangeEncoder writes range symbols from the start of a fixed-size frame
 // and raw bits from the end. The caller chooses the frame size and bit budget.
 // https://datatracker.ietf.org/doc/html/rfc6716#section-5.1
@@ -152,7 +154,7 @@ func (e *rangeEncoder) tellFrac() int {
 // The whole destination buffer is the encoded frame, including zero padding.
 func (e *rangeEncoder) finish() error {
 	if e.failed {
-		return errors.New("opus: range encoder overflow")
+		return errRangeEncoderOverflow
 	}
 
 	n := 32 - bits.Len32(e.rng)
@@ -173,7 +175,7 @@ func (e *rangeEncoder) finish() error {
 	}
 
 	if e.failed || (e.rawCount != 0 && (e.tail == 0 || e.pos == e.tail && e.rawCount > -n)) {
-		return errors.New("opus: range encoder overflow")
+		return errRangeEncoderOverflow
 	}
 
 	clear(e.data[e.pos:e.tail])

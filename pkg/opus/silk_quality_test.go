@@ -13,21 +13,7 @@ import (
 )
 
 func TestSILKSpeechQuality(t *testing.T) {
-	f, err := os.Open("testdata/silk_speech.pcm.gz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	z, err := gzip.NewReader(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer z.Close()
-	data, err := io.ReadAll(z)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := silkQualityPCM(t, data)
+	src := silkSpeechPCM(t)
 
 	// These are regression floors, not speech quality acceptance criteria.
 	// Keep a margin below the measured SNR of these two fixed inputs.
@@ -70,7 +56,7 @@ func TestSILKSpeechQuality(t *testing.T) {
 	}
 }
 
-func silkQualityPCM(t *testing.T, data []byte) []int16 {
+func silkQualityPCM(t testing.TB, data []byte) []int16 {
 	t.Helper()
 	if len(data)%2 != 0 || len(data) < 2*opus.EncoderFrameSamples {
 		t.Fatal("expected at least one complete PCM frame")
@@ -124,4 +110,42 @@ func silkQualityRoundTrip(t *testing.T, src []int16) float64 {
 	snr := 10 * math.Log10(signal/noise)
 	t.Logf("%.2f kbit/s, SNR %.2f dB, %d frames", float64(total)*8*opus.EncoderSampleRate/float64(len(src))/1000, snr, len(src)/len(dst))
 	return snr
+}
+
+func silkSpeechPCM(t testing.TB) []int16 {
+	t.Helper()
+	f, err := os.Open("testdata/silk_speech.pcm.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	data, err := io.ReadAll(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return silkQualityPCM(t, data)
+
+}
+
+func BenchmarkEncoderSpeech(b *testing.B) {
+	src := silkSpeechPCM(b)
+	var encoder opus.Encoder
+	var packet [opus.EncoderMaxPacketSize]byte
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		frame := i % (len(src) / opus.EncoderFrameSamples)
+		if frame == 0 {
+			encoder.Reset()
+		}
+		start := frame * opus.EncoderFrameSamples
+		if _, err := encoder.Encode(packet[:], src[start:start+opus.EncoderFrameSamples]); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

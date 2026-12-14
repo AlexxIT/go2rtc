@@ -81,8 +81,9 @@ func (s *silkEncoder) encodeFrame(packet []byte, src, pcm *[320]int16, analysis 
 	var symbols [4]int
 	var gains [4]int32
 	var last int
+	rms := estimateSILKResidualRMS(src, &s.synthesis, lpc)
 	for pulseRMS, attempt := 1.0, 0; attempt < 8; attempt, pulseRMS = attempt+1, pulseRMS/1.5 {
-		target := estimateSILKGains(src, &s.synthesis, lpc, pulseRMS)
+		target := silkTargetGains(rms, pulseRMS)
 		symbols, gains, last = quantizeSILKGains(target, s.gain)
 		pulses, _ := quantizeSILKExcitation(src, &s.synthesis, lpc, gains, 0, 0, 0)
 		if n := encodeSILKPacket(packet[:budget], symbols, indices, &pulses); n != 0 {

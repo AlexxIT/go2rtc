@@ -114,12 +114,21 @@ func silkPulseRate(signal int, histogram [18]int) int {
 	return best
 }
 
+// Cache the cost of each possible Q8 symbol frequency. The same
+// probabilities are used for every frame and every bitrate retry.
+var silkSymbolCosts = func() (costs [257]float64) {
+	for i := range costs {
+		costs[i] = 8 - math.Log2(float64(i))
+	}
+	return
+}()
+
 func silkSymbolCost(symbol int, table []uint8) float64 {
 	upper := 256
 	if symbol > 0 {
 		upper = int(table[symbol-1])
 	}
-	return 8 - math.Log2(float64(upper-int(table[symbol])))
+	return silkSymbolCosts[upper-int(table[symbol])]
 }
 
 func encodeSILKShell(e *rangeEncoder, pulses []int16, count, level int) {

@@ -2,16 +2,14 @@ package opus
 
 import "math"
 
-// estimateSILKGains estimates the RMS of the prediction residual in each
-// 5 ms subframe. pulseRMS is the desired positive RMS in pulse units; a
-// smaller value increases the quantization step and generally saves bits.
-// This open-loop estimate is only a starting point for bitrate control.
-func estimateSILKGains(src *[320]int16, state *silkSynthesis, lpc [16]int16, pulseRMS float64) (target [4]int32) {
+// estimateSILKResidualRMS estimates the prediction residual in Q16 for
+// each 5 ms subframe. It is independent of the quantization step.
+func estimateSILKResidualRMS(src *[320]int16, state *silkSynthesis, lpc [16]int16) (rms [4]float64) {
 	var input [16 + 320]int16
 	copy(input[:16], state.output[len(state.output)-16:])
 	copy(input[16:], src[:])
 
-	for sub := range target {
+	for sub := range rms {
 		var energy float64
 		for i := sub * 80; i < (sub+1)*80; i++ {
 			r := int64(input[16+i]) << 12
@@ -20,8 +18,16 @@ func estimateSILKGains(src *[320]int16, state *silkSynthesis, lpc [16]int16, pul
 			}
 			energy += float64(r) * float64(r)
 		}
-		gain := math.Sqrt(energy/80) * 16 / pulseRMS // Q12 -> Q16
-		target[sub] = int32(min(float64(silkGainQ16(63)), max(float64(silkGainQ16(0)), gain)))
+		rms[sub] = math.Sqrt(energy/80) * 16 // Q12 -> Q16
+	}
+	return
+}
+
+// silkTargetGains scales the residual estimate by the desired RMS in pulse
+// units. A smaller pulseRMS increases the step and generally saves bits.
+func silkTargetGains(rms [4]float64, pulseRMS float64) (target [4]int32) {
+	for i, v := range rms {
+		target[i] = int32(min(float64(silkGainQ16(63)), max(float64(silkGainQ16(0)), v/pulseRMS)))
 	}
 	return
 }
