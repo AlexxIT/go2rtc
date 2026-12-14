@@ -114,7 +114,7 @@ func decodeCELTBands(d *rangeDecoder, f celtFrame, transient bool, tf [celtBandC
 			yMask = p.codeBand(y, low[1], folded[1], budget/2, f.lm, blocks, tf[i], 1, yMask)
 		} else {
 			if f.channels == 2 {
-				xMask = p.decodeStereoBand(x, y, low[0], folded[0], budget, f.lm, blocks, tf[i], xMask|yMask, i >= a.intensity)
+				xMask = p.codeStereoBand(x, y, low[0], folded[0], budget, f.lm, blocks, tf[i], xMask|yMask, i >= a.intensity)
 			} else {
 				xMask = p.codeBand(x, low[0], folded[0], budget, f.lm, blocks, tf[i], 1, xMask|yMask)
 			}

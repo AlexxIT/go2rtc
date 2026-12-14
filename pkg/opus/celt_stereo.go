@@ -38,10 +38,10 @@ func (p *celtBandCoder) decodeStereoTheta(n, budget, lm int, intensity bool) (s 
 	return
 }
 
-// decodeStereoBand decodes coupled stereo. The folding output is the
+// codeStereoBand codes coupled stereo. The folding output is the
 // normalized mid vector, before conversion to left and right channels.
 // Independent (dual stereo) bands use two calls to decodeBand instead.
-func (p *celtBandCoder) decodeStereoBand(x, y, lowband, folded []float32, budget, lm, blocks, tf int, fill uint32, intensity bool) uint32 {
+func (p *celtBandCoder) codeStereoBand(x, y, lowband, folded []float32, budget, lm, blocks, tf int, fill uint32, intensity bool) uint32 {
 	n := len(x)
 	if n == 1 {
 		p.codeBand(x, nil, folded, budget, lm, blocks, tf, 1, fill)
@@ -49,7 +49,13 @@ func (p *celtBandCoder) decodeStereoBand(x, y, lowband, folded []float32, budget
 		return 1
 	}
 
-	s, invert := p.decodeStereoTheta(n, budget, lm, intensity)
+	var s celtTheta
+	var invert bool
+	if p.e != nil {
+		s, invert = p.encodeStereoTheta(x, y, budget, lm, intensity)
+	} else {
+		s, invert = p.decodeStereoTheta(n, budget, lm, intensity)
+	}
 	budget -= s.cost
 	p.remaining -= s.cost
 	mid, side := float32(s.mid)/32768, float32(s.side)/32768
@@ -62,13 +68,26 @@ func (p *celtBandCoder) decodeStereoBand(x, y, lowband, folded []float32, budget
 		if s.angle != 0 && s.angle != 16384 {
 			budget -= celtBit
 			p.remaining -= celtBit
-			if p.d.rawBits(1) != 0 {
-				sign = -1
-			}
 		}
 		primary, other := x, y
 		if s.angle > 8192 {
 			primary, other = y, x
+		}
+		if s.angle != 0 && s.angle != 16384 {
+			var negative bool
+			if p.e != nil {
+				negative = primary[0]*other[1]-primary[1]*other[0] < 0
+				var bit uint32
+				if negative {
+					bit = 1
+				}
+				p.e.rawBits(bit, 1)
+			} else {
+				negative = p.d.rawBits(1) != 0
+			}
+			if negative {
+				sign = -1
+			}
 		}
 		mask = p.codeBand(primary, lowband, folded, budget, lm, blocks, tf, 1, fill)
 		other[0], other[1] = -sign*primary[1], sign*primary[0]

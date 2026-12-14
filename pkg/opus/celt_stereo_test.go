@@ -117,7 +117,7 @@ func TestCELTStereoReference(t *testing.T) {
 			lowband = low[:n]
 		}
 		original := low
-		mask := p.decodeStereoBand(x[:n], y[:n], lowband, folded[:n], v.Budget, v.LM, v.Blocks, v.TF, v.Fill, v.Intensity)
+		mask := p.codeStereoBand(x[:n], y[:n], lowband, folded[:n], v.Budget, v.LM, v.Blocks, v.TF, v.Fill, v.Intensity)
 		if d.failed || mask != v.Mask || p.remaining != v.Left || d.rng != v.RNG || d.tellFrac() != v.Tell || d.rawOffset != v.Raw || p.seed != v.FinalSeed || low != original {
 			t.Fatalf("vector %d: remaining=%d/%d mask=%x/%x range=%x/%x tell=%d/%d raw=%d/%d seed=%x/%x failed=%v", i, p.remaining, v.Left, mask, v.Mask, d.rng, v.RNG, d.tellFrac(), v.Tell, d.rawOffset, v.Raw, p.seed, v.FinalSeed, d.failed)
 		}
@@ -149,7 +149,7 @@ func FuzzCELTStereoBand(f *testing.F) {
 		available := max(0, len(data)*64-d.tellFrac())
 		p := celtBandCoder{d: &d, band: i, remaining: available, spread: int(spread) % 4, seed: 1}
 		var x, y [celtMaxBandSize]float32
-		mask := p.decodeStereoBand(x[:n], y[:n], nil, nil, min(int(budget), available), lm, blocks, celtTFSelect[lm][tfIndex], (1<<blocks)-1, intensity)
+		mask := p.codeStereoBand(x[:n], y[:n], nil, nil, min(int(budget), available), lm, blocks, celtTFSelect[lm][tfIndex], (1<<blocks)-1, intensity)
 		if mask >= 1<<blocks {
 			t.Fatalf("collapse mask %x for %d blocks", mask, blocks)
 		}
