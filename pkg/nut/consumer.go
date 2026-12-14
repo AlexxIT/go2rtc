@@ -21,6 +21,9 @@ import (
 type Consumer struct {
 	core.Connection
 
+	// Metadata is written before the first frame. Set it before Start.
+	Metadata map[string]string
+
 	w io.WriteCloser
 
 	mu      sync.Mutex // serialize audio/video writes and muxer initialization
@@ -182,6 +185,13 @@ func (c *Consumer) writePacket(id uint8, codec *core.Codec, clock *inputClock, p
 		// Capture the common origin before writing headers to a blocking pipe.
 		c.origin = now
 		c.muxer, c.err = NewMuxer(c.w, c.streams)
+		if c.err == nil {
+			for name, value := range c.Metadata {
+				if c.err = c.muxer.WriteMetadata(name, value); c.err != nil {
+					break
+				}
+			}
+		}
 		if c.err != nil {
 			_ = c.w.Close()
 			c.waiter.Done(c.err)

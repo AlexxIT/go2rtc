@@ -22,7 +22,7 @@ const usage = `Usage of go2rtc:
 
   -c, --config   Path to config file or config string as YAML or JSON, support multiple
   -d, --daemon   Run in background
-  -o, --output   Write a stream (name?video&audio) as NUT to stdout
+  -o, --output   Write a stream (name?video&audio&speaker) as NUT to stdout
   -v, --version  Print version and exit
 `
 

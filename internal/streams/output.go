@@ -1,6 +1,7 @@
 package streams
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -12,21 +13,23 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/nut"
 )
 
+const outputSpeakerCodec = "PCML/16000"
+
 func Start() {
 	if app.Output == "" {
 		return
 	}
 
-	if err := output(app.Output, os.Stdout); err != nil {
+	if err := output(app.Output, os.Stdin, os.Stdout); err != nil {
 		log.Fatal().Err(err).Send()
 	}
 	os.Exit(0)
 }
 
 // output writes a named stream as NUT until the output fails or is stopped.
-func output(target string, w io.WriteCloser) error {
+func output(target string, r io.ReadCloser, w io.WriteCloser) error {
 	name, rawQuery, _ := strings.Cut(target, "?")
-	medias, err := outputMedias(rawQuery)
+	medias, speaker, err := outputMedias(rawQuery)
 	if err != nil {
 		return err
 	}
@@ -37,6 +40,10 @@ func output(target string, w io.WriteCloser) error {
 	}
 
 	cons := nut.NewConsumer(w, medias)
+	if speaker {
+		cons.Metadata = map[string]string{"speaker": outputSpeakerCodec}
+	}
+
 	if err = stream.AddConsumer(cons); err != nil {
 		_ = cons.Stop()
 		return err
@@ -44,25 +51,66 @@ func output(target string, w io.WriteCloser) error {
 	defer stream.RemoveConsumer(cons)
 
 	cons.Start()
+
+	if speaker {
+		// Do not wait for stdin before starting stdout: the parent discovers
+		// the speaker in the output header before it can send audio.
+		defer r.Close()
+		go func() {
+			if err := outputSpeaker(stream, r); err != nil && !errors.Is(err, io.EOF) {
+				log.Debug().Err(err).Msg("[streams] output speaker")
+			}
+		}()
+	}
+
 	return cons.Wait()
 }
 
-func outputMedias(rawQuery string) ([]*core.Media, error) {
+// The stdin producer is a recvonly consumer in the camera's media graph.
+// Attach it only when audio arrives, using normal backchannel negotiation
+// so reconnect can restore the track.
+type outputSpeakerConsumer struct {
+	*nut.Producer
+}
+
+func (c *outputSpeakerConsumer) AddTrack(*core.Media, *core.Codec, *core.Receiver) error {
+	return core.ErrCantGetTrack
+}
+
+func outputSpeaker(stream *Stream, r io.ReadCloser) error {
+	defer r.Close()
+
+	prod, err := nut.Open(r)
+	if err != nil {
+		return err
+	}
+
+	cons := &outputSpeakerConsumer{prod}
+	if err = stream.AddConsumer(cons); err != nil {
+		_ = cons.Stop()
+		return err
+	}
+	defer stream.RemoveConsumer(cons)
+
+	return cons.Start()
+}
+
+func outputMedias(rawQuery string) ([]*core.Media, bool, error) {
 	if rawQuery == "" {
-		return nil, nil // NUT defaults: one compatible video and audio track.
+		return nil, false, nil // NUT defaults: one compatible video and audio track.
 	}
 
 	query, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	for key, values := range query {
-		if key != core.KindVideo && key != core.KindAudio {
-			return nil, fmt.Errorf("output: unsupported filter: %s", key)
+		if key != core.KindVideo && key != core.KindAudio && key != "speaker" {
+			return nil, false, fmt.Errorf("output: unsupported filter: %s", key)
 		}
 		if len(values) != 1 {
-			return nil, fmt.Errorf("output: multiple %s tracks are not supported", key)
+			return nil, false, fmt.Errorf("output: multiple %s tracks are not supported", key)
 		}
 	}
 
@@ -71,13 +119,13 @@ func outputMedias(rawQuery string) ([]*core.Media, error) {
 		if values, ok := query[kind]; ok {
 			media := core.ParseQuery(url.Values{kind: values})[0]
 			if media.MatchAll() {
-				return nil, fmt.Errorf("output: multiple %s tracks are not supported", kind)
+				return nil, false, fmt.Errorf("output: multiple %s tracks are not supported", kind)
 			}
 			medias = append(medias, media)
 		}
 	}
 	if len(medias) == 0 {
-		return nil, fmt.Errorf("output: no media filters")
+		return nil, false, fmt.Errorf("output: no media filters")
 	}
-	return medias, nil
+	return medias, query.Has("speaker"), nil
 }
