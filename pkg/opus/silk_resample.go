@@ -24,10 +24,10 @@
 
 package opus
 
-// The SILK decoder's 16-to-48 kHz resampler (libopus silk/resampler*).
-// Seven input samples of delay align the SILK and CELT layers. The two
-// three-section allpass branches first upsample to 32 kHz; an eight-tap
-// fractional FIR then produces the three output samples per input sample.
+// The SILK decoder's 8/12/16-to-48 kHz resampler (libopus silk/resampler*).
+// Rate-specific input delay aligns the SILK and CELT layers. The two
+// three-section allpass branches first upsample the input rate; an eight-tap
+// fractional FIR then produces the 48 kHz output.
 type silkResampler48 struct {
 	delay [7]int16
 	iir   [2][3]int32
@@ -39,22 +39,37 @@ var silkUpsampleCoefficients = [2][3]int32{
 	{6854, 25769, 55542},
 }
 
-// Only phases 0, 8 and 4 of the 12-phase FIR are needed for 3:2 interpolation.
-var silkResampleCoefficients = [3][8]int32{
-	{189, -600, 617, 30567, 2996, -1375, 425, -46},
-	{-103, 896, -3487, 11950, 26341, -3350, 529, -4},
-	{-48, 758, -3956, 23973, 15143, -3957, 967, -107},
+// The second half of each FIR uses the complementary fractional phase.
+var silkResampleCoefficients = [12][4]int32{
+	{189, -600, 617, 30567},
+	{117, -159, -1070, 29704},
+	{52, 221, -2392, 28276},
+	{-4, 529, -3350, 26341},
+	{-48, 758, -3956, 23973},
+	{-80, 905, -4235, 21254},
+	{-99, 972, -4222, 18278},
+	{-107, 967, -3957, 15143},
+	{-103, 896, -3487, 11950},
+	{-91, 773, -2865, 8798},
+	{-71, 611, -2143, 5784},
+	{-46, 425, -1375, 2996},
 }
 
-// src contains a complete 10 or 20 ms frame of one interleaved channel.
 func (s *silkResampler48) process(dst, src []int16, stride int) {
+	s.processRate(dst, src, stride, 16000)
+}
+
+// src contains a complete frame of one interleaved channel.
+func (s *silkResampler48) processRate(dst, src []int16, stride, rate int) {
 	n := (len(src) + stride - 1) / stride
+	ratio := 48000 / rate
+	delay := [...]int{0, 4, 7}[rate/4000-2]
 	for i := 0; i < n; i++ {
 		var input int16
-		if i < len(s.delay) {
+		if i < delay {
 			input = s.delay[i]
 		} else {
-			input = src[(i-len(s.delay))*stride]
+			input = src[(i-delay)*stride]
 		}
 		var pair [2]int16
 		for b := range pair {
@@ -67,23 +82,23 @@ func (s *silkResampler48) process(dst, src []int16, stride int) {
 			pair[b] = int16(max(-32768, min(32767, (x+512)>>10)))
 		}
 
-		// The first two outputs use the previous eight samples; the third
-		// advances by one 32 kHz sample. The phase resets on every input.
 		var buf [10]int16
 		copy(buf[:8], s.fir[:])
 		copy(buf[8:], pair[:])
-		for phase, coefs := range silkResampleCoefficients {
-			offset := phase / 2
+		for j := 0; j < ratio; j++ {
+			offset := 2 * j / ratio
+			phase := (2 * j % ratio) * 12 / ratio
+			a, b := silkResampleCoefficients[phase], silkResampleCoefficients[11-phase]
 			var sum int32
-			for j, coef := range coefs {
-				sum += int32(buf[offset+j]) * coef
+			for k := 0; k < 4; k++ {
+				sum += int32(buf[offset+k])*a[k] + int32(buf[offset+7-k])*b[k]
 			}
-			dst[(3*i+phase)*stride] = int16(max(-32768, min(32767, (sum+16384)>>15)))
+			dst[(ratio*i+j)*stride] = int16(max(-32768, min(32767, (sum+16384)>>15)))
 		}
 		copy(s.fir[:], buf[2:])
 	}
-	for i := range s.delay {
-		s.delay[i] = src[(n-len(s.delay)+i)*stride]
+	for i := 0; i < delay; i++ {
+		s.delay[i] = src[(n-delay+i)*stride]
 	}
 }
 

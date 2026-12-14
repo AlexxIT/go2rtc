@@ -12,4 +12,19 @@ OPUS_TEST_VECTORS="$PWD/opus_newvectors" go test ./pkg/opus -run '^TestOpusConfo
 
 The test reads all 12 `.bit` streams, preserving decoder state within each stream, and compares the final range of every decoded packet. It reports the first failed packet in each stream. Missing files are errors when the environment variable is set. Without it, the external test is skipped and the regular regression tests still run.
 
-This is an entropy decoding check, not a full RFC conformance test. PCM conformance requires a fixed output sampling rate and channel count and comparison against the `.dec` reference files using libopus `opus_compare`. The current native PCM API can change its output format between packets; PLC and FEC recovery are not implemented.
+This is an entropy decoding check, not a full RFC conformance test. PCM conformance requires a fixed output sampling rate and channel count and comparison against the `.dec` reference files using libopus `opus_compare`. Use the fixed output API described below for PCM comparison. PLC and FEC recovery are not implemented.
+
+## Decoder output format
+
+`Decoder` returns native PCM (SILK at 8/12/16 kHz, CELT and Hybrid at 48 kHz), with rate and channel count reported for each packet. `NewDecoder(rate, channels)` creates a `FixedDecoder` with a constant output format:
+
+```go
+decoder, err := opus.NewDecoder(48000, 1)
+if err != nil {
+    return err
+}
+pcm := make([]int16, 48000*120/1000)
+n, err := decoder.Decode(pcm, packet)
+```
+
+Supported output rates are 8, 12, 16, 24 and 48 kHz, with one or two channels. `n` counts interleaved `int16` samples, and `Reset` retains the configuration. SILK is resampled to 48 kHz before mixing CELT transition audio. Below 48 kHz, an additional streaming low-pass filter adds 1 ms of delay. Channel conversion happens after native channel synthesis; it is not identical to the fixed-output-channel synthesis in libopus. The fixed format alone does not establish PCM conformance.

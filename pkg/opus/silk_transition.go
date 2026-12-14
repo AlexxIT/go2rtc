@@ -81,10 +81,16 @@ func silkTransitionFade(dst, next []int16, rate, channels int) {
 	}
 }
 
-func (d *Decoder) decodeSILKPacket(dst []int16, frames [][]byte, rate, ms, channels int) error {
+func (d *Decoder) decodeSILKPacket(dst []int16, frames [][]byte, rate, ms, channels int, fullRate bool) error {
 	next := *d
-	var pcm [3840]int16
+	var pcm [11520]int16
+	var native [1920]int16
 	samples := rate * ms / 1000 * channels
+	outRate := rate
+	if fullRate {
+		outRate = 48000
+	}
+	outSamples := outRate * ms / 1000 * channels
 	for i, frame := range frames {
 		r := newRangeDecoder(frame)
 		if next.mode == "celt" {
@@ -92,17 +98,23 @@ func (d *Decoder) decodeSILKPacket(dst []int16, frames [][]byte, rate, ms, chann
 			next.resampler = [2]silkResampler48{}
 		}
 		next.prepareSILKResampler(rate, channels)
-		out := pcm[i*samples : (i+1)*samples]
-		next.silk.decode(&r, out, rate, min(ms, 20)/5, max(1, ms/20), channels)
-		// Keep the WB resampler warm for a later SILK -> Hybrid transition.
-		// The samples themselves are not returned by the native-rate API.
-		if rate == 16000 {
-			var discard [5760]int16
+		out := pcm[i*outSamples : (i+1)*outSamples]
+		next.silk.decode(&r, native[:samples], rate, min(ms, 20)/5, max(1, ms/20), channels)
+		if fullRate {
 			for c := 0; c < channels; c++ {
-				next.resampler[c].process(discard[c:3*samples], out[c:], channels)
+				next.resampler[c].processRate(out[c:], native[c:samples], channels, rate)
+			}
+		} else {
+			copy(out, native[:samples])
+			// Keep the WB resampler warm for a later SILK -> Hybrid transition.
+			if rate == 16000 {
+				var discard [5760]int16
+				for c := 0; c < channels; c++ {
+					next.resampler[c].process(discard[c:3*samples], native[c:samples], channels)
+				}
 			}
 		}
-		if err := next.finishSILK(&r, out, rate, channels); err != nil {
+		if err := next.finishSILK(&r, out, rate, outRate, channels); err != nil {
 			return err
 		}
 		next.mode = "silk"
@@ -112,7 +124,7 @@ func (d *Decoder) decodeSILKPacket(dst []int16, frames [][]byte, rate, ms, chann
 	return nil
 }
 
-func (d *Decoder) finishSILK(r *rangeDecoder, dst []int16, rate, channels int) error {
+func (d *Decoder) finishSILK(r *rangeDecoder, dst []int16, rate, outRate, channels int) error {
 	data, toSILK, err := decodeSILKRedundancy(r)
 	if err != nil {
 		return err
@@ -130,9 +142,13 @@ func (d *Decoder) finishSILK(r *rangeDecoder, dst []int16, rate, channels int) e
 		if err := d.celt.decode(&silence, f, tail[:120*channels]); err != nil {
 			return err
 		}
-		var native [80]int16
-		n := rate / 400 * channels
-		silkTransitionPCM(native[:n], tail[:120*channels], rate, channels)
+		var native [240]int16
+		n := outRate / 400 * channels
+		if outRate == 48000 {
+			copy(native[:n], tail[:n])
+		} else {
+			silkTransitionPCM(native[:n], tail[:120*channels], rate, channels)
+		}
 		for i, v := range native[:n] {
 			dst[i] = int16(max(-32768, min(32767, int(dst[i])+int(v))))
 		}
@@ -153,16 +169,20 @@ func (d *Decoder) finishSILK(r *rangeDecoder, dst []int16, rate, channels int) e
 		// A lost preceding transition makes this incoming audio unusable.
 		return nil
 	}
-	var native [160]int16
-	n := rate / 200 * channels
-	silkTransitionPCM(native[:n], transition[:240*channels], rate, channels)
+	var native [480]int16
+	n := outRate / 200 * channels
+	if outRate == 48000 {
+		copy(native[:n], transition[:n])
+	} else {
+		silkTransitionPCM(native[:n], transition[:240*channels], rate, channels)
+	}
 	half := n / 2
 	if toSILK {
 		copy(dst, native[:half])
-		silkTransitionFade(native[half:n], dst[half:], rate, channels)
+		silkTransitionFade(native[half:n], dst[half:], outRate, channels)
 		copy(dst[half:n], native[half:n])
 	} else {
-		silkTransitionFade(dst[len(dst)-half:], native[half:n], rate, channels)
+		silkTransitionFade(dst[len(dst)-half:], native[half:n], outRate, channels)
 	}
 	return nil
 }

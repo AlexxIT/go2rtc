@@ -34,6 +34,10 @@ func (d *Decoder) Reset() {
 // On error n, rate and channels are zero; dst and decoder history are unchanged.
 // Entropy-coded payload corruption is not always detectable.
 func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err error) {
+	return d.decode(dst, packet, false)
+}
+
+func (d *Decoder) decode(dst []int16, packet []byte, fullRate bool) (n, rate, channels int, err error) {
 	frames, err := splitFrames(packet)
 	if err != nil {
 		return 0, 0, 0, err
@@ -49,6 +53,9 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 	f, isCELT := celtFrameFromTOC(packet[0])
 	if isCELT {
 		rate, samples = 48000, f.samples()*channels
+	}
+	if fullRate && !isCELT {
+		samples = 48 * ms * channels
 	}
 	n = samples * len(frames)
 	if len(dst) < n {
@@ -70,8 +77,11 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 		return n, rate, channels, nil
 	}
 
-	if err = d.decodeSILKPacket(dst[:n], frames, rate, ms, channels); err != nil {
+	if err = d.decodeSILKPacket(dst[:n], frames, rate, ms, channels, fullRate); err != nil {
 		return 0, 0, 0, err
+	}
+	if fullRate {
+		rate = 48000
 	}
 	return n, rate, channels, nil
 }
