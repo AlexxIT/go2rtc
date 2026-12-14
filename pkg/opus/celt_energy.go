@@ -6,17 +6,39 @@ package opus
 // The previous frame's *final* energy is the input to inter prediction.
 type celtEnergy [2][celtBandCount]int32
 
+// Keep the encoder and decoder on the same fixed-point prediction path.
+type celtCoarsePredictor struct {
+	alpha, beta int64
+	prev        [2]int64 // within-frame prediction, Q17
+}
+
+func newCELTCoarsePredictor(f celtFrame, intra bool) (p celtCoarsePredictor, model *[celtBandCount][2]uint8) {
+	p.alpha = [...]int64{29440, 26112, 21248, 16384}[f.lm]
+	p.beta = [...]int64{30147, 22282, 12124, 6554}[f.lm]
+	model = &celtEnergyModel[f.lm][0]
+	if intra {
+		p.alpha, p.beta = 0, 4915
+		model = &celtEnergyModel[f.lm][1]
+	}
+	return
+}
+
+func (p *celtCoarsePredictor) predict(c int, old int32) int64 {
+	return ((p.alpha*int64(max(old, -9<<10)) + 128) >> 8) + p.prev[c]
+}
+
+func (p *celtCoarsePredictor) update(c, delta int, prediction int64) int32 {
+	q := int64(delta) << 10
+	v := prediction + (q << 7)
+	p.prev[c] += (q << 7) - p.beta*((q+128)>>8)
+	return int32(min(max((v+64)>>7, -28<<10), 32767))
+}
+
 // decodeCELTCoarseEnergy implements RFC 6716 section 4.3.2.1. Bands are
 // decoded in frequency order, interleaving the channels within each band.
 // Fine energy and the end-of-frame history update are separate stages.
 func decodeCELTCoarseEnergy(d *rangeDecoder, f celtFrame, intra bool, energy *celtEnergy) {
-	alpha := [...]int64{29440, 26112, 21248, 16384}[f.lm]
-	beta := [...]int64{30147, 22282, 12124, 6554}[f.lm]
-	model := &celtEnergyModel[f.lm][0]
-	if intra {
-		alpha, beta = 0, 4915
-		model = &celtEnergyModel[f.lm][1]
-	}
+	p, model := newCELTCoarsePredictor(f, intra)
 
 	if f.channels == 1 {
 		for i := f.start; i < f.end; i++ {
@@ -25,7 +47,6 @@ func decodeCELTCoarseEnergy(d *rangeDecoder, f celtFrame, intra bool, energy *ce
 	}
 
 	budget := len(d.data) * 8
-	var prev [2]int64 // within-frame prediction, Q17
 	for i := f.start; i < f.end; i++ {
 		for c := 0; c < f.channels; c++ {
 			var delta int
@@ -43,13 +64,7 @@ func decodeCELTCoarseEnergy(d *rangeDecoder, f celtFrame, intra bool, energy *ce
 				delta = -1
 			}
 
-			// Match the fixed-point prediction and rounding of the reference
-			// decoder. Saturate out-of-range energies from damaged packets.
-			old := int64(max(energy[c][i], -9<<10))
-			q := int64(delta) << 10
-			v := ((alpha*old + 128) >> 8) + prev[c] + (q << 7)
-			energy[c][i] = int32(min(max((v+64)>>7, -28<<10), 32767))
-			prev[c] += (q << 7) - beta*((q+128)>>8)
+			energy[c][i] = p.update(c, delta, p.predict(c, energy[c][i]))
 		}
 	}
 }
