@@ -38,6 +38,27 @@ func TestSILKSynthesisLPC(t *testing.T) {
 	}
 }
 
+func TestSILKSynthesisSaturation(t *testing.T) {
+	// LPC uses saturating Q14 arithmetic, not the int16 PCM limits.
+	var a [16]int16
+	a[0] = 4096
+	gains := [4]int32{65536, 65536}
+	for _, v := range []int32{math.MaxInt32, math.MinInt32} {
+		var s silkSynthesis
+		var dst [80]int16
+		var excitation [80]int32
+		excitation[78], excitation[79] = v, v
+		s.synthesize(dst[:], excitation[:], 8000, gains, a, a, silkLTP{}, false)
+		want := int16(32767)
+		if v < 0 {
+			want = -32768
+		}
+		if dst[79] != want || s.lpc[15] != v {
+			t.Fatalf("saturation: PCM %d, LPC %d; want %d, %d", dst[79], s.lpc[15], want, v)
+		}
+	}
+}
+
 func TestSILKSynthesisLTP(t *testing.T) {
 	var s silkSynthesis
 	var excitation [80]int32
@@ -223,11 +244,6 @@ func FuzzSILKSynthesis(f *testing.F) {
 			s.synthesize(dst[:n], excitation[:n], rate, gains, a, b, ltp, prevLSF != nil && indices.interp < 4)
 			previous = lsf
 			prevLSF = previous[:order]
-			for _, v := range s.lpc {
-				if math.IsNaN(v) || math.IsInf(v, 0) {
-					t.Fatal("non-finite LPC state")
-				}
-			}
 		}
 	})
 }

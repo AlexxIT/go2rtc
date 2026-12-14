@@ -1,25 +1,43 @@
-package opus
+// Copyright (c) 2006-2011, Skype Limited. All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+// - Redistributions of source code must retain the above copyright notice,
+//   this list of conditions and the following disclaimer.
+// - Redistributions in binary form must reproduce the above copyright notice,
+//   this list of conditions and the following disclaimer in the documentation
+//   and/or other materials provided with the distribution.
+// - Neither the name of Internet Society, IETF or IETF Trust, nor the names
+//   of specific contributors, may be used to endorse or promote products
+//   derived from this software without specific prior written permission.
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
 
-import "math"
+package opus
 
 // silkSynthesis is the per-channel history for SILK frame reconstruction.
 // Reset it when the SILK decoder is reset or its internal rate changes.
-// The two histories differ: LTP rewhitening uses clipped output, whereas
-// LPC synthesis uses the last unclipped samples.
+// LTP rewhitening uses clipped PCM; LPC retains Q14 state normalized by
+// the previous subframe gain, without clipping it to the PCM range.
 type silkSynthesis struct {
 	output [306]int16 // max pitch lag (288) + LPC order (16) + 2
-	lpc    [16]float64
+	lpc    [16]int32
+	gain   int32
 }
 
-// synthesize reconstructs one 10 or 20 ms SILK frame at its internal rate
-// (RFC 6716, section 4.2.7.9). dst and excitation have the same length;
-// sampleRate is 8000, 12000 or 16000. A zero LTP denotes an unvoiced or
-// inactive frame. interpolated is true only when the first two subframes
-// use interpolated LPC coefficients.
-//
-// Synthesis need not be bit-exact. Work in PCM sample units rather than
-// normalizing the prediction history by the current gain. This avoids
-// rescaling the history every time the gain changes.
+// synthesize reconstructs one 10 or 20 ms SILK frame (RFC 6716, section
+// 4.2.7.9). Use the fixed-point synthesis arithmetic of libopus's
+// silk/decode_core.c: rounding differences in a floating-point synthesis
+// can accumulate significantly on strongly periodic voiced signals.
 func (s *silkSynthesis) synthesize(dst []int16, excitation []int32, sampleRate int, gains [4]int32, first, second [16]int16, ltp silkLTP, interpolated bool) {
 	n := sampleRate / 200 // samples per 5 ms subframe
 	order := 10
@@ -29,75 +47,84 @@ func (s *silkSynthesis) synthesize(dst []int16, excitation []int32, sampleRate i
 
 	const history = 306
 	var output [history + 320]int16
-	var lpc [16 + 320]float64
-	var residual [290 + 320]float64
+	var lpc [16 + 320]int32
+	var residual [290 + 320]int32 // Q15
 	copy(output[:history], s.output[:])
 	copy(lpc[:16], s.lpc[:])
 
 	for sub := 0; sub < len(dst)/n; sub++ {
 		j := sub * n
-		coeffs := first
+		a := first
 		if sub >= 2 {
-			coeffs = second
+			a = second
 		}
-		var a [16]float64
-		for k := 0; k < order; k++ {
-			a[k] = float64(coeffs[k]) / 4096
+
+		// The prediction history is normalized by the current gain. Use
+		// direct division rather than the reference's reciprocal approximation.
+		gain := gains[sub]
+		adj := int64(65536)
+		if s.gain != 0 && s.gain != gain {
+			adj = (int64(s.gain) << 16) / int64(gain)
+			for k := j; k < j+16; k++ {
+				lpc[k] = int32(int64(lpc[k]) * adj >> 16)
+			}
 		}
+		s.gain = gain
 
 		lag := ltp.lags[sub]
-		var b [5]float64
 		if lag != 0 {
-			// Rewhiten the needed history with the current LPC filter.
-			// If LPC changed halfway through the frame, use the clipped
-			// output up to that boundary, without the initial LTP scaling.
-			boundary, scale := 0, float64(ltp.scale)/16384
-			if sub >= 2 && interpolated {
-				boundary, scale = 2*n, 1
-			}
-			for i := j - lag - 2; i < j; i++ {
-				var r float64
-				if i < boundary {
-					r = float64(output[history+i])
-					for k := 0; k < order; k++ {
-						r -= a[k] * float64(output[history+i-k-1])
-					}
-					r = scale * min(32768, max(-32768, r))
-				} else {
-					r = lpc[16+i]
-					for k := 0; k < order; k++ {
-						r -= a[k] * lpc[16+i-k-1]
-					}
+			if sub == 0 || sub == 2 && interpolated {
+				// Rewhiten clipped output at LPC boundaries. Initial LTP
+				// scaling applies only at the beginning of the SILK frame.
+				inv := (int64(1) << 47) / int64(gain)
+				if sub == 0 {
+					inv = (inv * int64(ltp.scale) >> 16) << 2
 				}
-				residual[290+i] = r
-			}
-			for k, v := range ltp.coeffs[sub] {
-				b[k] = float64(v) / 128
+				for i := j - lag - 2; i < j; i++ {
+					r := int64(output[history+i]) << 12
+					for k := 0; k < order; k++ {
+						r -= int64(a[k]) * int64(output[history+i-k-1])
+					}
+					r = min(32767, max(-32768, (r+2048)>>12))
+					residual[290+i] = int32(inv * r >> 16)
+				}
+			} else if adj != 65536 {
+				// Between LPC boundaries, retain the previous residuals
+				// and adjust them for the new gain.
+				for i := j - lag - 2; i < j; i++ {
+					residual[290+i] = int32(int64(residual[290+i]) * adj >> 16)
+				}
 			}
 		}
 
-		// Excitation is Q14 in pulse units; the Q16 gain converts it
-		// to PCM units. LTP predicts the residual, LPC predicts output.
-		gain := float64(gains[sub]) / (1 << 30)
 		for i := j; i < j+n; i++ {
-			r := float64(excitation[i]) * gain
+			r := excitation[i] // Q14
 			if lag != 0 {
-				for k := range b {
-					r += b[k] * residual[290+i-lag+2-k]
+				pred := int32(2) // compensate for rounding towards -infinity
+				for k, b := range ltp.coeffs[sub] {
+					pred += int32(int64(residual[290+i-lag+2-k]) * int64(b) >> 9) // Q13
 				}
+				r += pred << 1
+				residual[290+i] = r << 1
 			}
-			residual[290+i] = r
 
-			x := r
+			pred := int32(order / 2) // compensate for rounding towards -infinity
 			for k := 0; k < order; k++ {
-				x += a[k] * lpc[16+i-k-1]
+				pred += int32(int64(lpc[16+i-k-1]) * int64(a[k]) >> 16) // Q10
 			}
+			x := silkSynthesisSaturate(int64(r) + int64(silkSynthesisSaturate(int64(pred)<<4)))
 			lpc[16+i] = x
-			dst[i] = int16(min(32767, max(-32768, math.Round(x))))
+
+			pcm := ((int64(x) * int64(gain>>6) >> 16) + 128) >> 8
+			dst[i] = int16(min(32767, max(-32768, pcm)))
 			output[history+i] = dst[i]
 		}
 	}
 
 	copy(s.output[:], output[len(dst):history+len(dst)])
 	copy(s.lpc[:], lpc[len(dst):16+len(dst)])
+}
+
+func silkSynthesisSaturate(v int64) int32 {
+	return int32(min(1<<31-1, max(-1<<31, v)))
 }

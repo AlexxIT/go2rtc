@@ -79,11 +79,6 @@ func TestSILKDecoderLibopus(t *testing.T) {
 			t.Logf("LBRR packets %d; mid-only endings %d", lbrr, midOnly)
 			t.Run("PCM", func(t *testing.T) {
 				t.Logf("signal-to-error %.1f dB", snr)
-				if v.Channels == 1 && v.MS == 60 && !(snr >= 25) {
-					// TODO: Fix accumulated synthesis error for long voiced signals.
-					// Keep the vector and check every final range above meanwhile.
-					t.Skipf("known PCM synthesis discrepancy: %.1f dB", snr)
-				}
 				if !(snr >= 25) {
 					t.Fatalf("signal-to-error too low: %.1f dB", snr)
 				}
