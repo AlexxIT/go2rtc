@@ -14,9 +14,13 @@ type celtTheta struct {
 
 // celtThetaResolution gives the number of intervals in the angle codebook.
 // A value of one means that no angle is transmitted for a mono partition.
-func celtThetaResolution(n, budget, pulseCap int) int {
+func celtThetaResolution(n, budget, pulseCap int, stereo bool) int {
 	den := 2*n - 1
 	offset := (pulseCap >> 1) - 4
+	if stereo && n == 2 {
+		den--
+		offset = (pulseCap >> 1) - 16
+	}
 	qb := min((budget+den*offset)/den, budget-pulseCap-32, 64)
 	if qb < 4 {
 		return 1
@@ -29,7 +33,7 @@ func celtThetaResolution(n, budget, pulseCap int) int {
 // decodeCELTTheta decodes a mono split. Time splits use a uniform PDF;
 // frequency splits use a symmetric triangular PDF.
 func decodeCELTTheta(d *rangeDecoder, n, budget, pulseCap, blocks int) (s celtTheta) {
-	qn := celtThetaResolution(n, budget, pulseCap)
+	qn := celtThetaResolution(n, budget, pulseCap, false)
 	before := d.tellFrac()
 	if qn > 1 {
 		var index int
@@ -55,6 +59,11 @@ func decodeCELTTheta(d *rangeDecoder, n, budget, pulseCap, blocks int) (s celtTh
 	}
 	s.cost = d.tellFrac() - before
 
+	s.setGains(n)
+	return
+}
+
+func (s *celtTheta) setGains(n int) {
 	switch s.angle {
 	case 0:
 		s.mid, s.delta = 32767, -16384
@@ -65,7 +74,6 @@ func decodeCELTTheta(d *rangeDecoder, n, budget, pulseCap, blocks int) (s celtTh
 		s.side = celtBitexactCos(16384 - s.angle)
 		s.delta = celtFracMul((n-1)<<7, celtBitexactLog2Tan(s.side, s.mid))
 	}
-	return
 }
 
 // The rounded integer approximations are required for bit-exact allocation.
