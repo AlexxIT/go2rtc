@@ -177,6 +177,7 @@ func TestDecoderErrorsAndReset(t *testing.T) {
 
 func FuzzDecoder(f *testing.F) {
 	f.Add([]byte{0})
+	f.Add([]byte{0x78, 0x91, 0x78, 0xc1, 0x8c, 0xd4})
 	f.Add([]byte{0xf8, 255, 254})
 	f.Add([]byte{0xfc, 0, 1, 2, 3, 4, 5, 6, 7})
 	f.Add([]byte{0x48, 0xff, 0xff, 0xff})

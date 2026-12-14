@@ -8,13 +8,15 @@ import (
 
 // Decoder decodes Opus packets to interleaved signed 16-bit PCM.
 // The zero value is ready to use. Use one decoder per audio stream.
-// Supports SILK and CELT. Hybrid, PLC and FEC recovery are not implemented.
-// Reset is required when switching modes or changing CELT channel count.
+// Supports SILK, CELT and Hybrid. PLC, FEC recovery and transition
+// redundancy are not implemented.
+// Reset is required when switching modes or changing CELT/Hybrid channel count.
 // Decoder is not safe for concurrent use.
 type Decoder struct {
-	silk silkDecoder
-	celt celtDecoder
-	mode string
+	silk      silkDecoder
+	celt      celtDecoder
+	resampler [2]silkResampler48
+	mode      string
 }
 
 // Reset discards the prediction history (for example, on stream restart).
@@ -24,7 +26,7 @@ func (d *Decoder) Reset() {
 
 // Decode decodes one complete Opus packet (including its TOC). It returns
 // the number of int16 samples written, native sample rate and channel count.
-// SILK uses its native sample rate; CELT always returns 48000 Hz PCM.
+// SILK uses its native sample rate; CELT and Hybrid return 48000 Hz PCM.
 // The rate and channel count can change between SILK packets. Resampling
 // and channel conversion are the responsibility of the caller.
 // dst must have room for the entire packet (at most 120 ms of audio).
@@ -38,9 +40,6 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 
 	config := packet[0] >> 3
 	mode := parseMode(config)
-	if mode == "hybrid" {
-		return 0, 0, 0, errors.New("opus: unsupported mode")
-	}
 
 	if d.mode != "" && d.mode != mode {
 		return 0, 0, 0, errors.New("opus: mode changed (reset required)")
@@ -70,7 +69,12 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 	}
 
 	if isCELT {
-		if err = d.celt.decodePacket(dst[:n], frames, f); err != nil {
+		if mode == "hybrid" {
+			err = d.decodeHybridPacket(dst[:n], frames, f)
+		} else {
+			err = d.celt.decodePacket(dst[:n], frames, f)
+		}
+		if err != nil {
 			return 0, 0, 0, err
 		}
 		d.mode = mode

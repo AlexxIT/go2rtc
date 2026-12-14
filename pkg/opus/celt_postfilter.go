@@ -51,6 +51,11 @@ type celtPostfilterState struct {
 // process filters planar MDCT output and writes interleaved 48 kHz PCM.
 // History is stored before de-emphasis and is independent of PCM clipping.
 func (s *celtPostfilterState) process(f celtFrame, h celtHeader, pcm *[2][960]float32, dst []int16) {
+	s.processMix(f, h, pcm, dst, nil)
+}
+
+// Mix SILK after CELT de-emphasis, but before final rounding and clipping.
+func (s *celtPostfilterState) processMix(f celtFrame, h celtHeader, pcm *[2][960]float32, dst, low []int16) {
 	n := f.samples()
 	next := celtPitchFilter{h.pitch, h.gain, h.tapset}
 	var work [celtPitchHistory + 960]float32
@@ -67,6 +72,9 @@ func (s *celtPostfilterState) process(f celtFrame, h celtHeader, pcm *[2][960]fl
 		for i, v := range work[celtPitchHistory : celtPitchHistory+n] {
 			v += m
 			m = .85 * v
+			if low != nil {
+				v += float32(low[i*f.channels+c])
+			}
 			dst[i*f.channels+c] = int16(max(-32768, min(32767, math.RoundToEven(float64(v)))))
 		}
 		s.memory[c] = m

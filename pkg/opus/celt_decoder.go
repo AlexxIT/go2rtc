@@ -11,6 +11,10 @@ type celtDecoder struct {
 }
 
 func (s *celtDecoder) decode(d *rangeDecoder, f celtFrame, dst []int16) error {
+	return s.decodeMix(d, f, dst, nil)
+}
+
+func (s *celtDecoder) decodeMix(d *rangeDecoder, f celtFrame, dst, low []int16) error {
 	if s.channels == 0 {
 		s.channels = f.channels
 		for c := range s.prev1 {
@@ -30,7 +34,7 @@ func (s *celtDecoder) decode(d *rangeDecoder, f celtFrame, dst []int16) error {
 
 	var pcm [2][960]float32
 	s.mdct.synthesize(f, h, &spectrum, &s.energy, &pcm)
-	s.filter.process(f, h, &pcm, dst)
+	s.filter.processMix(f, h, &pcm, dst, low)
 
 	// The two preceding non-transient energy histories are used for
 	// anti-collapse. Transients may only decrease the latest history.
