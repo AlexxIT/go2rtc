@@ -78,15 +78,20 @@ func decodeCELTPulses(d *rangeDecoder, dst []int, k int) bool {
 		// Reverse the recurrence to get U(n-1,j) for the next coefficient.
 		// Only the entries for the remaining pulses are needed.
 		if k > 0 {
-			var diagonal uint32
-			for j := 1; j <= k+1; j++ {
-				old := u[j]
-				u[j] = old - diagonal - u[j-1]
-				diagonal = old
-			}
+			celtPVQPreviousRow(&u, k)
 		}
 	}
 	return !d.failed
+}
+
+// celtPVQPreviousRow reverses the U recurrence in place.
+func celtPVQPreviousRow(u *[celtMaxPulses + 2]uint32, k int) {
+	var diagonal uint32
+	for j := 1; j <= k+1; j++ {
+		old := u[j]
+		u[j] = old - diagonal - u[j-1]
+		diagonal = old
+	}
 }
 
 // normalizeCELTPulses converts the integer pulse vector to unit energy.

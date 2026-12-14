@@ -75,6 +75,15 @@ func testCELTPVQDecode(t *testing.T, n, k int, index, total uint32) {
 		t.Fatalf("n=%d k=%d index=%d/%d: %v, L1=%d, rank=%d/%d", n, k, index, total, pulses[:n], sum, gotIndex, gotTotal)
 	}
 
+	var encoded [8]byte
+	encoder := newRangeEncoder(encoded[:])
+	if !encodeCELTPulses(&encoder, pulses[:n], k) || encoder.finish() != nil {
+		t.Fatal("encode failed")
+	}
+	if encoded != data || encoder.rng != e.rng || encoder.tellFrac() != e.tellFrac() {
+		t.Fatalf("encoded index mismatch n=%d k=%d index=%d", n, k, index)
+	}
+
 	var spectrum [celtMaxBandSize]float32
 	normalizeCELTPulses(spectrum[:n], pulses[:n])
 	var energy float64
