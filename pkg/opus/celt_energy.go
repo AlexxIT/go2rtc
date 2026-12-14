@@ -87,3 +87,40 @@ func decodeCELTLaplace(d *rangeDecoder, zero, decay uint32) int {
 	d.update(low, min(low+width, total), total)
 	return magnitude
 }
+
+// decodeCELTFineEnergy refines the coarse log energies with raw bits, before
+// decoding the PVQ vectors (RFC 6716 section 4.3.2.2).
+func decodeCELTFineEnergy(d *rangeDecoder, f celtFrame, a *celtBitAllocation, energy *celtEnergy) {
+	for i := f.start; i < f.end; i++ {
+		n := a.fine[i]
+		if n == 0 {
+			continue
+		}
+
+		for c := 0; c < f.channels; c++ {
+			q := int32(d.rawBits(n))
+			energy[c][i] += ((q<<10)+512)>>n - 512
+		}
+	}
+}
+
+// finalizeCELTEnergy uses the bits remaining after PVQ and anti-collapse.
+// Each eligible band receives at most one extra bit per channel, starting
+// with priority zero. The allocation itself is not changed.
+func finalizeCELTEnergy(d *rangeDecoder, f celtFrame, a *celtBitAllocation, energy *celtEnergy) {
+	remaining := len(d.data)*8 - d.tell()
+	for _, priority := range [...]bool{false, true} {
+		for i := f.start; i < f.end && remaining >= f.channels; i++ {
+			n := a.fine[i]
+			if n >= celtMaxFineBits || a.finePriority[i] != priority {
+				continue
+			}
+
+			for c := 0; c < f.channels; c++ {
+				q := int32(d.rawBits(1))
+				energy[c][i] += ((q << 10) - 512) >> (n + 1)
+			}
+			remaining -= f.channels
+		}
+	}
+}
