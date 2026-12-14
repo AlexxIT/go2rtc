@@ -1,6 +1,7 @@
 package h264
 
 import (
+	"bytes"
 	"fmt"
 
 	"github.com/AlexxIT/go2rtc/pkg/bits"
@@ -72,28 +73,37 @@ type SPS struct {
 	fixed_frame_rate_flag    byte
 }
 
-func (s *SPS) Width() uint16 {
-	width := 16 * (s.pic_width_in_mbs_minus_1 + 1)
-	crop := 2 * (s.frame_crop_left_offset + s.frame_crop_right_offset)
-	return uint16(width - crop)
-}
-
-func (s *SPS) Height() uint16 {
-	height := 16 * (s.pic_height_in_map_units_minus_1 + 1)
-	crop := 2 * (s.frame_crop_top_offset + s.frame_crop_bottom_offset)
-	if s.frame_mbs_only_flag == 0 {
-		height *= 2
+// Size returns the cropped frame dimensions, or zero for an invalid size.
+func (s *SPS) Size() (uint16, uint16) {
+	// Crop units depend on chroma subsampling and field coding (H.264 7.4.2.1.1).
+	x, y := uint64(1), uint64(2-s.frame_mbs_only_flag)
+	if s.separate_colour_plane_flag == 0 {
+		switch s.chroma_format_idc {
+		case 1:
+			x, y = 2, 2*y
+		case 2:
+			x = 2
+		}
 	}
-	return uint16(height - crop)
+
+	width := 16 * (uint64(s.pic_width_in_mbs_minus_1) + 1)
+	height := 16 * (uint64(s.pic_height_in_map_units_minus_1) + 1) * uint64(2-s.frame_mbs_only_flag)
+	cropX := x * (uint64(s.frame_crop_left_offset) + uint64(s.frame_crop_right_offset))
+	cropY := y * (uint64(s.frame_crop_top_offset) + uint64(s.frame_crop_bottom_offset))
+	if cropX >= width || cropY >= height || width-cropX > 65535 || height-cropY > 65535 {
+		return 0, 0
+	}
+
+	return uint16(width - cropX), uint16(height - cropY)
 }
 
 func DecodeSPS(sps []byte) *SPS {
 	// https://developer.ridgerun.com/wiki/index.php/H264_Analysis_Tools
 	// ffmpeg -i file.h264 -c copy -bsf:v trace_headers -f null -
-	r := bits.NewReader(sps)
+	r := bits.NewReader(bytes.ReplaceAll(sps, []byte{0, 0, 3}, []byte{0, 0}))
 
 	hdr := r.ReadByte()
-	if hdr&0x1F != NALUTypeSPS {
+	if hdr&0x9F != NALUTypeSPS {
 		return nil
 	}
 
@@ -102,6 +112,7 @@ func DecodeSPS(sps []byte) *SPS {
 		profile_iop:          r.ReadByte(),
 		level_idc:            r.ReadByte(),
 		seq_parameter_set_id: r.ReadUEGolomb(),
+		chroma_format_idc:    1, // default for Baseline, Main and Extended
 	}
 
 	switch s.profile_idc {
@@ -109,6 +120,9 @@ func DecodeSPS(sps []byte) *SPS {
 		n := byte(8)
 
 		s.chroma_format_idc = r.ReadUEGolomb()
+		if s.chroma_format_idc > 3 {
+			return nil
+		}
 		if s.chroma_format_idc == 3 {
 			s.separate_colour_plane_flag = r.ReadBit()
 			n = 12
@@ -146,7 +160,7 @@ func DecodeSPS(sps []byte) *SPS {
 		s.offset_for_top_to_bottom_field = r.ReadSEGolomb()
 
 		s.num_ref_frames_in_pic_order_cnt_cycle = r.ReadUEGolomb()
-		for i := uint32(0); i < s.num_ref_frames_in_pic_order_cnt_cycle; i++ {
+		for i := uint32(0); i < s.num_ref_frames_in_pic_order_cnt_cycle && !r.EOF; i++ {
 			_ = r.ReadSEGolomb() // offset_for_ref_frame[i]
 		}
 	}
@@ -268,9 +282,11 @@ func (s *SPS) PixFmt() string {
 }
 
 func (s *SPS) String() string {
+	width, height := s.Size()
+
 	return fmt.Sprintf(
 		"%s %d.%d, %s, %dx%d",
-		s.Profile(), s.level_idc/10, s.level_idc%10, s.PixFmt(), s.Width(), s.Height(),
+		s.Profile(), s.level_idc/10, s.level_idc%10, s.PixFmt(), width, height,
 	)
 }
 

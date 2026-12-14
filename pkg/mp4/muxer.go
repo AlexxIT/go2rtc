@@ -45,8 +45,7 @@ func (m *Muxer) GetInit() ([]byte, error) {
 
 			var width, height uint16
 			if s := h264.DecodeSPS(sps); s != nil {
-				width = s.Width()
-				height = s.Height()
+				width, height = s.Size()
 			} else {
 				width = 1920
 				height = 1080
@@ -71,8 +70,7 @@ func (m *Muxer) GetInit() ([]byte, error) {
 
 			var width, height uint16
 			if s := h265.DecodeSPS(sps); s != nil {
-				width = s.Width()
-				height = s.Height()
+				width, height = s.Size()
 			} else {
 				width = 1920
 				height = 1080
