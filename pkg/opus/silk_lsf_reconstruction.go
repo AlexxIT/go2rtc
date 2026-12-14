@@ -30,30 +30,39 @@ func reconstructSILKLSF(indices silkLSFIndices, wideband bool) (lsf [16]int32) {
 			weight := pred[i+int(selection>>i&1)*(order-1)]
 			residual = residual * int32(weight) >> 8
 		}
-		q := int32(indices.stage2[i]) << 10
-		if q > 0 {
-			q -= 102
-		} else if q < 0 {
-			q += 102
-		}
-		residual += q * step >> 16
+		residual += silkLSFResidual(int32(indices.stage2[i]), step)
 
-		// The inverse harmonic mean weight uses the neighboring frequencies
-		// in the first-stage vector, with 0 and 256 as virtual endpoints.
-		left, right := int32(0), int32(256)
-		if i > 0 {
-			left = int32(cb[i-1])
-		}
-		if i+1 < order {
-			right = int32(cb[i+1])
-		}
-		center := int32(cb[i])
-		weight := silkLSFWeight(center-left, right-center)
-		lsf[i] = min(32767, max(0, center<<7+(residual<<14)/weight))
+		weight := silkLSFCodebookWeight(cb, i)
+		lsf[i] = min(32767, max(0, int32(cb[i])<<7+(residual<<14)/weight))
 	}
 
 	stabilizeSILKLSF(lsf[:order], delta)
 	return
+}
+
+// silkLSFResidual dequantizes a stage-2 symbol in Q10.
+func silkLSFResidual(index, step int32) int32 {
+	q := index << 10
+	if q > 0 {
+		q -= 102
+	} else if q < 0 {
+		q += 102
+	}
+	return q * step >> 16
+}
+
+// silkLSFCodebookWeight uses neighboring Q8 frequencies, with 0 and 256
+// as virtual endpoints.
+func silkLSFCodebookWeight(cb []uint8, i int) int32 {
+	left, right := int32(0), int32(256)
+	if i > 0 {
+		left = int32(cb[i-1])
+	}
+	if i+1 < len(cb) {
+		right = int32(cb[i+1])
+	}
+	center := int32(cb[i])
+	return silkLSFWeight(center-left, right-center)
 }
 
 // silkLSFWeight computes the Q9 square root approximation from section
