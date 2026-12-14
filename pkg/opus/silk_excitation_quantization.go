@@ -30,7 +30,7 @@ func estimateSILKGains(src *[320]int16, state *silkSynthesis, lpc [16]int16, pul
 // Predict from reconstructed samples, not the original PCM, so the encoder
 // and decoder histories stay in sync. The caller commits the synthesis
 // state only once the final packet has been encoded successfully.
-func quantizeSILKExcitation(src *[320]int16, state *silkSynthesis, lpc [16]int16, gains [4]int32, seed uint32, offset int) (pulses, pcm [320]int16) {
+func quantizeSILKExcitation(src *[320]int16, state *silkSynthesis, lpc [16]int16, gains [4]int32, seed uint32, offset int, deadzone int64) (pulses, pcm [320]int16) {
 	var history [16 + 320]int32
 	copy(history[:16], state.lpc[:])
 	previous := state.gain
@@ -52,6 +52,10 @@ func quantizeSILKExcitation(src *[320]int16, state *silkSynthesis, lpc [16]int16
 				r = -r
 			}
 			p := silkNearestPulse(r, qoffset)
+			// Widen the zero region when gain alone cannot meet the bit budget.
+			if v := r - int64(qoffset); max(v, -v) < deadzone {
+				p = 0
+			}
 			v := silkPulseQ14(p, qoffset)
 			if seed>>31 != 0 {
 				v = -v

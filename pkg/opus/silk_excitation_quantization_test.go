@@ -67,7 +67,7 @@ func TestSILKQuantizeExcitation(t *testing.T) {
 		}
 		seed, offset := uint32(frame%4), frame%2
 		before := state
-		pulses, pcm := quantizeSILKExcitation(&src, &state, lpc, gains, seed, offset)
+		pulses, pcm := quantizeSILKExcitation(&src, &state, lpc, gains, seed, offset, 0)
 		if state != before {
 			t.Fatal("quantization modified state")
 		}
@@ -99,7 +99,7 @@ func TestSILKExcitationPacketRoundTrip(t *testing.T) {
 		target := estimateSILKGains(&src, &state, lpc, 0.7)
 		symbols, gains, last := quantizeSILKGains(target, prev)
 		seed := uint32(frame % 4)
-		pulses, predicted := quantizeSILKExcitation(&src, &state, lpc, gains, seed, 0)
+		pulses, predicted := quantizeSILKExcitation(&src, &state, lpc, gains, seed, 0, 0)
 
 		var packet [1276]byte
 		packet[0] = 0x48
@@ -154,7 +154,7 @@ func BenchmarkSILKQuantizeExcitation(b *testing.B) {
 	lpc := [16]int16{2048, -1024, 512}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		quantizeSILKExcitation(&src, &state, lpc, gains, 0, 0)
+		quantizeSILKExcitation(&src, &state, lpc, gains, 0, 0, 0)
 	}
 }
 
@@ -169,7 +169,7 @@ func FuzzSILKQuantizeExcitation(f *testing.F) {
 		var state silkSynthesis
 		lpc := [16]int16{2048, -1024, 512}
 		_, gains, _ := quantizeSILKGains(estimateSILKGains(&src, &state, lpc, 0.7), 0)
-		pulses, pcm := quantizeSILKExcitation(&src, &state, lpc, gains, uint32(seed%4), int(offset%2))
+		pulses, pcm := quantizeSILKExcitation(&src, &state, lpc, gains, uint32(seed%4), int(offset%2), 0)
 		var excitation [320]int32
 		reconstructSILKExcitation(excitation[:], pulses[:], silkUnvoiced, int(offset%2), uint32(seed%4))
 		var want [320]int16
