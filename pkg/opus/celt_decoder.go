@@ -60,20 +60,3 @@ func (s *celtDecoder) decodeMix(d *rangeDecoder, f celtFrame, dst, low []int16) 
 	}
 	return nil
 }
-
-// Decode into temporary state and PCM so a damaged later frame cannot
-// commit the earlier frames of the same packet.
-func (s *celtDecoder) decodePacket(dst []int16, frames [][]byte, f celtFrame) error {
-	next := *s
-	var pcm [48000 * 120 / 1000 * 2]int16
-	samples := f.samples() * f.channels
-	for i, frame := range frames {
-		d := newRangeDecoder(frame)
-		if err := next.decode(&d, f, pcm[i*samples:(i+1)*samples]); err != nil {
-			return err
-		}
-	}
-	copy(dst, pcm[:samples*len(frames)])
-	*s = next
-	return nil
-}

@@ -8,15 +8,17 @@ import (
 
 // Decoder decodes Opus packets to interleaved signed 16-bit PCM.
 // The zero value is ready to use. Use one decoder per audio stream.
-// Supports SILK, CELT and Hybrid. PLC, FEC recovery and transition
-// redundancy are not implemented.
-// Reset is required when switching modes or changing CELT/Hybrid channel count.
+// Supports SILK, CELT and Hybrid, including transitions between CELT and Hybrid.
+// PLC, FEC recovery and transitions to/from SILK-only are not implemented.
+// Reset is required when changing CELT/Hybrid channel count.
 // Decoder is not safe for concurrent use.
 type Decoder struct {
-	silk      silkDecoder
-	celt      celtDecoder
-	resampler [2]silkResampler48
-	mode      string
+	silk           silkDecoder
+	celt           celtDecoder
+	resampler      [2]silkResampler48
+	mode           string
+	prevRedundancy bool
+	finalRange     uint32
 }
 
 // Reset discards the prediction history (for example, on stream restart).
@@ -41,7 +43,7 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 	config := packet[0] >> 3
 	mode := parseMode(config)
 
-	if d.mode != "" && d.mode != mode {
+	if d.mode != "" && d.mode != mode && (d.mode == "silk" || mode == "silk") {
 		return 0, 0, 0, errors.New("opus: mode changed (reset required)")
 	}
 
@@ -69,15 +71,10 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 	}
 
 	if isCELT {
-		if mode == "hybrid" {
-			err = d.decodeHybridPacket(dst[:n], frames, f)
-		} else {
-			err = d.celt.decodePacket(dst[:n], frames, f)
-		}
+		err = d.decodeCELTPacket(dst[:n], frames, f, mode)
 		if err != nil {
 			return 0, 0, 0, err
 		}
-		d.mode = mode
 		return n, rate, channels, nil
 	}
 

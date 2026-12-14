@@ -27,7 +27,7 @@ func newRangeDecoder(data []byte) rangeDecoder {
 
 func (d *rangeDecoder) readByte() byte {
 	// Range decoding uses zero padding after the end of the frame.
-	if d.pos == len(d.data) {
+	if d.pos >= len(d.data) {
 		return 0
 	}
 	b := d.data[d.pos]

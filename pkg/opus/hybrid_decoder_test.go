@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -109,10 +108,16 @@ func TestDecoderHybridPacketAndErrors(t *testing.T) {
 }
 
 func TestDecoderHybridRedundancy(t *testing.T) {
-	// First Hybrid packet after a CELT-to-Hybrid transition in libopus 1.5.2.
-	const transition = "789178c18cd4009619fd28a14eab01f907caa39422ba7fe9e96962f13261dd147b877af35ba17ff33f0a8f07ba4853192693df0c6f746e39edb694cb87f88c17feb1ac2b97497223f7fa63a666232139eb1883c831174de1ed6473d199e6414842cd877b03937b5fa8a8f0d8a5c8b9089acc36f5a7938e598d7a29396f05eb5ef8fec5f62c4420cf183c877a608f050d34e9dd20e8fb43ee4f8f8f4236eb8334c4077b67eda8a042ca62b6ad18bcdf5ac7279ecdf1e441702a2a59e17dba229af7fa785ed985499c2ca2861f5a"
-	bad, err := hex.DecodeString(transition)
-	if err != nil {
+	// Construct a valid SILK layer followed by an impossible redundancy size.
+	var bad [60]byte
+	e := newRangeEncoder(bad[:])
+	if err := encodeSILKFrame(&e, [4]int{32, 4, 4, 4}, silkLSFIndices{interp: 4}, 0, 0, &[320]int16{}); err != nil {
+		t.Fatal(err)
+	}
+	e.encodeBit(true, 12)
+	e.encodeBit(true, 1)
+	e.encodeUint(255, 256)
+	if err := e.finish(); err != nil {
 		t.Fatal(err)
 	}
 	p, err := hex.DecodeString(hybridVectors(t)[1][0].Packet)
@@ -131,9 +136,9 @@ func TestDecoderHybridRedundancy(t *testing.T) {
 		packet = []byte{p[0] | 2, byte(252 + size%4), byte((size - 252) / 4)}
 	}
 	packet = append(packet, p[1:]...)
-	packet = append(packet, bad[1:]...)
-	if _, _, _, err := d.Decode(pcm[:], packet); err == nil || !strings.Contains(err.Error(), "transition redundancy") || d != before || pcm != previous {
-		t.Fatalf("redundant second frame: %v", err)
+	packet = append(packet, bad[:]...)
+	if _, _, _, err := d.Decode(pcm[:], packet); err == nil || err.Error() != "opus: invalid transition redundancy" || d != before || pcm != previous {
+		t.Fatalf("invalid redundancy in second frame: %v", err)
 	}
 }
 
