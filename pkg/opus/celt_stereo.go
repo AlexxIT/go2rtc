@@ -6,7 +6,7 @@ import "math"
 
 // decodeStereoTheta uses a stepped PDF for coupled bands, biased towards
 // the mid channel. Intensity stereo transmits only an optional inversion.
-func (p *celtPartitionDecoder) decodeStereoTheta(n, budget, lm int, intensity bool) (s celtTheta, invert bool) {
+func (p *celtBandCoder) decodeStereoTheta(n, budget, lm int, intensity bool) (s celtTheta, invert bool) {
 	qn := celtThetaResolution(n, budget, celtLogN[p.band]+lm*celtBit, true)
 	before := p.d.tellFrac()
 	if intensity || qn == 1 {
@@ -41,11 +41,11 @@ func (p *celtPartitionDecoder) decodeStereoTheta(n, budget, lm int, intensity bo
 // decodeStereoBand decodes coupled stereo. The folding output is the
 // normalized mid vector, before conversion to left and right channels.
 // Independent (dual stereo) bands use two calls to decodeBand instead.
-func (p *celtPartitionDecoder) decodeStereoBand(x, y, lowband, folded []float32, budget, lm, blocks, tf int, fill uint32, intensity bool) uint32 {
+func (p *celtBandCoder) decodeStereoBand(x, y, lowband, folded []float32, budget, lm, blocks, tf int, fill uint32, intensity bool) uint32 {
 	n := len(x)
 	if n == 1 {
-		p.decodeBand(x, nil, folded, budget, lm, blocks, tf, 1, fill)
-		p.decodeBand(y, nil, nil, budget, lm, blocks, tf, 1, fill)
+		p.codeBand(x, nil, folded, budget, lm, blocks, tf, 1, fill)
+		p.codeBand(y, nil, nil, budget, lm, blocks, tf, 1, fill)
 		return 1
 	}
 
@@ -70,7 +70,7 @@ func (p *celtPartitionDecoder) decodeStereoBand(x, y, lowband, folded []float32,
 		if s.angle > 8192 {
 			primary, other = y, x
 		}
-		mask = p.decodeBand(primary, lowband, folded, budget, lm, blocks, tf, 1, fill)
+		mask = p.codeBand(primary, lowband, folded, budget, lm, blocks, tf, 1, fill)
 		other[0], other[1] = -sign*primary[1], sign*primary[0]
 		for i := range x {
 			m, v := mid*x[i], side*y[i]
@@ -84,17 +84,17 @@ func (p *celtPartitionDecoder) decodeStereoBand(x, y, lowband, folded []float32,
 		sideBits := budget - midBits
 		before := p.remaining
 		if midBits >= sideBits {
-			mask = p.decodeBand(x, lowband, folded, midBits, lm, blocks, tf, 1, fill)
+			mask = p.codeBand(x, lowband, folded, midBits, lm, blocks, tf, 1, fill)
 			if spare := midBits - (before - p.remaining); spare > 24 && s.angle != 0 {
 				sideBits += spare - 24
 			}
-			mask |= p.decodeBand(y, nil, nil, sideBits, lm, blocks, tf, side, 0)
+			mask |= p.codeBand(y, nil, nil, sideBits, lm, blocks, tf, side, 0)
 		} else {
-			mask = p.decodeBand(y, nil, nil, sideBits, lm, blocks, tf, side, 0)
+			mask = p.codeBand(y, nil, nil, sideBits, lm, blocks, tf, side, 0)
 			if spare := sideBits - (before - p.remaining); spare > 24 && s.angle != 16384 {
 				midBits += spare - 24
 			}
-			mask |= p.decodeBand(x, lowband, folded, midBits, lm, blocks, tf, 1, fill)
+			mask |= p.codeBand(x, lowband, folded, midBits, lm, blocks, tf, 1, fill)
 		}
 		celtStereoMerge(x, y, mid)
 	}

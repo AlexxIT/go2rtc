@@ -18,7 +18,7 @@ func celtTestEnergy(x []float32) float64 {
 
 func TestCELTFolding(t *testing.T) {
 	var d = newRangeDecoder([]byte{0x42, 0x11})
-	p := celtPartitionDecoder{d: &d, band: 12, seed: 1}
+	p := celtBandCoder{d: &d, band: 12, seed: 1}
 	before := d
 	var dst [4]float32
 	low := []float32{1, -2, 3, -4}
@@ -142,8 +142,8 @@ func TestCELTBand(t *testing.T) {
 					}
 					original := low
 					d := newRangeDecoder([]byte{0x42, 0x12})
-					p := celtPartitionDecoder{d: &d, band: band, seed: 1}
-					mask := p.decodeBand(dst[:n], low[:n], folded[:n], 0, lm, blocks, tf, 1, (1<<blocks)-1)
+					p := celtBandCoder{d: &d, band: band, seed: 1}
+					mask := p.codeBand(dst[:n], low[:n], folded[:n], 0, lm, blocks, tf, 1, (1<<blocks)-1)
 					if mask != (1<<blocks)-1 || low != original || math.Abs(celtTestEnergy(dst[:n])-1) > 3e-6 || math.Abs(celtTestEnergy(folded[:n])-float64(n)) > 0.0005 {
 						t.Fatalf("lm=%d blocks=%d tf=%d band=%d mask=%x energy=%g", lm, blocks, tf, band, mask, celtTestEnergy(dst[:n]))
 					}
@@ -153,9 +153,9 @@ func TestCELTBand(t *testing.T) {
 	}
 	// One-bin bands use a raw sign bit, not a CWRS symbol.
 	d := newRangeDecoder([]byte{0, 1})
-	p := celtPartitionDecoder{d: &d, remaining: 8}
+	p := celtBandCoder{d: &d, remaining: 8}
 	var dst, folded [1]float32
-	if p.decodeBand(dst[:], nil, folded[:], 8, 0, 1, 0, 1, 1) != 1 || dst[0] != -1 || folded != dst || p.remaining != 0 {
+	if p.codeBand(dst[:], nil, folded[:], 8, 0, 1, 0, 1, 1) != 1 || dst[0] != -1 || folded != dst || p.remaining != 0 {
 		t.Fatal("single coefficient sign")
 	}
 }
@@ -175,7 +175,7 @@ func FuzzCELTBand(f *testing.F) {
 		tf := celtTFSelect[lm][flags&7]
 		d := newRangeDecoder(data)
 		available := max(0, len(data)*64-d.tellFrac())
-		p := celtPartitionDecoder{d: &d, band: i, remaining: available, spread: int(flags>>3) & 3, seed: seed}
+		p := celtBandCoder{d: &d, band: i, remaining: available, spread: int(flags>>3) & 3, seed: seed}
 		var dst, low [celtMaxBandSize]float32
 		var lowband []float32
 		if folded {
@@ -184,7 +184,7 @@ func FuzzCELTBand(f *testing.F) {
 				lowband[j] = float32(j%7 - 3)
 			}
 		}
-		mask := p.decodeBand(dst[:n], lowband, nil, min(int(budget), available), lm, blocks, tf, 1, seed&((1<<blocks)-1))
+		mask := p.codeBand(dst[:n], lowband, nil, min(int(budget), available), lm, blocks, tf, 1, seed&((1<<blocks)-1))
 		if mask >= 1<<blocks || math.IsNaN(celtTestEnergy(dst[:n])) || celtTestEnergy(dst[:n]) > 1.002 {
 			t.Fatalf("mask=%x energy=%g", mask, celtTestEnergy(dst[:n]))
 		}
@@ -213,7 +213,7 @@ func TestCELTBandReference(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := newRangeDecoder(payload)
-		p := celtPartitionDecoder{d: &d, band: v.Band, remaining: v.Remaining, spread: v.Spread, seed: v.Seed}
+		p := celtBandCoder{d: &d, band: v.Band, remaining: v.Remaining, spread: v.Spread, seed: v.Seed}
 		n := len(v.Spectrum)
 		var dst, low [celtMaxBandSize]float32
 		var lowband []float32
@@ -223,7 +223,7 @@ func TestCELTBandReference(t *testing.T) {
 				lowband[j] = float32(j%7 - 3)
 			}
 		}
-		mask := p.decodeBand(dst[:n], lowband, nil, v.Budget, v.LM, v.Blocks, v.TF, 1, v.Fill)
+		mask := p.codeBand(dst[:n], lowband, nil, v.Budget, v.LM, v.Blocks, v.TF, 1, v.Fill)
 		if d.failed || mask != v.Mask || p.remaining != v.Left || p.seed != v.FinalSeed || d.rng != v.RNG || d.tellFrac() != v.Tell || d.rawOffset != v.Raw {
 			t.Fatalf("vector %d: mask=%x/%x left=%d/%d seed=%x/%x rng=%x/%x tell=%d/%d raw=%d/%d failed=%v", i, mask, v.Mask, p.remaining, v.Left, p.seed, v.FinalSeed, d.rng, v.RNG, d.tellFrac(), v.Tell, d.rawOffset, v.Raw, d.failed)
 		}

@@ -4,7 +4,7 @@ import "math"
 
 // See celt_energy_tables.go for the libopus copyright and license notice.
 
-func (p *celtPartitionDecoder) fold(dst, lowband []float32, blocks int, gain float32, fill uint32) uint32 {
+func (p *celtBandCoder) fold(dst, lowband []float32, blocks int, gain float32, fill uint32) uint32 {
 	fill &= (1 << blocks) - 1
 	if fill == 0 {
 		clear(dst)
@@ -46,6 +46,10 @@ func celtNormalizeBand(x []float32, gain float32) {
 // Each time block is rotated independently; the collapse mask is computed
 // from the original pulses, not the rotated coefficients.
 func celtSpreadVector(x []float32, blocks, k, spread int) {
+	celtRotateSpectrum(x, blocks, k, spread, false)
+}
+
+func celtRotateSpectrum(x []float32, blocks, k, spread int, forward bool) {
 	n := len(x)
 	if spread == celtSpreadNone || 2*k >= n {
 		return
@@ -64,10 +68,17 @@ func celtSpreadVector(x []float32, blocks, k, spread int) {
 	}
 	for start := 0; start < n; start += width {
 		v := x[start : start+width]
-		if stride != 0 {
-			celtRotate(v, stride, float32(sin), float32(cos))
+		if forward {
+			celtRotate(v, 1, float32(cos), -float32(sin))
+			if stride != 0 {
+				celtRotate(v, stride, float32(sin), -float32(cos))
+			}
+		} else {
+			if stride != 0 {
+				celtRotate(v, stride, float32(sin), float32(cos))
+			}
+			celtRotate(v, 1, float32(cos), float32(sin))
 		}
-		celtRotate(v, 1, float32(cos), float32(sin))
 	}
 }
 
@@ -120,18 +131,29 @@ func celtInterleave(x []float32, width, blocks int, long, inverse bool) {
 	copy(x, tmp[:len(x)])
 }
 
-// decodeBand handles the time-frequency changes around a mono partition.
+// codeBand handles the time-frequency changes around a mono partition.
 // lowband is in frequency order and is never modified. The optional folded
 // output is scaled by sqrt(N) for reuse by a later band.
-func (p *celtPartitionDecoder) decodeBand(dst, lowband, folded []float32, budget, lm, blocks, tf int, gain float32, fill uint32) uint32 {
+func (p *celtBandCoder) codeBand(dst, lowband, folded []float32, budget, lm, blocks, tf int, gain float32, fill uint32) uint32 {
 	n := len(dst)
 	if n == 1 {
-		dst[0] = 1
+		negative := false
 		if p.remaining >= celtBit {
-			if p.d.rawBits(1) != 0 {
-				dst[0] = -1
+			if p.e != nil {
+				negative = dst[0] < 0
+				var sign uint32
+				if negative {
+					sign = 1
+				}
+				p.e.rawBits(sign, 1)
+			} else {
+				negative = p.d.rawBits(1) != 0
 			}
 			p.remaining -= celtBit
+		}
+		dst[0] = 1
+		if negative {
+			dst[0] = -1
 		}
 		if folded != nil {
 			folded[0] = dst[0]
@@ -148,6 +170,9 @@ func (p *celtPartitionDecoder) decodeBand(dst, lowband, folded []float32, budget
 		lowband = scratch[:n]
 	}
 	for k := 0; k < recombine; k++ {
+		if p.e != nil {
+			celtHaar(dst, n>>k, 1<<k)
+		}
 		if lowband != nil {
 			celtHaar(lowband, n>>k, 1<<k)
 		}
@@ -164,6 +189,9 @@ func (p *celtPartitionDecoder) decodeBand(dst, lowband, folded []float32, budget
 
 	divide := 0
 	for width&1 == 0 && tf < 0 {
+		if p.e != nil {
+			celtHaar(dst, width, blocks)
+		}
 		if lowband != nil {
 			celtHaar(lowband, width, blocks)
 		}
@@ -173,10 +201,15 @@ func (p *celtPartitionDecoder) decodeBand(dst, lowband, folded []float32, budget
 		divide++
 		tf++
 	}
-	if blocks > 1 && lowband != nil {
-		celtInterleave(lowband, width>>recombine, blocks<<recombine, long, false)
+	if blocks > 1 {
+		if p.e != nil {
+			celtInterleave(dst, width>>recombine, blocks<<recombine, long, false)
+		}
+		if lowband != nil {
+			celtInterleave(lowband, width>>recombine, blocks<<recombine, long, false)
+		}
 	}
-	mask := p.decode(dst, budget, lm, blocks, gain, lowband, fill)
+	mask := p.codePartition(dst, budget, lm, blocks, gain, lowband, fill)
 	if blocks > 1 {
 		celtInterleave(dst, width>>recombine, blocks<<recombine, long, true)
 	}

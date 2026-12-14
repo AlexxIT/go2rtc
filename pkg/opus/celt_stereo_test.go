@@ -37,7 +37,7 @@ func TestCELTStereoTheta(t *testing.T) {
 				t.Fatal(err)
 			}
 			d := newRangeDecoder(data[:])
-			p := celtPartitionDecoder{d: &d, remaining: 1000}
+			p := celtBandCoder{d: &d, remaining: 1000}
 			s, invert := p.decodeStereoTheta(n, 1000, 0, false)
 			if invert || s.angle != i*64 || d.rng != e.rng || s.cost != e.tellFrac()-8 {
 				t.Fatalf("n=%d index=%d: %+v invert=%v", n, i, s, invert)
@@ -57,7 +57,7 @@ func TestCELTIntensityStereo(t *testing.T) {
 					t.Fatal(err)
 				}
 				d := newRangeDecoder(data[:])
-				p := celtPartitionDecoder{d: &d, remaining: remaining}
+				p := celtBandCoder{d: &d, remaining: remaining}
 				s, inv := p.decodeStereoTheta(4, budget, 0, true)
 				read := remaining > 16 && budget > 16
 				if inv != (read && invert) || s.angle != 0 || s.mid != 32767 || s.side != 0 || (s.cost > 0) != read {
@@ -106,7 +106,7 @@ func TestCELTStereoReference(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := newRangeDecoder(payload)
-		p := celtPartitionDecoder{d: &d, band: v.Band, remaining: v.Remaining, spread: v.Spread, seed: v.Seed}
+		p := celtBandCoder{d: &d, band: v.Band, remaining: v.Remaining, spread: v.Spread, seed: v.Seed}
 		n := (celtBands[v.Band+1] - celtBands[v.Band]) << v.LM
 		var x, y, folded, low [celtMaxBandSize]float32
 		var lowband []float32
@@ -147,7 +147,7 @@ func FuzzCELTStereoBand(f *testing.F) {
 		}
 		d := newRangeDecoder(data)
 		available := max(0, len(data)*64-d.tellFrac())
-		p := celtPartitionDecoder{d: &d, band: i, remaining: available, spread: int(spread) % 4, seed: 1}
+		p := celtBandCoder{d: &d, band: i, remaining: available, spread: int(spread) % 4, seed: 1}
 		var x, y [celtMaxBandSize]float32
 		mask := p.decodeStereoBand(x[:n], y[:n], nil, nil, min(int(budget), available), lm, blocks, celtTFSelect[lm][tfIndex], (1<<blocks)-1, intensity)
 		if mask >= 1<<blocks {

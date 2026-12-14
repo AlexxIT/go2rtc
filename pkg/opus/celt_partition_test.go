@@ -82,10 +82,10 @@ func TestCELTPartitionReference(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := newRangeDecoder(payload)
-		p := celtPartitionDecoder{d: &d, band: v.Band, remaining: v.Remaining}
+		p := celtBandCoder{d: &d, band: v.Band, remaining: v.Remaining}
 		var dst [celtMaxBandSize]float32
 		n := (celtBands[v.Band+1] - celtBands[v.Band]) << v.LM
-		mask := p.decode(dst[:n], v.Budget, v.LM, v.Blocks, 1, nil, 0)
+		mask := p.codePartition(dst[:n], v.Budget, v.LM, v.Blocks, 1, nil, 0)
 		if d.failed || mask != v.Mask || p.remaining != v.Left || d.rng != v.RNG || d.tellFrac() != v.Tell || d.rawOffset != v.Raw {
 			t.Fatalf("vector %d: remaining=%d/%d mask=%x/%x range=%x/%x tell=%d/%d raw=%d/%d failed=%v", i, p.remaining, v.Left, mask, v.Mask, d.rng, v.RNG, d.tellFrac(), v.Tell, d.rawOffset, v.Raw, d.failed)
 		}
@@ -115,9 +115,9 @@ func FuzzCELTPartition(f *testing.F) {
 		}
 		d := newRangeDecoder(data)
 		available := max(0, len(data)*64-d.tellFrac())
-		p := celtPartitionDecoder{d: &d, band: i, remaining: available}
+		p := celtBandCoder{d: &d, band: i, remaining: available}
 		var dst [celtMaxBandSize]float32
-		mask := p.decode(dst[:n], min(int(budget), available), lm, blocks, 1, nil, 0)
+		mask := p.codePartition(dst[:n], min(int(budget), available), lm, blocks, 1, nil, 0)
 		if mask >= 1<<blocks {
 			t.Fatalf("collapse mask %x for %d blocks", mask, blocks)
 		}

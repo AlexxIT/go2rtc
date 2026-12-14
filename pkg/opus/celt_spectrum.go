@@ -51,7 +51,7 @@ func decodeCELTBands(d *rangeDecoder, f celtFrame, transient bool, tf [celtBandC
 		blocks <<= f.lm
 	}
 	var norm [2][960]float32
-	p := celtPartitionDecoder{d: d, spread: spread, seed: seed}
+	p := celtBandCoder{d: d, spread: spread, seed: seed}
 	base := celtBands[f.start] << f.lm
 	balance, lowbandOffset := a.balance, 0
 	updateLowband, dual := true, a.dualStereo
@@ -110,13 +110,13 @@ func decodeCELTBands(d *rangeDecoder, f celtFrame, transient bool, tf [celtBandC
 			folded[0], folded[1] = norm[0][start:end], norm[1][start:end]
 		}
 		if dual {
-			xMask = p.decodeBand(x, low[0], folded[0], budget/2, f.lm, blocks, tf[i], 1, xMask)
-			yMask = p.decodeBand(y, low[1], folded[1], budget/2, f.lm, blocks, tf[i], 1, yMask)
+			xMask = p.codeBand(x, low[0], folded[0], budget/2, f.lm, blocks, tf[i], 1, xMask)
+			yMask = p.codeBand(y, low[1], folded[1], budget/2, f.lm, blocks, tf[i], 1, yMask)
 		} else {
 			if f.channels == 2 {
 				xMask = p.decodeStereoBand(x, y, low[0], folded[0], budget, f.lm, blocks, tf[i], xMask|yMask, i >= a.intensity)
 			} else {
-				xMask = p.decodeBand(x, low[0], folded[0], budget, f.lm, blocks, tf[i], 1, xMask|yMask)
+				xMask = p.codeBand(x, low[0], folded[0], budget, f.lm, blocks, tf[i], 1, xMask|yMask)
 			}
 			yMask = xMask
 		}

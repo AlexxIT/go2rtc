@@ -93,19 +93,20 @@ func celtBitexactLog2Tan(sin, cos int) int {
 	return (ls-lc)*2048 + celtFracMul(sin, celtFracMul(sin, -2597)+7932) - celtFracMul(cos, celtFracMul(cos, -2597)+7932)
 }
 
-// celtPartitionDecoder tracks the shared frame budget during recursive
-// mono PVQ decoding. The seed is shared across bands and channels.
-type celtPartitionDecoder struct {
+// celtBandCoder shares partition allocation and reconstruction between the
+// encoder and decoder. Exactly one range coder is set.
+type celtBandCoder struct {
 	d         *rangeDecoder
+	e         *rangeEncoder
 	band      int
 	remaining int
 	spread    int
 	seed      uint32
 }
 
-// decode returns the collapse mask in time-block order. lowband, when
+// codePartition returns the collapse mask in time-block order. lowband, when
 // present, is in the same order as dst.
-func (p *celtPartitionDecoder) decode(dst []float32, budget, lm, blocks int, gain float32, lowband []float32, fill uint32) uint32 {
+func (p *celtBandCoder) codePartition(dst []float32, budget, lm, blocks int, gain float32, lowband []float32, fill uint32) uint32 {
 	n := len(dst)
 	if !celtShouldSplit(n, lm, budget) {
 		k, cost := celtSelectPulses(n, budget, p.remaining)
@@ -115,7 +116,15 @@ func (p *celtPartitionDecoder) decode(dst []float32, budget, lm, blocks int, gai
 		}
 
 		var pulses [celtMaxBandSize]int
-		if !decodeCELTPulses(p.d, pulses[:n], k) {
+		if p.e != nil {
+			celtRotateSpectrum(dst, blocks, k, p.spread, true)
+			searchCELTPulses(pulses[:n], dst, k)
+			if !encodeCELTPulses(p.e, pulses[:n], k) {
+				p.e.failed = true
+				clear(dst)
+				return 0
+			}
+		} else if !decodeCELTPulses(p.d, pulses[:n], k) {
 			p.d.failed = true
 			clear(dst)
 			return 0
@@ -139,7 +148,13 @@ func (p *celtPartitionDecoder) decode(dst []float32, budget, lm, blocks int, gai
 		fill = (fill & 1) | (fill << 1)
 	}
 	blocks = (blocks + 1) / 2
-	s := decodeCELTTheta(p.d, n, budget, celtLogN[p.band]+lm*8, originalBlocks)
+	pulseCap := celtLogN[p.band] + lm*celtBit
+	var s celtTheta
+	if p.e != nil {
+		s = encodeCELTTheta(p.e, dst[:n], dst[n:], budget, pulseCap, originalBlocks)
+	} else {
+		s = decodeCELTTheta(p.d, n, budget, pulseCap, originalBlocks)
+	}
 	budget -= s.cost
 	p.remaining -= s.cost
 	blockMask := uint32(1<<blocks) - 1
@@ -167,23 +182,23 @@ func (p *celtPartitionDecoder) decode(dst []float32, budget, lm, blocks int, gai
 	midGain := gain * float32(s.mid) / 32768
 	sideGain := gain * float32(s.side) / 32768
 
-	// Decode the larger allocation first, then transfer unused bits to
+	// Code the larger allocation first, then transfer unused bits to
 	// the other half, retaining a three-bit safety margin.
 	before := p.remaining
 	if midBits >= sideBits {
-		mid := p.decode(dst[:n], midBits, lm, blocks, midGain, lowMid, fill)
+		mid := p.codePartition(dst[:n], midBits, lm, blocks, midGain, lowMid, fill)
 		spare := midBits - (before - p.remaining)
 		if spare > 24 && s.angle != 0 {
 			sideBits += spare - 24
 		}
-		side := p.decode(dst[n:], sideBits, lm, blocks, sideGain, lowSide, fill>>blocks)
+		side := p.codePartition(dst[n:], sideBits, lm, blocks, sideGain, lowSide, fill>>blocks)
 		return mid | side<<(originalBlocks/2)
 	}
-	side := p.decode(dst[n:], sideBits, lm, blocks, sideGain, lowSide, fill>>blocks)
+	side := p.codePartition(dst[n:], sideBits, lm, blocks, sideGain, lowSide, fill>>blocks)
 	spare := sideBits - (before - p.remaining)
 	if spare > 24 && s.angle != 16384 {
 		midBits += spare - 24
 	}
-	mid := p.decode(dst[:n], midBits, lm, blocks, midGain, lowMid, fill)
+	mid := p.codePartition(dst[:n], midBits, lm, blocks, midGain, lowMid, fill)
 	return mid | side<<(originalBlocks/2)
 }
