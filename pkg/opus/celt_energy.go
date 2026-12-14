@@ -1,0 +1,89 @@
+package opus
+
+// See celt_energy_tables.go for the libopus copyright and license notice.
+
+// CELT energies are base-2 logarithms relative to the per-band mean, in Q10.
+// The previous frame's *final* energy is the input to inter prediction.
+type celtEnergy [2][celtBandCount]int32
+
+// decodeCELTCoarseEnergy implements RFC 6716 section 4.3.2.1. Bands are
+// decoded in frequency order, interleaving the channels within each band.
+// Fine energy and the end-of-frame history update are separate stages.
+func decodeCELTCoarseEnergy(d *rangeDecoder, f celtFrame, intra bool, energy *celtEnergy) {
+	alpha := [...]int64{29440, 26112, 21248, 16384}[f.lm]
+	beta := [...]int64{30147, 22282, 12124, 6554}[f.lm]
+	model := &celtEnergyModel[f.lm][0]
+	if intra {
+		alpha, beta = 0, 4915
+		model = &celtEnergyModel[f.lm][1]
+	}
+
+	if f.channels == 1 {
+		for i := f.start; i < f.end; i++ {
+			energy[0][i] = max(energy[0][i], energy[1][i])
+		}
+	}
+
+	budget := len(d.data) * 8
+	var prev [2]int64 // within-frame prediction, Q17
+	for i := f.start; i < f.end; i++ {
+		for c := 0; c < f.channels; c++ {
+			var delta int
+			switch remaining := budget - d.tell(); {
+			case remaining >= 15:
+				delta = decodeCELTLaplace(d, uint32(model[i][0])<<7, uint32(model[i][1])<<6)
+			case remaining >= 2:
+				s := d.decodeICDF([]uint8{2, 1, 0}, 2)
+				delta = (s >> 1) ^ -(s & 1)
+			case remaining == 1:
+				if d.decodeBit(1) {
+					delta = -1
+				}
+			default:
+				delta = -1
+			}
+
+			// Match the fixed-point prediction and rounding of the reference
+			// decoder. Saturate out-of-range energies from damaged packets.
+			old := int64(max(energy[c][i], -9<<10))
+			q := int64(delta) << 10
+			v := ((alpha*old + 128) >> 8) + prev[c] + (q << 7)
+			energy[c][i] = int32(min(max((v+64)>>7, -28<<10), 32767))
+			prev[c] += (q << 7) - beta*((q+128)>>8)
+		}
+	}
+}
+
+// decodeCELTLaplace decodes a signed energy delta from the CELT probability
+// model (Q15). Every tail symbol has at least one unit of probability.
+func decodeCELTLaplace(d *rangeDecoder, zero, decay uint32) int {
+	const total = 32768
+	symbol := d.decode(total)
+	if symbol < zero {
+		d.update(0, zero, total)
+		return 0
+	}
+
+	low := zero
+	width := ((total - 32 - zero) * (16384 - decay) >> 15) + 1
+	magnitude := 1
+	for width > 1 && symbol >= low+2*width {
+		low += 2 * width
+		width = ((2*width - 2) * decay >> 15) + 1
+		magnitude++
+	}
+	if width == 1 {
+		extra := (symbol - low) / 2
+		magnitude += int(extra)
+		low += 2 * extra
+	}
+
+	// Negative values occupy the first half of each magnitude interval.
+	if symbol < low+width {
+		magnitude = -magnitude
+	} else {
+		low += width
+	}
+	d.update(low, min(low+width, total), total)
+	return magnitude
+}
