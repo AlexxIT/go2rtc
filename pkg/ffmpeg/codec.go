@@ -45,11 +45,6 @@ func CodecInfo(c *core.Codec) map[string]any {
 		if profile := aacProfile(c); profile != "" {
 			info["profile"] = profile
 		}
-	case "pcm_alaw", "pcm_mulaw", "pcm_s16be", "pcm_s16le", "adpcm_g722":
-		// A concrete PCM/G.711/G.722 track with zero channels means mono.
-		if rate != 0 && channels == 0 {
-			channels = 1
-		}
 	case "mp3":
 		if c.ClockRate == 90000 {
 			rate = 0 // MPA's RTP clock is not the audio sample rate.
@@ -60,6 +55,11 @@ func CodecInfo(c *core.Codec) map[string]any {
 		if rate != 0 {
 			// FFprobe reports the sample rate as a JSON string.
 			info["sample_rate"] = strconv.Itoa(int(rate))
+
+			// A concrete audio track with zero channels defaults to mono.
+			if channels == 0 {
+				channels = 1
+			}
 		}
 		if channels != 0 {
 			info["channels"] = channels
