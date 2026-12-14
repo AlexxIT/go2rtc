@@ -86,23 +86,24 @@ func celtBitexactLog2Tan(sin, cos int) int {
 }
 
 // celtPartitionDecoder tracks the shared frame budget during recursive
-// mono PVQ decoding. Band folding and spreading are handled separately.
+// mono PVQ decoding. The seed is shared across bands and channels.
 type celtPartitionDecoder struct {
 	d         *rangeDecoder
 	band      int
 	remaining int
+	spread    int
+	seed      uint32
 }
 
-// decode returns the collapse mask in time-block order. Empty codebooks
-// currently produce zero vectors; a subsequent stage will add folding.
-func (p *celtPartitionDecoder) decode(dst []float32, budget, lm, blocks int, gain float32) uint32 {
+// decode returns the collapse mask in time-block order. lowband, when
+// present, is in the same order as dst.
+func (p *celtPartitionDecoder) decode(dst []float32, budget, lm, blocks int, gain float32, lowband []float32, fill uint32) uint32 {
 	n := len(dst)
 	if !celtShouldSplit(n, lm, budget) {
 		k, cost := celtSelectPulses(n, budget, p.remaining)
 		p.remaining -= cost
 		if k == 0 {
-			clear(dst)
-			return 0
+			return p.fold(dst, lowband, blocks, gain, fill)
 		}
 
 		var pulses [celtMaxBandSize]int
@@ -119,16 +120,30 @@ func (p *celtPartitionDecoder) decode(dst []float32, budget, lm, blocks int, gai
 				mask |= 1 << (i / (n / blocks))
 			}
 		}
+		celtSpreadVector(dst, blocks, k, p.spread)
 		return mask
 	}
 
 	n /= 2
 	lm--
 	originalBlocks := blocks
+	if blocks == 1 {
+		fill = (fill & 1) | (fill << 1)
+	}
 	blocks = (blocks + 1) / 2
 	s := decodeCELTTheta(p.d, n, budget, celtLogN[p.band]+lm*8, originalBlocks)
 	budget -= s.cost
 	p.remaining -= s.cost
+	blockMask := uint32(1<<blocks) - 1
+	if s.angle == 0 {
+		fill &= blockMask
+	} else if s.angle == 16384 {
+		fill &= blockMask << blocks
+	}
+	var lowMid, lowSide []float32
+	if lowband != nil {
+		lowMid, lowSide = lowband[:n], lowband[n:]
+	}
 
 	// Transient splits favour low-energy time blocks to reduce pre-echo.
 	delta := s.delta
@@ -148,19 +163,19 @@ func (p *celtPartitionDecoder) decode(dst []float32, budget, lm, blocks int, gai
 	// the other half, retaining a three-bit safety margin.
 	before := p.remaining
 	if midBits >= sideBits {
-		mid := p.decode(dst[:n], midBits, lm, blocks, midGain)
+		mid := p.decode(dst[:n], midBits, lm, blocks, midGain, lowMid, fill)
 		spare := midBits - (before - p.remaining)
 		if spare > 24 && s.angle != 0 {
 			sideBits += spare - 24
 		}
-		side := p.decode(dst[n:], sideBits, lm, blocks, sideGain)
+		side := p.decode(dst[n:], sideBits, lm, blocks, sideGain, lowSide, fill>>blocks)
 		return mid | side<<(originalBlocks/2)
 	}
-	side := p.decode(dst[n:], sideBits, lm, blocks, sideGain)
+	side := p.decode(dst[n:], sideBits, lm, blocks, sideGain, lowSide, fill>>blocks)
 	spare := sideBits - (before - p.remaining)
 	if spare > 24 && s.angle != 16384 {
 		midBits += spare - 24
 	}
-	mid := p.decode(dst[:n], midBits, lm, blocks, midGain)
+	mid := p.decode(dst[:n], midBits, lm, blocks, midGain, lowMid, fill)
 	return mid | side<<(originalBlocks/2)
 }
