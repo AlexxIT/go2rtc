@@ -152,7 +152,7 @@ func TestDecoderErrorsAndReset(t *testing.T) {
 		{"empty", nil, len(dst), false},
 		{"framing", []byte{3}, len(dst), false},
 		{"hybrid", []byte{12 << 3, 0, 0}, len(dst), false},
-		{"celt", []byte{31 << 3, 0, 0}, len(dst), false},
+		{"mode change", []byte{31 << 3, 0, 0}, len(dst), false},
 		{"missing", p[:1], len(dst), false},
 		{"dtx", p[:2], len(dst), false},
 		{"truncated VBR", []byte{p[0] | 2, 252}, len(dst), false},
@@ -177,6 +177,8 @@ func TestDecoderErrorsAndReset(t *testing.T) {
 
 func FuzzDecoder(f *testing.F) {
 	f.Add([]byte{0})
+	f.Add([]byte{0xf8, 255, 254})
+	f.Add([]byte{0xfc, 0, 1, 2, 3, 4, 5, 6, 7})
 	f.Add([]byte{0x48, 0xff, 0xff, 0xff})
 	f.Add([]byte{0x4b, 0x42, 0x02, 0, 0, 0, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, packet []byte) {
@@ -184,12 +186,12 @@ func FuzzDecoder(f *testing.F) {
 			return
 		}
 		var d Decoder
-		var dst [3840]int16
+		var dst [11520]int16
 		for i := 0; i < 2; i++ {
-			before := d
+			before, pcm := d, dst
 			n, rate, ch, err := d.Decode(dst[:], packet)
 			if err != nil {
-				if d != before || n != 0 || rate != 0 || ch != 0 {
+				if d != before || dst != pcm || n != 0 || rate != 0 || ch != 0 {
 					t.Fatal("state changed on error")
 				}
 			} else if n <= 0 || n > len(dst) || n > rate*ch*120/1000 {

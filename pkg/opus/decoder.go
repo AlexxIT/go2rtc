@@ -8,10 +8,13 @@ import (
 
 // Decoder decodes Opus packets to interleaved signed 16-bit PCM.
 // The zero value is ready to use. Use one decoder per audio stream.
-// Currently only SILK is supported; PLC, FEC recovery and mode transitions
-// are not implemented. Decoder is not safe for concurrent use.
+// Supports SILK and CELT. Hybrid, PLC and FEC recovery are not implemented.
+// Reset is required when switching modes or changing CELT channel count.
+// Decoder is not safe for concurrent use.
 type Decoder struct {
 	silk silkDecoder
+	celt celtDecoder
+	mode string
 }
 
 // Reset discards the prediction history (for example, on stream restart).
@@ -21,7 +24,8 @@ func (d *Decoder) Reset() {
 
 // Decode decodes one complete Opus packet (including its TOC). It returns
 // the number of int16 samples written, native sample rate and channel count.
-// Both the rate and channel count can change between packets. Resampling
+// SILK uses its native sample rate; CELT always returns 48000 Hz PCM.
+// The rate and channel count can change between SILK packets. Resampling
 // and channel conversion are the responsibility of the caller.
 // dst must have room for the entire packet (at most 120 ms of audio).
 // On error n, rate and channels are zero; dst and decoder history are unchanged.
@@ -33,14 +37,26 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 	}
 
 	config := packet[0] >> 3
-	if parseMode(config) != "silk" {
+	mode := parseMode(config)
+	if mode == "hybrid" {
 		return 0, 0, 0, errors.New("opus: unsupported mode")
+	}
+
+	if d.mode != "" && d.mode != mode {
+		return 0, 0, 0, errors.New("opus: mode changed (reset required)")
 	}
 
 	rate = int(parseSampleRate(config))
 	channels = int(parseChannels(packet[0] >> 2 & 1))
 	ms := int(parseFrameSize(config) / time.Millisecond)
 	samples := rate * ms / 1000 * channels
+	f, isCELT := celtFrameFromTOC(packet[0])
+	if isCELT {
+		rate, samples = 48000, f.samples()*channels
+		if d.celt.channels != 0 && d.celt.channels != channels {
+			return 0, 0, 0, errors.New("opus: CELT channel count changed (reset required)")
+		}
+	}
 	n = samples * len(frames)
 	if len(dst) < n {
 		return 0, 0, 0, io.ErrShortBuffer
@@ -53,6 +69,14 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 		}
 	}
 
+	if isCELT {
+		if err = d.celt.decodePacket(dst[:n], frames, f); err != nil {
+			return 0, 0, 0, err
+		}
+		d.mode = mode
+		return n, rate, channels, nil
+	}
+
 	// All checks precede decoding. SILK can omit trailing zero bytes, so
 	// the range decoder may legitimately consume more bits than are stored.
 	subframes, count := min(ms, 20)/5, max(1, ms/20)
@@ -60,5 +84,6 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 		r := newRangeDecoder(frame)
 		d.silk.decode(&r, dst[i*samples:(i+1)*samples], rate, subframes, count, channels)
 	}
+	d.mode = mode
 	return n, rate, channels, nil
 }

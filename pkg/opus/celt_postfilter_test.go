@@ -33,15 +33,7 @@ func TestCELTPostfilterPackets(t *testing.T) {
 	}
 	active, transitions := 0, 0
 	for i, seq := range sequences {
-		var mdct celtMDCTState
-		var filter celtPostfilterState
-		var energy, prev1, prev2 celtEnergy
-		for c := range prev1 {
-			for j := range prev1[c] {
-				prev1[c][j], prev2[c][j] = -28<<10, -28<<10
-			}
-		}
-		var seed uint32
+		var decoder Decoder
 		var signal, noise float64
 		for j, v := range seq {
 			packet, err := hex.DecodeString(v.Packet)
@@ -57,24 +49,18 @@ func TestCELTPostfilterPackets(t *testing.T) {
 			if h.gain != 0 {
 				active++
 			}
-			if filter.current != (celtPitchFilter{h.pitch, h.gain, h.tapset}) {
+			if decoder.celt.filter.current != (celtPitchFilter{h.pitch, h.gain, h.tapset}) {
 				transitions++
 			}
-			if f.channels == 1 {
-				for k := range energy[0] {
-					energy[0][k] = max(energy[0][k], energy[1][k])
-				}
+			var dst [1921]int16
+			dst[len(v.PCM)] = 123
+			n, rate, channels, err := decoder.Decode(dst[:], packet)
+			if err != nil || n != len(v.PCM) || rate != 48000 || channels != f.channels || dst[n] != 123 {
+				t.Fatalf("sequence %d frame %d: Decode %d %d %d %v", i, j, n, rate, channels, err)
 			}
-			var spectrum celtSpectrum
-			decodeCELTSpectrum(&d, f, h, &energy, &prev1, &prev2, seed, &spectrum)
-			if d.rng != v.Rng || d.failed || d.tell() > len(d.data)*8 {
-				t.Fatalf("sequence %d frame %d: range %x != %x", i, j, d.rng, v.Rng)
+			if decoder.celt.seed != v.Rng {
+				t.Fatalf("sequence %d frame %d: range %x != %x", i, j, decoder.celt.seed, v.Rng)
 			}
-			seed = d.rng
-			var pcm [2][960]float32
-			var dst [1920]int16
-			mdct.synthesize(f, h, &spectrum, &energy, &pcm)
-			filter.process(f, h, &pcm, dst[:len(v.PCM)])
 			var sig, err2 float64
 			for k, x := range v.PCM {
 				a, b := float64(x), float64(dst[k])
@@ -84,26 +70,6 @@ func TestCELTPostfilterPackets(t *testing.T) {
 			signal += sig
 			noise += err2
 			t.Logf("sequence %d frame %d lm=%d pitch=%d gain=%d tapset=%d SNR %.2f", i, j, f.lm, h.pitch, h.gain, h.tapset, 10*math.Log10(sig/err2))
-			if f.channels == 1 {
-				energy[1] = energy[0]
-			}
-			if !h.transient {
-				prev2, prev1 = prev1, energy
-			} else {
-				for c := range prev1 {
-					for k := range prev1[c] {
-						prev1[c][k] = min(prev1[c][k], energy[c][k])
-					}
-				}
-			}
-			for c := range energy {
-				for k := range energy[c] {
-					if k < f.start || k >= f.end {
-						energy[c][k] = 0
-						prev1[c][k], prev2[c][k] = -28<<10, -28<<10
-					}
-				}
-			}
 		}
 		snr := 10 * math.Log10(signal/noise)
 		t.Logf("sequence %d SNR %.2f dB", i, snr)
