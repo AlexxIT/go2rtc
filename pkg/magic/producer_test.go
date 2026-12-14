@@ -33,6 +33,32 @@ func TestNUT(t *testing.T) {
 	}
 }
 
+func TestNUTBackchannel(t *testing.T) {
+	var header bytes.Buffer
+	if err := nut.WriteSpeakerHeader(&header, "PCMA/8000"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Open(bufio.NewReader(bytes.NewReader(header.Bytes()))); err == nil {
+		t.Fatal("accepted speaker-only header without a backchannel")
+	}
+
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+
+	prod, err := OpenWithBackchannel(bufio.NewReader(&header), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prod.Stop()
+
+	medias := prod.GetMedias()
+	if _, ok := prod.(core.Consumer); !ok || len(medias) != 1 || medias[0].Direction != core.DirectionSendonly {
+		t.Fatalf("speaker: %v", medias)
+	}
+}
+
 type probeReadCloser struct {
 	*bytes.Reader
 	closed bool

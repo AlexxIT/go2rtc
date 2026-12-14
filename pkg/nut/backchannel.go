@@ -9,11 +9,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
-// ReadMetadata reads the initial container tags before Start.
-func (p *Producer) ReadMetadata() (map[string]string, error) {
-	return p.demuxer.ReadMetadata()
-}
-
 // WriteSpeakerHeader announces a speaker without any outgoing media streams.
 // This metadata-only NUT header is used between go2rtc processes, not FFmpeg.
 func WriteSpeakerHeader(w io.Writer, audio string) error {
@@ -42,7 +37,7 @@ func OpenBackchannel(r io.Reader, w io.WriteCloser) (core.Producer, error) {
 		return nil, errors.New("nut: no supported streams")
 	}
 
-	tags, err := prod.ReadMetadata()
+	tags, err := prod.demuxer.ReadMetadata()
 	if err != nil {
 		return nil, err
 	}

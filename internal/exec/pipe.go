@@ -3,6 +3,7 @@ package exec
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
 	"github.com/AlexxIT/go2rtc/pkg/magic"
-	"github.com/AlexxIT/go2rtc/pkg/nut"
 )
 
 // handlePipe starts a stdout producer and transfers ownership only after probing.
@@ -42,8 +42,8 @@ func handlePipe(source string, args []string, query url.Values, input Input) (co
 	log.Debug().Stringer("launch", time.Since(started)).Msg("[exec] run pipe")
 
 	p := &pipeProducer{Producer: prod, Info: info, process: process}
-	if cons, ok := prod.(*nut.Backchannel); ok {
-		return &pipeBackchannel{pipeProducer: p, consumer: cons}, nil
+	if _, ok := prod.(core.Consumer); ok && input == nil {
+		return &pipeBackchannel{p}, nil
 	}
 	return p, nil
 }
@@ -62,13 +62,12 @@ func openPipe(process *exec.Process, query url.Values, autoBackchannel bool) (co
 		}
 	}
 
-	var prod core.Producer
-	var err error
+	// An explicit input callback already owns stdin.
+	var w io.WriteCloser
 	if autoBackchannel {
-		prod, err = openBackchannel(rd, process, query)
-	} else {
-		prod, err = magic.Open(rd)
+		w = core.NewTimeoutWriter(pipeInput{process}, ioTimeout(query))
 	}
+	prod, err := magic.OpenWithBackchannel(rd, w)
 
 	// Buffered data may let the probe finish after the pipe deadline.
 	if !deadline.IsZero() && !time.Now().Before(deadline) {
@@ -76,6 +75,12 @@ func openPipe(process *exec.Process, query url.Values, autoBackchannel bool) (co
 	}
 	if err != nil {
 		return nil, err
+	}
+
+	if autoBackchannel {
+		if _, ok := prod.(core.Consumer); !ok {
+			_ = process.CloseStdin()
+		}
 	}
 
 	// The startup deadline must not affect subsequent streaming reads.
@@ -116,47 +121,23 @@ func (p *pipeProducer) MarshalJSON() ([]byte, error) {
 	return json.Marshal(p.Producer)
 }
 
-// Only sources without an explicit input callback may use stdin as a speaker.
-func openBackchannel(rd core.PeekReader, process *exec.Process, query url.Values) (core.Producer, error) {
-	b, err := rd.Peek(4)
-	if err != nil {
-		return nil, err
-	}
-
-	var prod core.Producer
-	if string(b) == nut.Signature {
-		w := core.NewTimeoutWriter(pipeInput{process}, ioTimeout(query))
-		prod, err = nut.OpenBackchannel(rd, w)
-	} else {
-		prod, err = magic.Open(rd)
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	// Non-speaker sources do not own stdin after probing.
-	if _, ok := prod.(*nut.Backchannel); !ok {
-		_ = process.CloseStdin()
-	}
-	return prod, nil
-}
-
 // Do not expose the Consumer interface on ordinary stdout producers.
 type pipeBackchannel struct {
 	*pipeProducer
-	consumer core.Consumer
 }
 
 func (p *pipeBackchannel) Start() error {
-	medias := p.GetMedias()
-	if len(medias) == 1 && medias[0].Direction == core.DirectionSendonly {
-		// A speaker-only child sends no stdout frames after discovery.
-		// Wait for its exit instead of applying a streaming read timeout.
-		return finishProcess(p.process, p.process.Wait(), "pipe")
+	for _, media := range p.GetMedias() {
+		if media.Direction == core.DirectionRecvonly {
+			return p.pipeProducer.Start()
+		}
 	}
-	return p.pipeProducer.Start()
+
+	// A speaker-only child sends no stdout frames after discovery.
+	// Wait for its exit instead of applying a streaming read timeout.
+	return finishProcess(p.process, p.process.Wait(), "pipe")
 }
 
 func (p *pipeBackchannel) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
-	return p.consumer.AddTrack(media, codec, track)
+	return p.Producer.(core.Consumer).AddTrack(media, codec, track)
 }

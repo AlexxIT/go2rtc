@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -21,6 +22,12 @@ import (
 // Open selects a producer using buffered lookahead.
 // The reader must support at least 4096 bytes of lookahead.
 func Open(rd core.PeekReader) (core.Producer, error) {
+	return OpenWithBackchannel(rd, nil)
+}
+
+// OpenWithBackchannel also detects a reverse audio channel when a writer is
+// available. Only producers supporting it implement core.Consumer.
+func OpenWithBackchannel(rd core.PeekReader, w io.WriteCloser) (core.Producer, error) {
 	b, err := rd.Peek(4)
 	if err != nil {
 		return nil, err
@@ -34,6 +41,9 @@ func Open(rd core.PeekReader) (core.Producer, error) {
 	case y4m.FourCC:
 		return y4m.Open(rd)
 	case nut.Signature:
+		if w != nil {
+			return nut.OpenBackchannel(rd, w)
+		}
 		return nut.Open(rd)
 	}
 
