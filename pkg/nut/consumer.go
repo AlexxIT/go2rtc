@@ -30,6 +30,7 @@ type Consumer struct {
 	origin  time.Time // local time of the first frame written
 	err     error     // terminal muxer error, protected by mu
 
+	waiter  core.Waiter
 	stop    sync.Once
 	stopErr error
 }
@@ -183,6 +184,7 @@ func (c *Consumer) writePacket(id uint8, codec *core.Codec, clock *inputClock, p
 		c.muxer, c.err = NewMuxer(c.w, c.streams)
 		if c.err != nil {
 			_ = c.w.Close()
+			c.waiter.Done(c.err)
 			return
 		}
 	}
@@ -213,6 +215,7 @@ func (c *Consumer) writePacket(id uint8, codec *core.Codec, clock *inputClock, p
 	})
 	if c.err != nil {
 		_ = c.w.Close()
+		c.waiter.Done(c.err)
 		return
 	}
 
@@ -225,6 +228,11 @@ func (c *Consumer) Start() {
 	for _, sender := range c.Senders {
 		sender.Start()
 	}
+}
+
+// Wait blocks until the output fails or Stop is called.
+func (c *Consumer) Wait() error {
+	return c.waiter.Wait()
 }
 
 // Stop closes the transport and detaches the tracks. It is safe to call twice.
@@ -241,6 +249,7 @@ func (c *Consumer) Stop() error {
 		for _, sender := range c.Senders {
 			sender.Wait()
 		}
+		c.waiter.Done(nil)
 	})
 
 	return c.stopErr
