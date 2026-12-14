@@ -154,13 +154,17 @@ func (d *rangeDecoder) tell() int {
 // tellFrac reports bit usage in eighths of a bit, using the integer logarithm
 // approximation required by the CELT bit allocation algorithm.
 func (d *rangeDecoder) tellFrac() int {
-	lg := bits.Len32(d.rng)
-	r := d.rng >> (lg - 16)
+	return rangeTellFrac(d.rng, d.totalBits)
+}
+
+func rangeTellFrac(rng uint32, totalBits int) int {
+	lg := bits.Len32(rng)
+	r := rng >> (lg - 16)
 	for i := 0; i < 3; i++ {
 		r = r * r >> 15
 		b := r >> 16
 		lg = lg*2 + int(b)
 		r >>= b
 	}
-	return d.totalBits*8 - lg
+	return totalBits*8 - lg
 }
