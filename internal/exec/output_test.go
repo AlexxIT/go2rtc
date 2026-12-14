@@ -1,0 +1,298 @@
+package exec
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/AlexxIT/go2rtc/internal/streams"
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
+)
+
+func TestOutputMedias(t *testing.T) {
+	for _, tt := range []struct {
+		query   string
+		kinds   []string
+		codecs  []string
+		speaker bool
+	}{
+		{"", nil, nil, false},
+		{"video", []string{core.KindVideo}, []string{core.CodecAny}, false},
+		{"audio", []string{core.KindAudio}, []string{core.CodecAny}, false},
+		{"audio=opus&video=h264", []string{core.KindVideo, core.KindAudio}, []string{core.CodecH264, core.CodecOpus}, false},
+		{"video&speaker", []string{core.KindVideo}, []string{core.CodecAny}, true},
+		{"speaker", nil, nil, true},
+	} {
+		query, err := url.ParseQuery(tt.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		medias, speaker, err := outputMedias(query)
+		if err != nil || len(medias) != len(tt.kinds) || speaker != tt.speaker {
+			t.Fatalf("%q: %v, %v", tt.query, medias, err)
+		}
+		for i, media := range medias {
+			if media.Kind != tt.kinds[i] || media.Direction != core.DirectionSendonly || media.Codecs[0].Name != tt.codecs[i] {
+				t.Fatalf("%q: %v", tt.query, media)
+			}
+		}
+	}
+
+	for _, query := range []string{"audio&audio", "video=all", "unknown"} {
+		values, err := url.ParseQuery(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := outputMedias(values); err == nil {
+			t.Errorf("accepted unsupported query %q", query)
+		}
+	}
+}
+
+type outputTestProducer struct {
+	core.Connection
+	done chan struct{}
+}
+
+func (p *outputTestProducer) Start() error {
+	if len(p.Receivers) != 0 {
+		p.Receivers[0].WriteRTP(&core.Packet{Payload: []byte{1, 2, 3}})
+	}
+	<-p.done
+	return nil
+}
+
+func (p *outputTestProducer) Stop() error {
+	close(p.done)
+	return p.Connection.Stop()
+}
+
+func TestOutputAudio(t *testing.T) {
+	p := &outputTestProducer{done: make(chan struct{})}
+	p.Medias = []*core.Media{{
+		Kind: core.KindAudio, Direction: core.DirectionRecvonly,
+		Codecs: []*core.Codec{{Name: core.CodecPCMA, ClockRate: 8000}},
+	}}
+	streams.HandleFunc("outputtest", func(string) (core.Producer, error) { return p, nil })
+	stream := streams.NewStream("outputtest:camera")
+
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+
+	done := make(chan error, 1)
+	go func() { done <- outputNUT(stream, url.Values{"audio": {""}}, nil, w) }()
+
+	// Bound the read even if the producer fails to write a header.
+	timer := time.AfterFunc(5*time.Second, func() { _ = r.Close() })
+	defer timer.Stop()
+
+	d, err := nut.NewDemuxer(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Streams) != 1 || d.Streams[0].Tag != "ALAW" {
+		t.Fatalf("streams: %+v", d.Streams)
+	}
+	frame, err := d.ReadFrame()
+	if err != nil || !bytes.Equal(frame.Data, []byte{1, 2, 3}) {
+		t.Fatalf("frame: %+v, %v", frame, err)
+	}
+
+	// The next packet must report the closed output and release the producer.
+	_ = r.Close()
+	p.Receivers[0].WriteRTP(&core.Packet{Payload: []byte{4, 5, 6}})
+
+	select {
+	case err = <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("output did not stop")
+	}
+}
+
+type outputSpeakerTestProducer struct {
+	outputTestProducer
+	added chan struct{}
+	audio chan []byte
+}
+
+func (p *outputSpeakerTestProducer) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
+	sender := core.NewSender(media, codec)
+	sender.Handler = func(packet *core.Packet) { p.audio <- packet.Payload }
+	sender.HandleRTP(track)
+	p.Senders = append(p.Senders, sender)
+	close(p.added)
+	return nil
+}
+
+func TestOutputSpeaker(t *testing.T) {
+	p := &outputSpeakerTestProducer{
+		outputTestProducer: outputTestProducer{done: make(chan struct{})},
+		added:              make(chan struct{}), audio: make(chan []byte, 1),
+	}
+	p.Medias = []*core.Media{
+		{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{{Name: core.CodecPCMA, ClockRate: 8000}}},
+		{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{{Name: core.CodecPCML, ClockRate: 16000, Channels: 1}}},
+	}
+	streams.HandleFunc("outputtest", func(string) (core.Producer, error) { return p, nil })
+	stream := streams.NewStream("outputtest:camera")
+
+	r, w := io.Pipe()
+	stdin, mic := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	defer stdin.Close()
+	defer mic.Close()
+
+	done := make(chan error, 1)
+	go func() { done <- outputNUT(stream, url.Values{"audio": {""}, "speaker": {""}}, stdin, w) }()
+
+	// Bound both directions if either side fails to produce headers.
+	timer := time.AfterFunc(5*time.Second, func() {
+		_ = r.Close()
+		_ = stdin.Close()
+	})
+	defer timer.Stop()
+
+	d, err := nut.NewDemuxer(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, err := d.ReadMetadata()
+	if err != nil || tags["speaker"] != outputSpeakerCodec {
+		t.Fatalf("metadata: %v, %v", tags, err)
+	}
+	if _, err = d.ReadFrame(); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-p.added:
+		t.Fatal("speaker attached before stdin audio")
+	default:
+	}
+
+	m, err := nut.NewMuxer(mic, []nut.Stream{{
+		Class: 1, Tag: "PSD\x10", TimeBase: nut.TimeBase{Num: 1, Den: 16000},
+		SampleRate: 16000, Channels: 1,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte{1, 2, 3, 4}
+	if err = m.WriteFrame(nut.Frame{Key: true, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-p.audio:
+		if !bytes.Equal(got, data) {
+			t.Fatalf("speaker audio: %x", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no speaker audio")
+	}
+
+	// Closing stdin must not interrupt stdout.
+	_ = mic.Close()
+	p.Receivers[0].WriteRTP(&core.Packet{Payload: []byte{4, 5, 6}})
+	if f, err := d.ReadFrame(); err != nil || !bytes.Equal(f.Data, []byte{4, 5, 6}) {
+		t.Fatalf("frame: %+v, %v", f, err)
+	}
+
+	_ = r.Close()
+	p.Receivers[0].WriteRTP(&core.Packet{Payload: []byte{7, 8, 9}})
+	select {
+	case err = <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("output did not stop")
+	}
+
+	select {
+	case <-p.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("camera did not stop")
+	}
+}
+
+func TestOutputSpeakerOnly(t *testing.T) {
+	p := &outputSpeakerTestProducer{
+		outputTestProducer: outputTestProducer{done: make(chan struct{})},
+		added:              make(chan struct{}), audio: make(chan []byte, 1),
+	}
+	p.Medias = []*core.Media{{
+		Kind: core.KindAudio, Direction: core.DirectionSendonly,
+		Codecs: []*core.Codec{{Name: core.CodecPCML, ClockRate: 16000, Channels: 1}},
+	}}
+	streams.HandleFunc("outputtest", func(string) (core.Producer, error) { return p, nil })
+	stream := streams.NewStream("outputtest:camera")
+
+	r, w := io.Pipe()
+	stdin, mic := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	defer stdin.Close()
+	defer mic.Close()
+
+	done := make(chan error, 1)
+	go func() { done <- outputNUT(stream, url.Values{"speaker": {""}}, stdin, w) }()
+
+	timer := time.AfterFunc(5*time.Second, func() {
+		_ = r.Close()
+		_ = stdin.Close()
+	})
+	defer timer.Stop()
+
+	d, err := nut.NewDemuxer(r)
+	if err != nil || len(d.Streams) != 0 {
+		t.Fatalf("speaker-only header: %v", err)
+	}
+	tags, err := d.ReadMetadata()
+	if err != nil || tags["speaker"] != outputSpeakerCodec {
+		t.Fatalf("metadata: %v, %v", tags, err)
+	}
+	select {
+	case <-p.added:
+		t.Fatal("speaker attached before stdin audio")
+	default:
+	}
+
+	m, err := nut.NewMuxer(mic, []nut.Stream{{
+		Class: 1, Tag: "PSD\x10", TimeBase: nut.TimeBase{Num: 1, Den: 16000},
+		SampleRate: 16000, Channels: 1,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte{1, 2, 3, 4}
+	if err = m.WriteFrame(nut.Frame{Key: true, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-p.audio:
+		if !bytes.Equal(got, data) {
+			t.Fatalf("speaker audio: %x", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no speaker audio")
+	}
+
+	_ = mic.Close()
+	select {
+	case err = <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("speaker-only output did not stop")
+	}
+}
