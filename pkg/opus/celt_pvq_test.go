@@ -113,10 +113,7 @@ func TestCELTPVQStandardCodebooks(t *testing.T) {
 			continue
 		}
 		for q := 1; q <= 40; q++ {
-			k := q
-			if q >= 8 {
-				k = (8 + (q & 7)) << ((q >> 3) - 1)
-			}
+			k := celtPulseCount(q)
 			var u [celtMaxPulses + 2]uint32
 			total := celtPVQRow(n, k, &u)
 			if total == 0 {
