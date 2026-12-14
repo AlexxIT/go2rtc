@@ -79,13 +79,7 @@ func reconstructSILKExcitation(dst []int32, pulses []int16, signalType, quantOff
 	// Q14 here is relative to the integer pulse, as in the SILK reference.
 	offset := [2][2]int32{{100 << 4, 240 << 4}, {32 << 4, 100 << 4}}[signalType>>1][quantOffset]
 	for i, pulse := range pulses {
-		v := int32(pulse) << 14
-		if pulse > 0 {
-			v -= 80 << 4
-		} else if pulse < 0 {
-			v += 80 << 4
-		}
-		v += offset
+		v := silkPulseQ14(pulse, offset)
 
 		// Unsigned arithmetic implements the specified modulo 2^32 LCG.
 		seed = seed*196314165 + 907633515
@@ -95,4 +89,15 @@ func reconstructSILKExcitation(dst []int32, pulses []int16, signalType, quantOff
 		seed += uint32(int32(pulse))
 		dst[i] = v
 	}
+}
+
+// silkPulseQ14 reconstructs a pulse before pseudorandom sign inversion.
+func silkPulseQ14(pulse int16, offset int32) int32 {
+	v := int32(pulse) << 14
+	if pulse > 0 {
+		v -= 80 << 4
+	} else if pulse < 0 {
+		v += 80 << 4
+	}
+	return v + offset
 }

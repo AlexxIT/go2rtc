@@ -65,9 +65,7 @@ func (s *silkSynthesis) synthesize(dst []int16, excitation []int32, sampleRate i
 		adj := int64(65536)
 		if s.gain != 0 && s.gain != gain {
 			adj = (int64(s.gain) << 16) / int64(gain)
-			for k := j; k < j+16; k++ {
-				lpc[k] = int32(int64(lpc[k]) * adj >> 16)
-			}
+			silkScaleLPC(lpc[j:j+16], adj)
 		}
 		s.gain = gain
 
@@ -108,15 +106,11 @@ func (s *silkSynthesis) synthesize(dst []int16, excitation []int32, sampleRate i
 				residual[290+i] = r << 1
 			}
 
-			pred := int32(order / 2) // compensate for rounding towards -infinity
-			for k := 0; k < order; k++ {
-				pred += int32(int64(lpc[16+i-k-1]) * int64(a[k]) >> 16) // Q10
-			}
-			x := silkSynthesisSaturate(int64(r) + int64(silkSynthesisSaturate(int64(pred)<<4)))
+			pred := silkLPCPrediction(lpc[i:i+16], a[:order])
+			x := silkSynthesisSaturate(int64(r) + int64(pred))
 			lpc[16+i] = x
 
-			pcm := ((int64(x) * int64(gain>>6) >> 16) + 128) >> 8
-			dst[i] = int16(min(32767, max(-32768, pcm)))
+			dst[i] = silkSynthesisPCM(x, gain)
 			output[history+i] = dst[i]
 		}
 	}
@@ -127,4 +121,24 @@ func (s *silkSynthesis) synthesize(dst []int16, excitation []int32, sampleRate i
 
 func silkSynthesisSaturate(v int64) int32 {
 	return int32(min(1<<31-1, max(-1<<31, v)))
+}
+
+// Both encoder and decoder use the same normalized LPC history and rounding.
+func silkScaleLPC(history []int32, adj int64) {
+	for i, v := range history {
+		history[i] = int32(int64(v) * adj >> 16)
+	}
+}
+
+func silkLPCPrediction(history []int32, a []int16) int32 {
+	pred := int32(len(a) / 2) // compensate for rounding towards -infinity
+	for k, v := range a {
+		pred += int32(int64(history[len(history)-1-k]) * int64(v) >> 16) // Q10
+	}
+	return silkSynthesisSaturate(int64(pred) << 4)
+}
+
+func silkSynthesisPCM(x, gain int32) int16 {
+	pcm := ((int64(x) * int64(gain>>6) >> 16) + 128) >> 8
+	return int16(min(32767, max(-32768, pcm)))
 }
