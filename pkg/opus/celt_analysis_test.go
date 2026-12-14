@@ -71,7 +71,7 @@ func TestCELTAnalysisRoundTrip(t *testing.T) {
 			}
 			want := append(history, pcm...)
 			var freq, out [2][960]float32
-			analysis.transform(f, transient, pcm, &freq)
+			analysis.transform(f, transient, pcm, &freq, false)
 			blocks, shift := 1, lm
 			if transient {
 				blocks, shift = 1<<lm, 0
@@ -106,10 +106,10 @@ func TestCELTAnalysisEnergy(t *testing.T) {
 			var analysis celtAnalysisState
 			var spectrum celtSpectrum
 			var energy celtEnergy
-			analysis.analyze(f, transient, pcm, &spectrum, &energy)
+			analysis.analyze(f, transient, pcm, &spectrum, &energy, false)
 			var reference celtAnalysisState
 			var freq [2][960]float32
-			reference.transform(f, transient, pcm, &freq)
+			reference.transform(f, transient, pcm, &freq, false)
 			var restored [960]float32
 			celtDenormalize(restored[:f.samples()], f, spectrum.coefficients[0][:], &energy[0])
 			for b := f.start; b < f.end; b++ {
@@ -150,6 +150,6 @@ func BenchmarkCELTAnalysis(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		analysis.analyze(f, false, pcm[:], &spectrum, &energy)
+		analysis.analyze(f, false, pcm[:], &spectrum, &energy, false)
 	}
 }

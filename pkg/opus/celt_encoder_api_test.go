@@ -58,6 +58,8 @@ func TestCELTEncoderUpsample(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Compare only the linear upsampling path, without pitch search.
+		e.state.analysis.pitch.enabled = false
 		var reference celtFrameEncoder
 		var detector celtTransientDetector
 		pcm := make([]int16, e.FrameSamples())

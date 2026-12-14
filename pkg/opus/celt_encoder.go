@@ -43,7 +43,7 @@ func (s *celtFrameEncoder) encodeFrame(e *rangeEncoder, f celtFrame, pcm []int16
 	budget := len(e.data) * 8
 	// Silence must include the overlap and pre-emphasis history, not just
 	// the current input. A silent packet still advances that history.
-	silence := true
+	silence := s.analysis.pitch.current.gain == 0
 	for _, v := range pcm {
 		silence = silence && v == 0
 	}
@@ -55,17 +55,31 @@ func (s *celtFrameEncoder) encodeFrame(e *rangeEncoder, f celtFrame, pcm []int16
 	}
 	e.encodeBit(silence, 15)
 	if silence {
+		if s.analysis.pitch.enabled {
+			for c := range s.analysis.pitch.history {
+				history := s.analysis.pitch.history[c][:]
+				copy(history, history[f.samples():])
+				clear(history[len(history)-f.samples():])
+			}
+		}
 		for c := range s.energy {
 			for i := range s.energy[c] {
 				s.energy[c][i] = -28 << 10
 			}
 		}
 	} else {
-		// No pitch prefilter. Keep the default allocation, with no boosts,
-		// and let the implicit allocator decide which bands can be coded.
+		// Reserve enough bits for the pitch header and avoid filtering attacks.
+		// The prefilter is only enabled for 20 ms frames with a useful budget.
+		headerBits := 0
 		if e.tell()+16 <= budget {
-			e.encodeBit(false, 1)
+			headerBits = 1
 		}
+		transient = transient && f.lm > 0 && e.tell()+headerBits+3 <= budget
+		allowPitch := !transient && f.lm == 3 && budget >= 320*f.channels
+		var spectrum celtSpectrum
+		var target celtEnergy
+		pitch := s.analysis.analyze(f, transient, pcm, &spectrum, &target, allowPitch)
+		encodeCELTPitch(e, pitch)
 		transient = transient && f.lm > 0 && e.tell()+3 <= budget
 		if f.lm > 0 && e.tell()+3 <= budget {
 			e.encodeBit(transient, 3)
@@ -75,9 +89,6 @@ func (s *celtFrameEncoder) encodeFrame(e *rangeEncoder, f celtFrame, pcm []int16
 			e.encodeBit(intra, 3)
 		}
 
-		var spectrum celtSpectrum
-		var target celtEnergy
-		s.analysis.analyze(f, transient, pcm, &spectrum, &target)
 		residual := encodeCELTCoarseEnergy(e, f, intra, &target, &s.energy)
 		var tfFlags [celtBandCount]bool
 		if transient {

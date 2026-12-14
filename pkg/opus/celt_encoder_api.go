@@ -42,7 +42,7 @@ func NewCELTEncoder(sampleRate, channels, bitrate int) (*CELTEncoder, error) {
 	}
 
 	return &CELTEncoder{
-		state:        celtFrameEncoder{analysis: celtAnalysisState{upsample: 48000 / sampleRate}},
+		state:        celtFrameEncoder{analysis: celtAnalysisState{upsample: 48000 / sampleRate, pitch: celtPrefilterState{enabled: true}}},
 		toc:          toc | byte(channels-1)<<2,
 		frameSamples: sampleRate / 50 * channels,
 		packetSize:   (bitrate + 200) / 400,
@@ -57,7 +57,7 @@ func (e *CELTEncoder) PacketSize() int { return e.packetSize }
 
 // Reset discards prediction and overlap history, retaining the configuration.
 func (e *CELTEncoder) Reset() {
-	e.state = celtFrameEncoder{analysis: celtAnalysisState{upsample: e.state.analysis.upsample}}
+	e.state = celtFrameEncoder{analysis: celtAnalysisState{upsample: e.state.analysis.upsample, pitch: celtPrefilterState{enabled: true}}}
 	e.transient = celtTransientDetector{}
 }
 

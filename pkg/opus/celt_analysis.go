@@ -40,38 +40,44 @@ func celtMDCT(freq, pcm []float32, lm, stride int) {
 type celtAnalysisState struct {
 	overlap  [2][celtOverlap]float32
 	memory   [2]float32
+	pitch    celtPrefilterState
 	upsample int // zero value means 48 kHz (no upsampling)
 }
 
-func (s *celtAnalysisState) transform(f celtFrame, transient bool, pcm []int16, freq *[2][960]float32) {
+func (s *celtAnalysisState) transform(f celtFrame, transient bool, pcm []int16, freq *[2][960]float32, allowPitch bool) celtPitchFilter {
 	n, lm, blocks := f.samples(), f.lm, 1
 	if transient {
 		lm, blocks = 0, 1<<f.lm
 	}
 	block := n / blocks
 	upsample := max(1, s.upsample)
-	var work [960 + celtOverlap]float32
+	var input [2][960]float32
 	for c := 0; c < f.channels; c++ {
-		copy(work[:celtOverlap], s.overlap[c][:])
 		// Zero insertion and spectral gain compensation are linear. Apply
 		// the gain before MDCT, keeping it out of the int16 domain.
-		input := work[celtOverlap : n+celtOverlap]
-		clear(input)
+		samples := input[c][:n]
 		for i := 0; i < n/upsample; i++ {
-			input[i*upsample] = float32(pcm[i*f.channels+c]) * float32(upsample)
+			samples[i*upsample] = float32(pcm[i*f.channels+c]) * float32(upsample)
 		}
 
 		m := s.memory[c]
-		for i, x := range input {
-			work[celtOverlap+i] = x - .85*m
+		for i, x := range samples {
+			samples[i] = x - .85*m
 			m = x
 		}
 		s.memory[c] = m
+	}
+	pitch := s.pitch.filter(&input, n, f.channels, upsample, allowPitch)
+	var work [960 + celtOverlap]float32
+	for c := 0; c < f.channels; c++ {
+		copy(work[:celtOverlap], s.overlap[c][:])
+		copy(work[celtOverlap:], input[c][:n])
 		copy(s.overlap[c][:], work[n:n+celtOverlap])
 		for b := 0; b < blocks; b++ {
 			celtMDCT(freq[c][b:n], work[b*block:], lm, blocks)
 		}
 	}
+	return pitch
 }
 
 // celtNormalize splits the spectrum into unit vectors and Q10 log2
@@ -98,11 +104,12 @@ func celtNormalize(f celtFrame, freq []float32, dst []float32, energy *[celtBand
 	}
 }
 
-func (s *celtAnalysisState) analyze(f celtFrame, transient bool, pcm []int16, spectrum *celtSpectrum, energy *celtEnergy) {
+func (s *celtAnalysisState) analyze(f celtFrame, transient bool, pcm []int16, spectrum *celtSpectrum, energy *celtEnergy, allowPitch bool) celtPitchFilter {
 	var freq [2][960]float32
-	s.transform(f, transient, pcm, &freq)
+	pitch := s.transform(f, transient, pcm, &freq, allowPitch)
 	*spectrum, *energy = celtSpectrum{}, celtEnergy{}
 	for c := 0; c < f.channels; c++ {
 		celtNormalize(f, freq[c][:f.samples()], spectrum.coefficients[c][:], &energy[c])
 	}
+	return pitch
 }

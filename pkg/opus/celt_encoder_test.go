@@ -122,6 +122,7 @@ func FuzzCELTFrameEncoder(f *testing.F) {
 			src[i] = int16(uint16(data[2*i]) | uint16(data[2*i+1])<<8)
 		}
 		var e celtFrameEncoder
+		e.analysis.pitch.enabled = true
 		var d Decoder
 		var buf [403]byte
 		packet := buf[:int(size)%401+3]
