@@ -1,7 +1,8 @@
 package opus
 
-// CELT header and energy decoding are based on libopus 1.5.2:
-// celt/celt_decoder.c, celt/quant_bands.c and celt/laplace.c.
+// CELT decoding is based on libopus 1.5.2:
+// celt/celt_decoder.c, celt/quant_bands.c, celt/laplace.c, celt/celt.c,
+// celt/celt.h, celt/rate.c and celt/static_modes_float.h.
 // Copyright (c) 2007-2008 CSIRO
 // Copyright (c) 2007-2010 Xiph.Org Foundation
 // Copyright (c) 2008 Gregory Maxwell
