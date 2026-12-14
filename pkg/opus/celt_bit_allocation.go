@@ -36,7 +36,18 @@ type celtBitAllocation struct {
 
 // decodeCELTBitAllocation interpolates the fixed allocation vectors, reads
 // band skipping and stereo decisions, and splits the budget into energy and PVQ.
-func decodeCELTBitAllocation(d *rangeDecoder, f celtFrame, a celtAllocation) (out celtBitAllocation) {
+func decodeCELTBitAllocation(d *rangeDecoder, f celtFrame, a celtAllocation) celtBitAllocation {
+	return celtAllocationCoder{d: d}.bitAllocation(f, a, celtBitAllocation{})
+}
+
+// encodeCELTBitAllocation requests a coded-band boundary, intensity boundary
+// and dual stereo flag. Forced skips and reserved bits can limit the result.
+// The PVQ and fine energy budgets are implicit, not transmitted.
+func encodeCELTBitAllocation(e *rangeEncoder, f celtFrame, a celtAllocation, codedBands, intensity int, dualStereo bool) celtBitAllocation {
+	return celtAllocationCoder{e: e}.bitAllocation(f, a, celtBitAllocation{codedBands: codedBands, intensity: intensity, dualStereo: dualStereo})
+}
+
+func (c celtAllocationCoder) bitAllocation(f celtFrame, a celtAllocation, requested celtBitAllocation) (out celtBitAllocation) {
 	total := max(0, a.bits)
 	floor := f.channels * celtBit
 
@@ -136,7 +147,7 @@ func decodeCELTBitAllocation(d *rangeDecoder, f celtFrame, a celtAllocation) (ou
 		left := total - used
 		bits := out.pulses[i] + left/span*width + max(0, left%span-(span-width))
 		if bits >= max(threshold[i], floor+celtBit) {
-			if d.decodeBit(1) {
+			if c.bit(out.codedBands <= requested.codedBands, 1) {
 				break
 			}
 			used += celtBit
@@ -155,12 +166,13 @@ func decodeCELTBitAllocation(d *rangeDecoder, f celtFrame, a celtAllocation) (ou
 	}
 
 	if intensityReserve > 0 {
-		out.intensity = f.start + int(d.decodeUint(uint32(out.codedBands+1-f.start)))
+		intensity := min(max(requested.intensity, f.start), out.codedBands)
+		out.intensity = f.start + int(c.uniform(uint32(intensity-f.start), uint32(out.codedBands+1-f.start)))
 	}
 	if out.intensity <= f.start {
 		total += dualReserve
 	} else if dualReserve > 0 {
-		out.dualStereo = d.decodeBit(1)
+		out.dualStereo = c.bit(requested.dualStereo, 1)
 	}
 
 	// Distribute the remaining budget uniformly per coefficient, with the

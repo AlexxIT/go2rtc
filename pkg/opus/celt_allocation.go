@@ -33,23 +33,86 @@ var celtAllocationCaps = [8][celtBandCount]uint8{
 	{204, 204, 204, 204, 204, 204, 204, 204, 201, 201, 201, 201, 198, 198, 198, 187, 187, 175, 140, 66, 40},
 }
 
+// celtAllocationCoder shares the bitstream budget rules between encoding and
+// decoding. Exactly one range coder is set.
+type celtAllocationCoder struct {
+	d *rangeDecoder
+	e *rangeEncoder
+}
+
+func (c celtAllocationCoder) tell() int {
+	if c.e != nil {
+		return c.e.tell()
+	}
+	return c.d.tell()
+}
+
+func (c celtAllocationCoder) tellFrac() int {
+	if c.e != nil {
+		return c.e.tellFrac()
+	}
+	return c.d.tellFrac()
+}
+
+func (c celtAllocationCoder) budget() int {
+	if c.e != nil {
+		return len(c.e.data) * 8
+	}
+	return len(c.d.data) * 8
+}
+
+func (c celtAllocationCoder) bit(value bool, logp uint) bool {
+	if c.e != nil {
+		c.e.encodeBit(value, logp)
+		return value
+	}
+	return c.d.decodeBit(logp)
+}
+
+func (c celtAllocationCoder) icdf(value int, table []uint8, precision uint) int {
+	if c.e != nil {
+		c.e.encodeICDF(value, table, precision)
+		return value
+	}
+	return c.d.decodeICDF(table, precision)
+}
+
+func (c celtAllocationCoder) uniform(value, total uint32) uint32 {
+	if c.e != nil {
+		c.e.encodeUint(value, total)
+		return value
+	}
+	return c.d.decodeUint(total)
+}
+
 // decodeCELTTimeFrequency decodes differential per-band resolution flags
 // and the optional global selector, in bitstream order.
-func decodeCELTTimeFrequency(d *rangeDecoder, f celtFrame, transient bool) (tf [celtBandCount]int) {
-	budget := len(d.data) * 8
+func decodeCELTTimeFrequency(d *rangeDecoder, f celtFrame, transient bool) [celtBandCount]int {
+	return celtAllocationCoder{d: d}.timeFrequency(f, transient, [celtBandCount]bool{}, false)
+}
+
+// encodeCELTTimeFrequency accepts the desired absolute binary TF flags
+// (before table mapping) and returns the actual TF changes. If the budget
+// runs out, subsequent flags retain the previous value.
+func encodeCELTTimeFrequency(e *rangeEncoder, f celtFrame, transient bool, flags [celtBandCount]bool, selectTF bool) [celtBandCount]int {
+	return celtAllocationCoder{e: e}.timeFrequency(f, transient, flags, selectTF)
+}
+
+func (c celtAllocationCoder) timeFrequency(f celtFrame, transient bool, flags [celtBandCount]bool, selectTF bool) (tf [celtBandCount]int) {
+	budget := c.budget()
 	logp, nextLogp, base := uint(4), uint(5), 0
 	if transient {
 		logp, nextLogp, base = 2, 4, 4
 	}
 
-	reserve := f.lm > 0 && d.tell()+int(logp)+1 <= budget
+	reserve := f.lm > 0 && c.tell()+int(logp)+1 <= budget
 	if reserve {
 		budget--
 	}
 
 	current, changed := 0, 0
 	for i := f.start; i < f.end; i++ {
-		if d.tell()+int(logp) <= budget && d.decodeBit(logp) {
+		if c.tell()+int(logp) <= budget && c.bit(flags[i] != (current != 0), logp) {
 			current ^= 1
 		}
 		tf[i] = current
@@ -58,7 +121,7 @@ func decodeCELTTimeFrequency(d *rangeDecoder, f celtFrame, transient bool) (tf [
 	}
 
 	row := &celtTFSelect[f.lm]
-	if reserve && row[base+changed] != row[base+2+changed] && d.decodeBit(1) {
+	if reserve && row[base+changed] != row[base+2+changed] && c.bit(selectTF, 1) {
 		base += 2
 	}
 	for i := f.start; i < f.end; i++ {
@@ -77,11 +140,23 @@ type celtAllocation struct {
 // decodeCELTAllocation reads the parameters between TF resolution and the
 // implicit bit allocation. Boosts reduce the budget for further flags but
 // remain available to the allocator itself.
-func decodeCELTAllocation(d *rangeDecoder, f celtFrame, transient bool) (a celtAllocation) {
-	budget := len(d.data) * 8
+func decodeCELTAllocation(d *rangeDecoder, f celtFrame, transient bool) celtAllocation {
+	return celtAllocationCoder{d: d}.allocation(f, transient, celtAllocation{})
+}
+
+// encodeCELTAllocation signals the requested spreading, trim and boosts.
+// The actual boosts are multiples of each band's boost quantum and may be
+// limited by the remaining budget. Boosting stops once the cap is reached.
+// Other fields are derived here.
+func encodeCELTAllocation(e *rangeEncoder, f celtFrame, transient bool, requested celtAllocation) celtAllocation {
+	return celtAllocationCoder{e: e}.allocation(f, transient, requested)
+}
+
+func (c celtAllocationCoder) allocation(f celtFrame, transient bool, requested celtAllocation) (a celtAllocation) {
+	budget := c.budget()
 	a.spread = celtSpreadNormal
-	if d.tell()+4 <= budget {
-		a.spread = d.decodeICDF([]uint8{25, 23, 2, 0}, 5)
+	if c.tell()+4 <= budget {
+		a.spread = c.icdf(requested.spread, []uint8{25, 23, 2, 0}, 5)
 	}
 
 	budget *= celtBit
@@ -92,8 +167,8 @@ func decodeCELTAllocation(d *rangeDecoder, f celtFrame, transient bool) (a celtA
 		quanta := min(width*celtBit, max(6*celtBit, width))
 
 		p := logp
-		for d.tellFrac()+int(p)*celtBit < budget && a.boosts[i] < a.caps[i] {
-			if !d.decodeBit(p) {
+		for c.tellFrac()+int(p)*celtBit < budget && a.boosts[i] < a.caps[i] {
+			if !c.bit(a.boosts[i] < requested.boosts[i], p) {
 				break
 			}
 			a.boosts[i] += quanta
@@ -106,13 +181,13 @@ func decodeCELTAllocation(d *rangeDecoder, f celtFrame, transient bool) (a celtA
 	}
 
 	a.trim = 5
-	if d.tellFrac()+6*celtBit <= budget {
-		a.trim = d.decodeICDF([]uint8{126, 124, 119, 109, 87, 41, 19, 9, 4, 2, 0}, 7)
+	if c.tellFrac()+6*celtBit <= budget {
+		a.trim = c.icdf(requested.trim, []uint8{126, 124, 119, 109, 87, 41, 19, 9, 4, 2, 0}, 7)
 	}
 
 	// Reserve the termination bit and, for sufficiently long transient
 	// frames, the anti-collapse flag decoded after the spectral coefficients.
-	a.bits = len(d.data)*8*celtBit - d.tellFrac() - 1
+	a.bits = c.budget()*celtBit - c.tellFrac() - 1
 	a.antiCollapse = transient && f.lm >= 2 && a.bits >= (f.lm+2)*celtBit
 	if a.antiCollapse {
 		a.bits -= celtBit
