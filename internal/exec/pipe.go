@@ -10,6 +10,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
 	"github.com/AlexxIT/go2rtc/pkg/magic"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 )
 
 // handlePipe starts a stdout producer and transfers ownership only after probing.
@@ -24,7 +25,7 @@ func handlePipe(source string, args []string, query url.Values, input Input) (co
 	}
 
 	// Keep the process alive only if we can return a usable producer.
-	prod, err := openPipe(process, query)
+	prod, err := openPipe(process, query, input == nil)
 	if err != nil {
 		err = finishStartup(process, err, "pipe")
 		log.Error().Err(err).Str("source", source).Send()
@@ -40,10 +41,14 @@ func handlePipe(source string, args []string, query url.Values, input Input) (co
 
 	log.Debug().Stringer("launch", time.Since(started)).Msg("[exec] run pipe")
 
-	return &pipeProducer{Producer: prod, Info: info, process: process}, nil
+	p := &pipeProducer{Producer: prod, Info: info, process: process}
+	if cons, ok := prod.(*nut.Backchannel); ok {
+		return &pipeBackchannel{pipeProducer: p, consumer: cons}, nil
+	}
+	return p, nil
 }
 
-func openPipe(process *exec.Process, query url.Values) (core.Producer, error) {
+func openPipe(process *exec.Process, query url.Values, autoBackchannel bool) (core.Producer, error) {
 	timeout := startTimeout(query)
 
 	// Buffer transport reads, but do not renew the absolute startup deadline.
@@ -58,6 +63,9 @@ func openPipe(process *exec.Process, query url.Values) (core.Producer, error) {
 	}
 
 	prod, err := magic.Open(rd)
+	if err == nil && autoBackchannel {
+		prod, err = openBackchannel(prod, process, query)
+	}
 
 	// Buffered data may let the probe finish after the pipe deadline.
 	if !deadline.IsZero() && !time.Now().Before(deadline) {
@@ -103,4 +111,32 @@ func (p *pipeProducer) Stop() error {
 func (p *pipeProducer) MarshalJSON() ([]byte, error) {
 	// Keep the demuxer's original JSON representation instead of exposing the wrapper.
 	return json.Marshal(p.Producer)
+}
+
+// Only sources without an explicit input callback may use stdin as a speaker.
+func openBackchannel(prod core.Producer, process *exec.Process, query url.Values) (core.Producer, error) {
+	if p, ok := prod.(*nut.Producer); ok {
+		tags, err := p.ReadMetadata()
+		if err != nil {
+			return nil, err
+		}
+		if audio := tags["speaker"]; audio != "" {
+			w := core.NewTimeoutWriter(pipeInput{process}, ioTimeout(query))
+			return nut.NewBackchannel(p, w, audio)
+		}
+	}
+
+	// Non-speaker sources do not own stdin after probing.
+	_ = process.CloseStdin()
+	return prod, nil
+}
+
+// Do not expose the Consumer interface on ordinary stdout producers.
+type pipeBackchannel struct {
+	*pipeProducer
+	consumer core.Consumer
+}
+
+func (p *pipeBackchannel) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
+	return p.consumer.AddTrack(media, codec, track)
 }

@@ -89,7 +89,7 @@ func Open(source, command string, query url.Values, input Input) (core.Producer,
 
 func startProcess(args []string, query url.Values, transport string, input Input) (*exec.Process, error) {
 	opt := processOptions(query)
-	opt.Stdin = input != nil
+	opt.Stdin = input != nil || transport == "pipe"
 	opt.Stdout = transport == "pipe"
 
 	process, err := exec.Start(args, opt)

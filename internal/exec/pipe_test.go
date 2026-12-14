@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 )
 
 func TestPipeProbeTimeout(t *testing.T) {
@@ -401,4 +403,98 @@ func TestOpenPipeError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPipeNUTSpeaker(t *testing.T) {
+	for _, mode := range []string{"speaker", "no-speaker", "input"} {
+		t.Run(mode, func(t *testing.T) {
+			command := fmt.Sprintf(`"%s" -test.run=^TestPipeNUTSpeakerHelper$ -- %s`, os.Args[0], mode)
+			query := url.Values{"starttimeout": {"5"}, "timeout": {"5"}}
+
+			var input Input
+			if mode == "input" {
+				input = func(w io.WriteCloser, _ <-chan struct{}) error {
+					return writeNUTAudio(w, false)
+				}
+			}
+
+			prod, err := Open("test", command, query, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer prod.Stop()
+
+			medias := prod.GetMedias()
+			cons, ok := prod.(core.Consumer)
+			if mode == "speaker" {
+				if !ok || len(medias) != 2 || medias[1].Direction != core.DirectionSendonly {
+					t.Fatalf("missing speaker: %v", medias)
+				}
+				media := medias[1]
+				codec := media.Codecs[0]
+				track := core.NewReceiver(media, codec)
+				if err = cons.AddTrack(media, codec, track); err != nil {
+					t.Fatal(err)
+				}
+				track.WriteRTP(&core.Packet{Payload: []byte{1, 2, 3}})
+			} else if ok || len(medias) != 1 {
+				t.Fatalf("unexpected speaker: %v", medias)
+			}
+
+			// The helper verifies reverse audio, or EOF for unused stdin.
+			if err = prod.Start(); !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+			p := prod
+			if b, ok := p.(*pipeBackchannel); ok {
+				p = b.pipeProducer
+			}
+			if err = p.(*pipeProducer).process.Wait(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func writeNUTAudio(w io.Writer, speaker bool) error {
+	m, err := nut.NewMuxer(w, []nut.Stream{{
+		Class: 1, Tag: "ALAW", TimeBase: nut.TimeBase{Num: 1, Den: 8000},
+		SampleRate: 8000, Channels: 1,
+	}})
+	if err != nil {
+		return err
+	}
+	if speaker {
+		if err = m.WriteMetadata("speaker", "PCMA/8000"); err != nil {
+			return err
+		}
+	}
+	return m.WriteFrame(nut.Frame{Key: true, Data: []byte{1, 2, 3}})
+}
+
+func TestPipeNUTSpeakerHelper(t *testing.T) {
+	args := os.Args
+	if len(args) < 3 || args[len(args)-2] != "--" {
+		return
+	}
+	mode := args[len(args)-1]
+	if err := writeNUTAudio(os.Stdout, mode != "no-speaker"); err != nil {
+		t.Fatal(err)
+	}
+
+	if mode == "no-speaker" {
+		if _, err := io.ReadAll(os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		d, err := nut.NewDemuxer(os.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := d.ReadFrame()
+		if err != nil || !bytes.Equal(f.Data, []byte{1, 2, 3}) {
+			t.Fatalf("reverse frame: %+v, %v", f, err)
+		}
+	}
+	os.Exit(0)
 }
