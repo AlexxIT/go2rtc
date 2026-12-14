@@ -20,12 +20,61 @@ type silkEncoder struct {
 }
 
 func (s *silkEncoder) encode(dst []byte, src *[320]int16) (int, error) {
-	indices := quantizeSILKLSF(silkLPCToLSF(analyzeSILKLPC(src)))
+	analysis := analyzeSILKLPC(src)
+	var packet, bestPacket [silkPacketMax]byte
+	var pcm [320]int16
+	var best silkEncoder
+	var nBest int
+	var energy int64
+	for _, v := range src {
+		energy += int64(v) * int64(v)
+	}
+	bestError := int64(1<<63 - 1)
+	// Strongly resonant prediction can produce large errors when the bit
+	// budget forces coarse pulse quantization. Try a broader filter if
+	// the original one fails to reach 20 dB SNR. Both use the same budget
+	// and history; only the better reconstruction is committed.
+	for _, chirp := range []float64{1, 0.65} {
+		lpc := analysis
+		for i, factor := 0, chirp; i < len(lpc); i, factor = i+1, factor*chirp {
+			lpc[i] *= factor
+		}
+		candidate := *s
+		n := candidate.encodeFrame(packet[:], src, &pcm, lpc)
+		if n == 0 {
+			continue
+		}
+
+		var distortion int64
+		for i, v := range pcm {
+			d := int64(src[i]) - int64(v)
+			distortion += d * d
+		}
+		if distortion < bestError {
+			bestError, nBest, best, bestPacket = distortion, n, candidate, packet
+		}
+		if bestError <= energy/100 {
+			break
+		}
+	}
+	if nBest == 0 {
+		return 0, errors.New("opus: SILK bit budget exhausted")
+	}
+	if len(dst) < nBest {
+		return 0, io.ErrShortBuffer
+	}
+	*s = best
+	return copy(dst, bestPacket[:nBest]), nil
+}
+
+// encodeFrame writes one candidate into scratch space and advances its local history.
+// A zero size means no frame fit the budget.
+func (s *silkEncoder) encodeFrame(packet []byte, src, pcm *[320]int16, analysis [16]float64) int {
+	indices := quantizeSILKLSF(silkLPCToLSF(analysis))
 	lsf := reconstructSILKLSF(indices, true)
 	lpc := silkLSFToLPC(lsf[:])
 
 	budget := silkPacketTarget + s.credit
-	var packet [silkPacketMax]byte
 
 	// Retry with coarser quantization if the actual range stream is too
 	// large. LPC analysis and quantization are independent of this search.
@@ -37,7 +86,7 @@ func (s *silkEncoder) encode(dst []byte, src *[320]int16) (int, error) {
 		symbols, gains, last = quantizeSILKGains(target, s.gain)
 		pulses, _ := quantizeSILKExcitation(src, &s.synthesis, lpc, gains, 0, 0, 0)
 		if n := encodeSILKPacket(packet[:budget], symbols, indices, &pulses); n != 0 {
-			return s.commit(dst, packet[:n], &pulses, lpc, gains, last)
+			return s.commit(n, &pulses, lpc, gains, last, pcm)
 		}
 		maxGain := silkGainQ16(63)
 		if gains == [4]int32{maxGain, maxGain, maxGain, maxGain} {
@@ -50,7 +99,7 @@ func (s *silkEncoder) encode(dst []byte, src *[320]int16) (int, error) {
 	for deadzone := int64(8192); deadzone <= 65536; deadzone += deadzone / 4 {
 		pulses, _ := quantizeSILKExcitation(src, &s.synthesis, lpc, gains, 0, 0, deadzone)
 		if n := encodeSILKPacket(packet[:budget], symbols, indices, &pulses); n != 0 {
-			return s.commit(dst, packet[:n], &pulses, lpc, gains, last)
+			return s.commit(n, &pulses, lpc, gains, last, pcm)
 		}
 	}
 
@@ -59,9 +108,9 @@ func (s *silkEncoder) encode(dst []byte, src *[320]int16) (int, error) {
 	var pulses [320]int16
 	symbols, gains, last = quantizeSILKGains([4]int32{}, s.gain)
 	if n := encodeSILKPacket(packet[:budget], symbols, indices, &pulses); n != 0 {
-		return s.commit(dst, packet[:n], &pulses, lpc, gains, last)
+		return s.commit(n, &pulses, lpc, gains, last, pcm)
 	}
-	return 0, errors.New("opus: SILK bit budget exhausted")
+	return 0
 }
 
 // A zero size means the candidate did not fit. All frame parameters and
@@ -78,16 +127,11 @@ func encodeSILKPacket(dst []byte, symbols [4]int, indices silkLSFIndices, pulses
 	return 1 + e.pos
 }
 
-func (s *silkEncoder) commit(dst, packet []byte, pulses *[320]int16, lpc [16]int16, gains [4]int32, last int) (int, error) {
-	if len(dst) < len(packet) {
-		return 0, io.ErrShortBuffer
-	}
-
+func (s *silkEncoder) commit(n int, pulses *[320]int16, lpc [16]int16, gains [4]int32, last int, pcm *[320]int16) int {
 	var excitation [320]int32
-	var pcm [320]int16
 	reconstructSILKExcitation(excitation[:], pulses[:], silkUnvoiced, 0, 0)
 	s.synthesis.synthesize(pcm[:], excitation[:], 16000, gains, lpc, lpc, silkLTP{}, false)
 	s.gain = last
-	s.credit = min(silkPacketMax-silkPacketTarget, s.credit+silkPacketTarget-len(packet))
-	return copy(dst, packet), nil
+	s.credit = min(silkPacketMax-silkPacketTarget, s.credit+silkPacketTarget-n)
+	return n
 }

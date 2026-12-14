@@ -30,9 +30,9 @@ func TestSILKSpeechQuality(t *testing.T) {
 	src := silkQualityPCM(t, data)
 
 	// These are regression floors, not speech quality acceptance criteria.
-	// The initial unvoiced-only encoder still needs quality improvements.
+	// Keep a margin below the measured SNR of these two fixed inputs.
 	t.Run("speech", func(t *testing.T) {
-		if snr := silkQualityRoundTrip(t, src); snr < -3 {
+		if snr := silkQualityRoundTrip(t, src); snr < 8 {
 			t.Fatalf("speech SNR %.2f dB", snr)
 		}
 	})
@@ -52,7 +52,7 @@ func TestSILKSpeechQuality(t *testing.T) {
 		for i, v := range src {
 			mixed[i] = int16(min(32767, max(-32768, float64(v)+scale*noise[i])))
 		}
-		if snr := silkQualityRoundTrip(t, mixed); snr < 0 {
+		if snr := silkQualityRoundTrip(t, mixed); snr < 8 {
 			t.Fatalf("noisy speech SNR %.2f dB", snr)
 		}
 	})
