@@ -111,7 +111,7 @@ func TestAACRTP(t *testing.T) {
 	r := core.NewReceiver(nil, codec)
 	var got *core.Packet
 	var count int
-	r.Input = aac.RTPPay(func(pkt *core.Packet) {
+	r.Input = aac.RTPPay(codec, func(pkt *core.Packet) {
 		count++
 		got = pkt
 	})

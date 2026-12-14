@@ -162,7 +162,7 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 			switch src.Name {
 			case core.CodecAAC:
 				if src.IsRTP() {
-					handler.Handler = aac.RTPDepay(handler.Handler)
+					handler.Handler = aac.RTPDepay(src, handler.Handler)
 				}
 			case core.CodecOpus, core.CodecMP3: // no changes
 			default:

@@ -136,7 +136,7 @@ func depay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 
 	case core.CodecAAC, core.CodecELD:
 		if codec.IsRTP() {
-			return aac.RTPDepay(handler)
+			return aac.RTPDepay(codec, handler)
 		}
 	}
 

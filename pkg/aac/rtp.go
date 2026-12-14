@@ -2,14 +2,60 @@ package aac
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 
+	"github.com/AlexxIT/go2rtc/pkg/bits"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
 )
 
 const RTPPacketVersionAAC = 0
 
-func RTPDepay(handler core.HandlerFunc) core.HandlerFunc {
+// auTime returns the frame length from AudioSpecificConfig. Keep the
+// historical AAC-LC default when the configuration is missing or unsupported.
+func auTime(codec *core.Codec) uint32 {
+	if codec == nil {
+		return AUTime
+	}
+
+	conf, err := hex.DecodeString(core.Between(codec.FmtpLine, "config=", ";"))
+	if err != nil {
+		return AUTime
+	}
+
+	r := bits.NewReader(conf)
+	objType := r.ReadBits8(5)
+	if objType == TypeESCAPE {
+		objType = 32 + r.ReadBits8(6)
+	}
+	if idx := r.ReadBits8(4); idx == 15 {
+		r.ReadBits(24) // explicit sampling frequency
+	} else if idx >= 13 {
+		return AUTime
+	}
+	r.ReadBits8(4)            // channelConfiguration
+	short := r.ReadBit() != 0 // frameLengthFlag
+	if r.EOF {
+		return AUTime
+	}
+
+	switch objType {
+	case TypeAACLC:
+		if short {
+			return 960
+		}
+	case TypeAACLD, TypeAACELD:
+		if short {
+			return 480
+		}
+		return 512
+	}
+	return AUTime
+}
+
+func RTPDepay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
+	duration := auTime(codec)
+
 	return func(packet *rtp.Packet) {
 		// support ONLY 2 bytes header size!
 		// streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1408
@@ -33,8 +79,8 @@ func RTPDepay(handler core.HandlerFunc) core.HandlerFunc {
 		headers := packet.Payload[2 : 2+headersSize]
 		units := packet.Payload[2+headersSize:]
 
-		// The RTP timestamp belongs to the first AU. Subsequent AAC-LC AUs
-		// follow at 1024-sample intervals. Preserve gaps between RTP packets.
+		// The RTP timestamp belongs to the first AU. Subsequent AUs follow
+		// at frame-length intervals. Preserve gaps between RTP packets.
 		timestamp := packet.Timestamp
 
 		for len(headers) >= 2 {
@@ -59,12 +105,13 @@ func RTPDepay(handler core.HandlerFunc) core.HandlerFunc {
 			}
 			handler(&clone)
 
-			timestamp += AUTime
+			timestamp += duration
 		}
 	}
 }
 
-func RTPPay(handler core.HandlerFunc) core.HandlerFunc {
+func RTPPay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
+	duration := auTime(codec)
 	var seq uint16
 	var ts uint32
 
@@ -97,7 +144,7 @@ func RTPPay(handler core.HandlerFunc) core.HandlerFunc {
 		handler(&clone)
 
 		seq++
-		ts += AUTime
+		ts += duration
 	}
 }
 

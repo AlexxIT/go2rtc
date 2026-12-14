@@ -28,7 +28,7 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 			write(packet)
 		}
 		if dst.Name == core.CodecAAC {
-			handler = aac.RTPPay(handler)
+			handler = aac.RTPPay(dst, handler)
 		}
 	}
 
@@ -72,7 +72,7 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 
 	// The AAC decoder consumes raw access units, not RTP AU headers.
 	if src.Name == core.CodecAAC && src.IsRTP() {
-		return aac.RTPDepay(h)
+		return aac.RTPDepay(src, h)
 	}
 	return h
 }

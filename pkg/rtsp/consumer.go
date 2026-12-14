@@ -250,8 +250,8 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 			handlerFunc = h264.RTPPay(c.PacketSize, handlerFunc)
 		case core.CodecH265:
 			handlerFunc = h265.RTPPay(c.PacketSize, handlerFunc)
-		case core.CodecAAC:
-			handlerFunc = aac.RTPPay(handlerFunc)
+		case core.CodecAAC, core.CodecELD:
+			handlerFunc = aac.RTPPay(codec, handlerFunc)
 		case core.CodecJPEG:
 			handlerFunc = mjpeg.RTPPay(handlerFunc)
 		}

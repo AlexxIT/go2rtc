@@ -131,13 +131,15 @@ func TestConsumerELD(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Two RTP packets, each carrying one AAC access unit.
-			for _, ts := range []uint32{1000, 1480} {
-				c.Senders[0].Handler(&rtp.Packet{
-					Header: rtp.Header{Version: 2, Timestamp: ts},
-					Payload: []byte{0, 16, 0, 24, 1, 2, 3},
-				})
-			}
+			c.Senders[0].Handler(&rtp.Packet{
+				Header:  rtp.Header{Version: 2, Timestamp: 1000},
+				Payload: []byte{0, 16, 0, 24, 1, 2, 3},
+			})
+			// Two AUs in one RTP packet must be 480 ticks apart.
+			c.Senders[0].Handler(&rtp.Packet{
+				Header:  rtp.Header{Version: 2, Timestamp: 1480},
+				Payload: []byte{0, 32, 0, 24, 0, 24, 1, 2, 3, 1, 2, 3},
+			})
 
 			d, err := NewDemuxer(w)
 			if err != nil {
@@ -156,7 +158,7 @@ func TestConsumerELD(t *testing.T) {
 				t.Fatalf("codec: %v", got)
 			}
 
-			for _, pts := range []int64{0, 480} {
+			for _, pts := range []int64{0, 480, 960} {
 				f, err := d.ReadFrame()
 				if err != nil || f.PTS != pts || !bytes.Equal(f.Data, []byte{1, 2, 3}) {
 					t.Fatalf("frame: %+v %v", f, err)
