@@ -14,6 +14,47 @@ func (p *Producer) ReadMetadata() (map[string]string, error) {
 	return p.demuxer.ReadMetadata()
 }
 
+// WriteSpeakerHeader announces a speaker without any outgoing media streams.
+// This metadata-only NUT header is used between go2rtc processes, not FFmpeg.
+func WriteSpeakerHeader(w io.Writer, audio string) error {
+	m, err := newMuxer(w, nil)
+	if err != nil {
+		return err
+	}
+	if err = m.WriteMetadata("speaker", audio); err != nil {
+		return err
+	}
+
+	// End metadata discovery without closing stdout or writing media frames.
+	m.writeHeader(syncCode, appendFields(nil, 0, 0))
+	return m.err
+}
+
+// OpenBackchannel probes a NUT pipe with an available reverse transport.
+// Unlike Open, it accepts a metadata-only header announcing a speaker.
+func OpenBackchannel(r io.Reader, w io.WriteCloser) (core.Producer, error) {
+	prod, err := openProducer(r)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(prod.Medias) == 0 && len(prod.tracks) != 0 {
+		return nil, errors.New("nut: no supported streams")
+	}
+
+	tags, err := prod.ReadMetadata()
+	if err != nil {
+		return nil, err
+	}
+	if audio := tags["speaker"]; audio != "" {
+		return NewBackchannel(prod, w, audio)
+	}
+	if len(prod.Medias) == 0 {
+		return nil, errors.New("nut: no supported streams")
+	}
+	return prod, nil
+}
+
 // Backchannel adds an audio destination to a NUT producer. The reverse NUT
 // stream has one fixed codec for the lifetime of the transport.
 type Backchannel struct {

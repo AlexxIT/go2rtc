@@ -23,7 +23,8 @@ func (m *Muxer) WriteMetadata(name, value string) error {
 }
 
 // ReadMetadata reads initial global UTF-8 INFO tags without consuming a
-// media frame or syncpoint. Call it after NewDemuxer and before ReadFrame.
+// media frame or syncpoint, except for the final syncpoint of a speaker-only
+// header. Call it after NewDemuxer and before ReadFrame.
 // This may wait for the next packet; ordinary track discovery is unchanged.
 func (d *Demuxer) ReadMetadata() (map[string]string, error) {
 	var tags map[string]string
@@ -45,7 +46,16 @@ func (d *Demuxer) ReadMetadata() (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if binary.BigEndian.Uint64(b) != infoCode {
+		code := binary.BigEndian.Uint64(b)
+		if code == syncCode && len(d.Streams) == 0 {
+			_, _ = d.rd.Discard(8)
+			b, err = d.readHeader(code)
+			if err != nil {
+				return nil, err
+			}
+			return tags, d.parseSyncpoint(b)
+		}
+		if code != infoCode {
 			return tags, nil
 		}
 

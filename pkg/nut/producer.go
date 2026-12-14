@@ -36,6 +36,17 @@ type track struct {
 // Only supported codecs are advertised, but the track table preserves
 // original stream IDs for direct frame dispatch.
 func Open(r io.Reader) (*Producer, error) {
+	prod, err := openProducer(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(prod.Medias) == 0 {
+		return nil, errors.New("nut: no supported streams")
+	}
+	return prod, nil
+}
+
+func openProducer(r io.Reader) (*Producer, error) {
 	demuxer, err := NewDemuxer(r)
 	if err != nil {
 		return nil, err
@@ -75,10 +86,6 @@ func Open(r io.Reader) (*Producer, error) {
 			Codecs:    []*core.Codec{codec},
 		}
 		prod.Medias = append(prod.Medias, media)
-	}
-
-	if len(prod.Medias) == 0 {
-		return nil, errors.New("nut: no supported streams")
 	}
 
 	return prod, nil

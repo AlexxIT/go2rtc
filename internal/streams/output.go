@@ -39,6 +39,19 @@ func output(target string, r io.ReadCloser, w io.WriteCloser) error {
 		return fmt.Errorf("output: stream not found: %s", name)
 	}
 
+	if speaker && len(medias) == 0 {
+		// Announce the speaker before waiting for reverse audio on stdin.
+		defer w.Close()
+		defer r.Close()
+		if err = nut.WriteSpeakerHeader(w, outputSpeakerCodec); err != nil {
+			return err
+		}
+		if err = outputSpeaker(stream, r); errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+
 	cons := nut.NewConsumer(w, medias)
 	if speaker {
 		cons.Metadata = map[string]string{"speaker": outputSpeakerCodec}
@@ -124,7 +137,7 @@ func outputMedias(rawQuery string) ([]*core.Media, bool, error) {
 			medias = append(medias, media)
 		}
 	}
-	if len(medias) == 0 {
+	if len(medias) == 0 && !query.Has("speaker") {
 		return nil, false, fmt.Errorf("output: no media filters")
 	}
 	return medias, query.Has("speaker"), nil

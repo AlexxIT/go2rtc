@@ -62,9 +62,12 @@ func openPipe(process *exec.Process, query url.Values, autoBackchannel bool) (co
 		}
 	}
 
-	prod, err := magic.Open(rd)
-	if err == nil && autoBackchannel {
-		prod, err = openBackchannel(prod, process, query)
+	var prod core.Producer
+	var err error
+	if autoBackchannel {
+		prod, err = openBackchannel(rd, process, query)
+	} else {
+		prod, err = magic.Open(rd)
 	}
 
 	// Buffered data may let the probe finish after the pipe deadline.
@@ -114,20 +117,27 @@ func (p *pipeProducer) MarshalJSON() ([]byte, error) {
 }
 
 // Only sources without an explicit input callback may use stdin as a speaker.
-func openBackchannel(prod core.Producer, process *exec.Process, query url.Values) (core.Producer, error) {
-	if p, ok := prod.(*nut.Producer); ok {
-		tags, err := p.ReadMetadata()
-		if err != nil {
-			return nil, err
-		}
-		if audio := tags["speaker"]; audio != "" {
-			w := core.NewTimeoutWriter(pipeInput{process}, ioTimeout(query))
-			return nut.NewBackchannel(p, w, audio)
-		}
+func openBackchannel(rd core.PeekReader, process *exec.Process, query url.Values) (core.Producer, error) {
+	b, err := rd.Peek(4)
+	if err != nil {
+		return nil, err
+	}
+
+	var prod core.Producer
+	if string(b) == nut.Signature {
+		w := core.NewTimeoutWriter(pipeInput{process}, ioTimeout(query))
+		prod, err = nut.OpenBackchannel(rd, w)
+	} else {
+		prod, err = magic.Open(rd)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	// Non-speaker sources do not own stdin after probing.
-	_ = process.CloseStdin()
+	if _, ok := prod.(*nut.Backchannel); !ok {
+		_ = process.CloseStdin()
+	}
 	return prod, nil
 }
 
@@ -135,6 +145,16 @@ func openBackchannel(prod core.Producer, process *exec.Process, query url.Values
 type pipeBackchannel struct {
 	*pipeProducer
 	consumer core.Consumer
+}
+
+func (p *pipeBackchannel) Start() error {
+	medias := p.GetMedias()
+	if len(medias) == 1 && medias[0].Direction == core.DirectionSendonly {
+		// A speaker-only child sends no stdout frames after discovery.
+		// Wait for its exit instead of applying a streaming read timeout.
+		return finishProcess(p.process, p.process.Wait(), "pipe")
+	}
+	return p.pipeProducer.Start()
 }
 
 func (p *pipeBackchannel) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {

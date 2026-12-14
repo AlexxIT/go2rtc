@@ -406,10 +406,13 @@ func TestOpenPipeError(t *testing.T) {
 }
 
 func TestPipeNUTSpeaker(t *testing.T) {
-	for _, mode := range []string{"speaker", "no-speaker", "input"} {
+	for _, mode := range []string{"speaker", "speaker-only", "no-speaker", "input"} {
 		t.Run(mode, func(t *testing.T) {
 			command := fmt.Sprintf(`"%s" -test.run=^TestPipeNUTSpeakerHelper$ -- %s`, os.Args[0], mode)
 			query := url.Values{"starttimeout": {"5"}, "timeout": {"5"}}
+			if mode == "speaker-only" {
+				query.Set("timeout", "250ms")
+			}
 
 			var input Input
 			if mode == "input" {
@@ -424,13 +427,28 @@ func TestPipeNUTSpeaker(t *testing.T) {
 			}
 			defer prod.Stop()
 
+			var started chan error
+			if mode == "speaker-only" {
+				started = make(chan error, 1)
+				go func() { started <- prod.Start() }()
+				select {
+				case err := <-started:
+					t.Fatalf("speaker-only producer stopped while idle: %v", err)
+				case <-time.After(500 * time.Millisecond):
+				}
+			}
+
 			medias := prod.GetMedias()
 			cons, ok := prod.(core.Consumer)
-			if mode == "speaker" {
-				if !ok || len(medias) != 2 || medias[1].Direction != core.DirectionSendonly {
+			if mode == "speaker" || mode == "speaker-only" {
+				n := 2
+				if mode == "speaker-only" {
+					n = 1
+				}
+				if !ok || len(medias) != n || medias[n-1].Direction != core.DirectionSendonly {
 					t.Fatalf("missing speaker: %v", medias)
 				}
-				media := medias[1]
+				media := medias[n-1]
 				codec := media.Codecs[0]
 				track := core.NewReceiver(media, codec)
 				if err = cons.AddTrack(media, codec, track); err != nil {
@@ -442,7 +460,16 @@ func TestPipeNUTSpeaker(t *testing.T) {
 			}
 
 			// The helper verifies reverse audio, or EOF for unused stdin.
-			if err = prod.Start(); !errors.Is(err, io.EOF) {
+			if started != nil {
+				select {
+				case err = <-started:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("speaker-only producer did not stop")
+				}
+			} else if err = prod.Start(); !errors.Is(err, io.EOF) {
 				t.Fatal(err)
 			}
 			p := prod
@@ -478,7 +505,13 @@ func TestPipeNUTSpeakerHelper(t *testing.T) {
 		return
 	}
 	mode := args[len(args)-1]
-	if err := writeNUTAudio(os.Stdout, mode != "no-speaker"); err != nil {
+	var err error
+	if mode == "speaker-only" {
+		err = nut.WriteSpeakerHeader(os.Stdout, "PCMA/8000")
+	} else {
+		err = writeNUTAudio(os.Stdout, mode != "no-speaker")
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 

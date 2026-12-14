@@ -66,3 +66,37 @@ func TestBackchannel(t *testing.T) {
 		t.Fatalf("next frame: %+v, %v", next, err)
 	}
 }
+
+func TestBackchannelSpeakerOnly(t *testing.T) {
+	var header bytes.Buffer
+	if err := WriteSpeakerHeader(&header, "PCMA/8000"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Ordinary NUT input must still reject streams without media.
+	if _, err := Open(bytes.NewReader(header.Bytes())); err == nil {
+		t.Fatal("accepted metadata-only header as media input")
+	}
+
+	d, err := NewDemuxer(bytes.NewReader(header.Bytes()))
+	if err != nil || len(d.Streams) != 0 {
+		t.Fatalf("metadata-only header: %v", err)
+	}
+	if _, err = d.ReadFrame(); err == nil {
+		t.Fatal("accepted frame without streams")
+	}
+
+	p, err := OpenBackchannel(&header, &consumerBuffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop()
+
+	medias := p.GetMedias()
+	if len(medias) != 1 || medias[0].Direction != core.DirectionSendonly || medias[0].Codecs[0].Name != core.CodecPCMA {
+		t.Fatalf("medias: %v", medias)
+	}
+	if _, ok := p.(core.Consumer); !ok {
+		t.Fatal("missing consumer")
+	}
+}
