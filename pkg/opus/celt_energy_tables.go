@@ -2,11 +2,12 @@ package opus
 
 // CELT decoding is based on libopus 1.5.2:
 // celt/celt_decoder.c, celt/quant_bands.c, celt/laplace.c, celt/celt.c,
-// celt/celt.h, celt/rate.c, celt/modes.c and celt/static_modes_float.h.
+// celt/celt.h, celt/rate.c, celt/modes.c, celt/cwrs.c and celt/static_modes_float.h.
 // Copyright (c) 2007-2008 CSIRO
 // Copyright (c) 2007-2010 Xiph.Org Foundation
 // Copyright (c) 2008 Gregory Maxwell
-// Written by Jean-Marc Valin and Gregory Maxwell
+// Copyright (c) 2007-2009 Timothy B. Terriberry
+// Written by Jean-Marc Valin, Gregory Maxwell and Timothy B. Terriberry
 //
 // Redistribution and use in source and binary forms, with or without
 // modification, are permitted provided that the following conditions are met:
