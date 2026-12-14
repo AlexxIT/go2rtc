@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -57,7 +58,8 @@ func CodecInfo(c *core.Codec) map[string]any {
 
 	if kind == core.KindAudio {
 		if rate != 0 {
-			info["sample_rate"] = rate
+			// FFprobe reports the sample rate as a JSON string.
+			info["sample_rate"] = strconv.Itoa(int(rate))
 		}
 		if channels != 0 {
 			info["channels"] = channels

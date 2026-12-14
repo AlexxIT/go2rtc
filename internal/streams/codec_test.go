@@ -38,7 +38,7 @@ func TestConnectionCodecJSON(t *testing.T) {
 		t.Fatalf("missing tracks: %s", b)
 	}
 	for _, tr := range []track{got.Receivers[0], got.Senders[0]} {
-		if want := `{"channels":1,"codec_name":"pcm_alaw","codec_type":"audio","sample_rate":8000}`; string(tr.Codec) != want {
+		if want := `{"channels":1,"codec_name":"pcm_alaw","codec_type":"audio","sample_rate":"8000"}`; string(tr.Codec) != want {
 			t.Fatalf("codec JSON = %s, want %s", tr.Codec, want)
 		}
 	}
