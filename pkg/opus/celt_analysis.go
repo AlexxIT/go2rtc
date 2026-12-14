@@ -36,10 +36,11 @@ func celtMDCT(freq, pcm []float32, lm, stride int) {
 }
 
 // celtAnalysisState retains the pre-emphasized overlap and previous input
-// sample for each channel. The input is interleaved 48 kHz PCM.
+// sample for each channel. Lower input rates are upsampled by zero insertion.
 type celtAnalysisState struct {
-	overlap [2][celtOverlap]float32
-	memory  [2]float32
+	overlap  [2][celtOverlap]float32
+	memory   [2]float32
+	upsample int // zero value means 48 kHz (no upsampling)
 }
 
 func (s *celtAnalysisState) transform(f celtFrame, transient bool, pcm []int16, freq *[2][960]float32) {
@@ -48,12 +49,20 @@ func (s *celtAnalysisState) transform(f celtFrame, transient bool, pcm []int16, 
 		lm, blocks = 0, 1<<f.lm
 	}
 	block := n / blocks
+	upsample := max(1, s.upsample)
 	var work [960 + celtOverlap]float32
 	for c := 0; c < f.channels; c++ {
 		copy(work[:celtOverlap], s.overlap[c][:])
+		// Zero insertion and spectral gain compensation are linear. Apply
+		// the gain before MDCT, keeping it out of the int16 domain.
+		input := work[celtOverlap : n+celtOverlap]
+		clear(input)
+		for i := 0; i < n/upsample; i++ {
+			input[i*upsample] = float32(pcm[i*f.channels+c]) * float32(upsample)
+		}
+
 		m := s.memory[c]
-		for i := 0; i < n; i++ {
-			x := float32(pcm[i*f.channels+c])
+		for i, x := range input {
 			work[celtOverlap+i] = x - .85*m
 			m = x
 		}

@@ -14,7 +14,7 @@ type celtFrameEncoder struct {
 
 func (s *celtFrameEncoder) encode(dst []byte, toc byte, pcm []int16, transient bool) error {
 	f, ok := celtFrameFromTOC(toc)
-	if !ok || f.start != 0 || toc&3 != 0 || len(pcm) != f.samples()*f.channels || len(dst) < 3 || len(dst) > 1276 {
+	if !ok || f.start != 0 || toc&3 != 0 || len(pcm) != f.samples()*f.channels/max(1, s.analysis.upsample) || len(dst) < 3 || len(dst) > 1276 {
 		return errors.New("opus: invalid CELT encoder frame")
 	}
 	if s.channels != 0 && s.channels != f.channels {
