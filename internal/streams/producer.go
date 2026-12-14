@@ -20,6 +20,7 @@ const (
 	stateMedias
 	stateTracks
 	stateStart
+	stateReconnect
 	stateExternal
 	stateInternal
 )
@@ -44,6 +45,8 @@ type Producer struct {
 }
 
 const SourceTemplate = "{input}"
+
+var errReconnecting = errors.New("producer reconnecting")
 
 func (p *Producer) started() bool {
 	p.mu.Lock()
@@ -101,6 +104,11 @@ func (p *Producer) Dial() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	// Let new consumers try other producers instead of waiting for reconnect.
+	if p.state == stateReconnect {
+		return errReconnecting
+	}
+
 	if p.state == stateNone {
 		conn, err := GetProducer(p.source())
 		if err != nil {
@@ -118,7 +126,7 @@ func (p *Producer) GetMedias() []*core.Media {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.conn == nil {
+	if p.conn == nil || p.state == stateReconnect {
 		return nil
 	}
 
@@ -128,6 +136,10 @@ func (p *Producer) GetMedias() []*core.Media {
 func (p *Producer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	if p.state == stateReconnect {
+		return nil, errReconnecting
+	}
 
 	if p.state == stateNone {
 		return nil, errors.New("get track from none state")
@@ -156,6 +168,10 @@ func (p *Producer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receive
 func (p *Producer) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	if p.state == stateReconnect {
+		return errReconnecting
+	}
 
 	if p.state == stateNone {
 		return errors.New("add track from none state")
@@ -241,17 +257,33 @@ func (p *Producer) worker(conn core.Producer, workerID int) {
 
 func (p *Producer) reconnect(workerID, retry int) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 
 	source := p.source()
 	if p.workerID != workerID {
+		p.mu.Unlock()
 		log.Trace().Msgf("[streams] stop reconnect url=%s", source)
 		return
 	}
 
-	log.Debug().Msgf("[streams] retry=%d to url=%s", retry, source)
+	// Keep the old tracks, but allow negotiation and cleanup to proceed
+	// while opening the replacement (which may itself consume this stream).
+	p.state = stateReconnect
+	p.mu.Unlock()
 
+	log.Debug().Msgf("[streams] retry=%d to url=%s", retry, source)
 	conn, err := GetProducer(source)
+
+	// The last consumer may have left while the producer lock was released.
+	p.mu.Lock()
+	if p.workerID != workerID {
+		p.mu.Unlock()
+		if conn != nil {
+			_ = conn.Stop()
+		}
+		return
+	}
+	defer p.mu.Unlock()
+
 	if err != nil {
 		log.Debug().Msgf("[streams] producer=%s", err)
 
@@ -309,8 +341,10 @@ func (p *Producer) reconnect(workerID, retry int) {
 
 	// stop previous connection after moving tracks (fix ghost exec/ffmpeg)
 	_ = p.conn.Stop()
-	// swap connections
+
+	// Publish the replacement only after restoring the old tracks.
 	p.setConnection(conn)
+	p.state = stateStart
 
 	go p.worker(conn, workerID)
 }
@@ -362,7 +396,8 @@ func (p *Producer) stopUnusedLocked() {
 	case stateNone:
 		log.Trace().Msgf("[streams] skip stop none producer")
 		return
-	case stateStart:
+	case stateStart, stateReconnect:
+		// Invalidate both the running worker and any pending reconnect.
 		p.workerID++
 	}
 

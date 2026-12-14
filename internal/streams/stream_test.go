@@ -152,3 +152,60 @@ func TestStreamTemplate(t *testing.T) {
 		t.Fatalf("source = %q, want ffmpeg:rtsp://example.com#video=copy", got)
 	}
 }
+
+type cleanupTestProducer struct {
+	core.Connection
+	onStop func()
+}
+
+func (p *cleanupTestProducer) Start() error { return nil }
+
+func (p *cleanupTestProducer) Stop() error {
+	p.onStop()
+	return p.Connection.Stop()
+}
+
+func TestStopProducersDoesNotHoldStreamLock(t *testing.T) {
+	s := NewStream(nil)
+	conn := &cleanupTestProducer{onStop: func() {
+		// Stop may call back into the same stream to detach an input.
+		if !s.mu.TryLock() {
+			t.Error("stream lock held during producer stop")
+			return
+		}
+		s.mu.Unlock()
+	}}
+	p := &Producer{conn: conn, state: stateTracks}
+	s.producers = []*Producer{p}
+
+	s.stopProducers()
+
+	if p.state != stateNone {
+		t.Fatal("producer was not stopped")
+	}
+}
+
+func TestStopProducersRechecksPending(t *testing.T) {
+	s := NewStream(nil)
+	first := &Producer{
+		conn: &cleanupTestProducer{onStop: func() {
+			// A consumer starts matching before cleanup reaches the next producer.
+			s.pending.Add(1)
+		}},
+		state: stateTracks,
+	}
+	second := &Producer{conn: &testProducer{}, state: stateTracks}
+	s.producers = []*Producer{first, second}
+
+	s.stopProducers()
+	if first.state != stateNone || second.state != stateTracks {
+		t.Fatal("cleanup stopped a producer during consumer negotiation")
+	}
+
+	// The next cleanup can stop the unused producer once matching finishes.
+	s.pending.Add(-1)
+	s.stopProducers()
+	if second.state != stateNone {
+		t.Fatal("unused producer was not stopped after negotiation")
+	}
+}

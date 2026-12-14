@@ -2,9 +2,14 @@ package streams
 
 import (
 	"encoding/json"
+	"errors"
+	"net/url"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/probe"
 )
 
 func TestProducerMarshalJSON(t *testing.T) {
@@ -139,4 +144,195 @@ func TestStopUnusedProducerWithViewer(t *testing.T) {
 	if p.state != stateStart {
 		t.Fatal("producer stopped with an active viewer")
 	}
+}
+
+func newReconnectTestProducer() *backchannelTestProducer {
+	return &backchannelTestProducer{
+		Connection: core.Connection{
+			Medias: []*core.Media{{
+				Kind:      core.KindVideo,
+				Direction: core.DirectionRecvonly,
+				Codecs:    []*core.Codec{{Name: core.CodecH264, ClockRate: 90000}},
+			}},
+		},
+		done: make(chan struct{}),
+	}
+}
+
+func TestReconnectDoesNotBlockOtherProducer(t *testing.T) {
+	resetTestStreams(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		old := newReconnectTestProducer()
+		replacement := newReconnectTestProducer()
+		fallback := newReconnectTestProducer()
+
+		media := old.Medias[0]
+		track, err := old.GetTrack(media, media.Codecs[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		packets := make(chan *core.Packet, 1)
+		viewer := core.NewSender(media, track.Codec)
+		viewer.Handler = func(pkt *core.Packet) { packets <- pkt }
+		viewer.HandleRTP(track)
+		defer viewer.Close()
+
+		p := &Producer{
+			url:       "reconnect:camera",
+			conn:      old,
+			state:     stateStart,
+			workerID:  1,
+			receivers: []*core.Receiver{track},
+		}
+		s := &Stream{producers: []*Producer{p}}
+		s.AddProducer(fallback)
+		cons := probe.Create("probe", url.Values{"video": {""}})
+
+		HandleFunc("reconnect", func(string) (core.Producer, error) {
+			// Simulate a source requesting the same stream during reconnect.
+			if !p.mu.TryLock() {
+				t.Fatal("producer lock held during reconnect dial")
+			}
+			p.mu.Unlock()
+
+			if p.Dial() != errReconnecting || p.GetMedias() != nil {
+				t.Fatal("reconnecting producer is available for negotiation")
+			}
+			if _, err := p.GetTrack(media, track.Codec); err != errReconnecting {
+				t.Fatal("GetTrack accepted a reconnecting producer")
+			}
+			if err := p.AddTrack(media, track.Codec, track); err != errReconnecting {
+				t.Fatal("AddTrack accepted a reconnecting producer")
+			}
+
+			// A new consumer must be able to use a healthy source instead.
+			if err := s.AddConsumer(cons); err != nil {
+				t.Fatalf("fallback producer unavailable: %v", err)
+			}
+			if len(fallback.Receivers) != 1 || len(fallback.Receivers[0].Senders()) == 0 {
+				t.Fatal("consumer was not attached to the fallback producer")
+			}
+
+			return replacement, nil
+		})
+
+		p.reconnect(1, 0)
+		// Stop the replacement and join its worker even if an assertion fails.
+		defer func() {
+			viewer.Close()
+			s.RemoveConsumer(cons)
+			synctest.Wait()
+		}()
+		synctest.Wait()
+
+		if p.conn != replacement || !p.started() || len(p.receivers) != 1 {
+			t.Fatal("replacement producer was not installed")
+		}
+		if len(track.Senders()) != 0 || !viewer.HasParent() {
+			t.Fatal("existing consumer was not moved to the replacement track")
+		}
+
+		// The old consumer must receive packets from the replacement connection.
+		pkt := &core.Packet{}
+		p.receivers[0].Input(pkt)
+		synctest.Wait()
+		select {
+		case got := <-packets:
+			if got != pkt {
+				t.Fatal("unexpected packet from replacement")
+			}
+		default:
+			t.Fatal("existing consumer did not receive a packet")
+		}
+	})
+}
+
+func TestStopDuringReconnect(t *testing.T) {
+	resetTestStreams(t)
+
+	old := newReconnectTestProducer()
+	replacement := newReconnectTestProducer()
+	media := old.Medias[0]
+	track, err := old.GetTrack(media, media.Codecs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := core.NewSender(media, track.Codec).WithParent(track)
+	defer viewer.Close()
+
+	p := &Producer{
+		url:       "reconnect:camera",
+		conn:      old,
+		state:     stateStart,
+		workerID:  1,
+		receivers: []*core.Receiver{track},
+	}
+	s := &Stream{producers: []*Producer{p}}
+
+	HandleFunc("reconnect", func(string) (core.Producer, error) {
+		if !p.mu.TryLock() {
+			t.Fatal("producer lock held during reconnect dial")
+		}
+		p.mu.Unlock()
+
+		// The last consumer disconnects before the source finishes dialing.
+		viewer.Close()
+		s.stopProducers()
+		if p.state != stateNone || p.conn != nil || p.workerID != 2 {
+			t.Fatal("producer was not stopped during reconnect")
+		}
+
+		return replacement, nil
+	})
+
+	p.reconnect(1, 0)
+
+	// The late result must be closed, not installed or started.
+	select {
+	case <-replacement.done:
+	default:
+		t.Fatal("obsolete connection was not closed")
+	}
+	if p.conn != nil || p.state != stateNone || p.workerID != 2 {
+		t.Fatal("obsolete reconnect restored a stopped producer")
+	}
+}
+
+func TestStopDuringReconnectBackoff(t *testing.T) {
+	resetTestStreams(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		old := newReconnectTestProducer()
+		p := &Producer{
+			url:      "reconnect:camera",
+			conn:     old,
+			state:    stateStart,
+			workerID: 1,
+		}
+		attempts := 0
+		HandleFunc("reconnect", func(string) (core.Producer, error) {
+			attempts++
+			return nil, errors.New("camera offline")
+		})
+
+		// Failed reconnects keep the producer unavailable during backoff.
+		p.reconnect(1, 0)
+		if p.Dial() != errReconnecting {
+			t.Fatal("producer available during reconnect backoff")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if attempts != 2 {
+			t.Fatalf("attempts = %d, want 2", attempts)
+		}
+
+		// Stopping invalidates the scheduled retry without opening a new source.
+		p.stopUnused()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if attempts != 2 || p.state != stateNone || p.conn != nil {
+			t.Fatal("reconnect continued after stop")
+		}
+	})
 }
