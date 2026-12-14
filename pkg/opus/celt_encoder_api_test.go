@@ -59,6 +59,7 @@ func TestCELTEncoderUpsample(t *testing.T) {
 			t.Fatal(err)
 		}
 		var reference celtFrameEncoder
+		var detector celtTransientDetector
 		pcm := make([]int16, e.FrameSamples())
 		var up [1920]int16
 		var a, b [120]byte
@@ -71,7 +72,7 @@ func TestCELTEncoderUpsample(t *testing.T) {
 			if _, err := e.Encode(a[:], pcm); err != nil {
 				t.Fatal(err)
 			}
-			if err := reference.encode(b[:], e.toc, up[:], false); err != nil {
+			if err := reference.encode(b[:], e.toc, up[:], detector.detect(pcm, 2)); err != nil {
 				t.Fatal(err)
 			}
 			if a != b {

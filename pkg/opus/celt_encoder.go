@@ -79,7 +79,15 @@ func (s *celtFrameEncoder) encodeFrame(e *rangeEncoder, f celtFrame, pcm []int16
 		var target celtEnergy
 		s.analysis.analyze(f, transient, pcm, &spectrum, &target)
 		residual := encodeCELTCoarseEnergy(e, f, intra, &target, &s.energy)
-		tf := encodeCELTTimeFrequency(e, f, transient, [celtBandCount]bool{}, false)
+		var tfFlags [celtBandCount]bool
+		if transient {
+			// Keep the short blocks instead of recombining them into a
+			// single long block in the time-frequency stage.
+			for i := f.start; i < f.end; i++ {
+				tfFlags[i] = true
+			}
+		}
+		tf := encodeCELTTimeFrequency(e, f, transient, tfFlags, false)
 		a := encodeCELTAllocation(e, f, transient, celtAllocation{spread: celtSpreadNormal, trim: 5})
 		b := encodeCELTBitAllocation(e, f, a, f.end, f.end, false)
 		encodeCELTFineEnergy(e, f, &b, &s.energy, &residual)

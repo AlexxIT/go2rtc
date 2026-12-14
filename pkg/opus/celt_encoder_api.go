@@ -10,6 +10,7 @@ import (
 // one encoder per audio stream. CELTEncoder is not safe for concurrent use.
 type CELTEncoder struct {
 	state        celtFrameEncoder
+	transient    celtTransientDetector
 	toc          byte
 	frameSamples int
 	packetSize   int
@@ -57,6 +58,7 @@ func (e *CELTEncoder) PacketSize() int { return e.packetSize }
 // Reset discards prediction and overlap history, retaining the configuration.
 func (e *CELTEncoder) Reset() {
 	e.state = celtFrameEncoder{analysis: celtAnalysisState{upsample: e.state.analysis.upsample}}
+	e.transient = celtTransientDetector{}
 }
 
 // Encode encodes exactly FrameSamples interleaved PCM samples into dst.
@@ -68,8 +70,14 @@ func (e *CELTEncoder) Encode(dst []byte, src []int16) (int, error) {
 	if len(dst) < e.packetSize {
 		return 0, io.ErrShortBuffer
 	}
-	if err := e.state.encode(dst[:e.packetSize], e.toc, src, false); err != nil {
+	// Short blocks need enough bits to describe the time-domain detail.
+	// Below 16 kbit/s per channel prefer the more efficient long blocks.
+	next := e.transient
+	channels := 1 + int(e.toc>>2&1)
+	transient := next.detect(src, channels) && e.packetSize >= 40*channels
+	if err := e.state.encode(dst[:e.packetSize], e.toc, src, transient); err != nil {
 		return 0, err
 	}
+	e.transient = next
 	return e.packetSize, nil
 }
