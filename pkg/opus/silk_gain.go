@@ -28,11 +28,16 @@ func decodeSILKGains(d *rangeDecoder, signalType, subframes int, conditional boo
 			previous = max(hi<<3|lo, previous-16)
 		} else {
 			delta := d.decodeICDF(silkDeltaGainICDF[:], 8)
-			previous = min(63, max(0, 2*delta-16, previous+delta-4))
+			previous = silkDeltaGainIndex(previous, delta)
 		}
 		gains[i] = silkGainQ16(previous)
 	}
 	return gains, previous
+}
+
+// silkDeltaGainIndex reconstructs the gain index from a delta symbol.
+func silkDeltaGainIndex(previous, delta int) int {
+	return min(63, max(0, 2*delta-16, previous+delta-4))
 }
 
 func silkGainQ16(index int) int32 {
