@@ -90,10 +90,6 @@ func outputSpeaker(stream *streams.Stream, r io.ReadCloser) error {
 }
 
 func outputMedias(query url.Values) ([]*core.Media, bool, error) {
-	if len(query) == 0 {
-		return nil, false, nil // NUT defaults: one compatible video and audio track.
-	}
-
 	for key, values := range query {
 		if key != core.KindVideo && key != core.KindAudio && key != "speaker" {
 			return nil, false, fmt.Errorf("output: unsupported filter: %s", key)
@@ -103,18 +99,17 @@ func outputMedias(query url.Values) ([]*core.Media, bool, error) {
 		}
 	}
 
-	var medias []*core.Media
-	for _, kind := range []string{core.KindVideo, core.KindAudio} {
-		if values, ok := query[kind]; ok {
-			media := core.ParseQuery(url.Values{kind: values})[0]
-			if media.MatchAll() {
-				return nil, false, fmt.Errorf("output: multiple %s tracks are not supported", kind)
-			}
-			medias = append(medias, media)
+	medias := core.ParseQuery(query)
+	for _, media := range medias {
+		if media.MatchAll() {
+			return nil, false, fmt.Errorf("output: multiple %s tracks are not supported", media.Kind)
 		}
 	}
-	if len(medias) == 0 && !query.Has("speaker") {
-		return nil, false, fmt.Errorf("output: no media filters")
+
+	// Preserve video-first track order regardless of query map iteration.
+	if len(medias) == 2 && medias[0].Kind == core.KindAudio {
+		medias[0], medias[1] = medias[1], medias[0]
 	}
+
 	return medias, query.Has("speaker"), nil
 }

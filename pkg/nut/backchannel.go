@@ -56,7 +56,6 @@ type Backchannel struct {
 	*Producer
 
 	output *Consumer
-	media  *core.Media
 	clock  inputClock
 }
 
@@ -90,11 +89,11 @@ func NewBackchannel(prod *Producer, w io.WriteCloser, audio string) (*Backchanne
 	output.streams = []Stream{s}
 	prod.Medias = append(prod.Medias, media)
 
-	return &Backchannel{Producer: prod, output: output, media: media}, nil
+	return &Backchannel{Producer: prod, output: output}, nil
 }
 
 func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
-	if media != p.media || codec != media.Codecs[0] {
+	if media != p.output.Medias[0] || codec != media.Codecs[0] {
 		return core.ErrCantGetTrack
 	}
 

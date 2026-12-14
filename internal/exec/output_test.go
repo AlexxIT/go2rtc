@@ -24,6 +24,7 @@ func TestOutputMedias(t *testing.T) {
 		{"video", []string{core.KindVideo}, []string{core.CodecAny}, false},
 		{"audio", []string{core.KindAudio}, []string{core.CodecAny}, false},
 		{"audio=opus&video=h264", []string{core.KindVideo, core.KindAudio}, []string{core.CodecH264, core.CodecOpus}, false},
+		{"audio=copy&video=mjpeg&speaker", []string{core.KindVideo, core.KindAudio}, []string{core.CodecJPEG, core.CodecAny}, true},
 		{"video&speaker", []string{core.KindVideo}, []string{core.CodecAny}, true},
 		{"speaker", nil, nil, true},
 	} {
