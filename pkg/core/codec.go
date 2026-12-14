@@ -212,7 +212,7 @@ func ParseCodecString(s string) *Codec {
 		codec.Name = CodecPCMA
 	case "pcm_mulaw", "mulaw", "pcmu", "g711u":
 		codec.Name = CodecPCMU
-	case "g722":
+	case "g722", "adpcm_g722":
 		codec.Name = CodecG722
 		codec.ClockRate = 8000
 	case "aac", "mpeg4-generic":

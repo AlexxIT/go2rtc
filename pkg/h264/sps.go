@@ -252,31 +252,62 @@ func (s *SPS) scaling_list(r *bits.Reader, sizeOfScalingList int) {
 
 func (s *SPS) Profile() string {
 	switch s.profile_idc {
-	case 0x42:
+	case 66:
+		if s.profile_iop&0x40 != 0 {
+			return "Constrained Baseline"
+		}
 		return "Baseline"
-	case 0x4D:
+	case 77:
 		return "Main"
-	case 0x58:
+	case 88:
 		return "Extended"
-	case 0x64:
+	case 100:
 		return "High"
+	case 110:
+		return "High 10"
+	case 122:
+		return "High 4:2:2"
+	case 244:
+		return "High 4:4:4 Predictive"
 	}
-	return fmt.Sprintf("0x%02X", s.profile_idc)
+	return ""
+}
+
+func (s *SPS) Level() byte {
+	return s.level_idc
 }
 
 func (s *SPS) PixFmt() string {
-	if s.bit_depth_luma_minus8 == 0 {
-		switch s.chroma_format_idc {
-		case 1:
-			if s.video_full_range_flag == 1 {
-				return "yuvj420p"
-			}
-			return "yuv420p"
-		case 2:
-			return "yuv422p"
-		case 3:
-			return "yuv444p"
+	if s.chroma_format_idc != 0 && s.bit_depth_luma_minus8 != s.bit_depth_chroma_minus8 {
+		return ""
+	}
+
+	var name string
+	switch s.chroma_format_idc {
+	case 0:
+		name = "gray"
+	case 1:
+		name = "yuv420p"
+	case 2:
+		name = "yuv422p"
+	case 3:
+		if s.colour_description_present_flag != 0 && s.colour_description&0xff == 0 {
+			name = "gbrp"
+		} else {
+			name = "yuv444p"
 		}
+	default:
+		return ""
+	}
+
+	switch s.bit_depth_luma_minus8 {
+	case 0:
+		if s.video_full_range_flag == 1 && len(name) > 3 && name[:3] == "yuv" {
+			return "yuvj" + name[3:]
+		}
+		return name
+	case 1, 2, 4, 6:
+		return fmt.Sprintf("%s%dle", name, s.bit_depth_luma_minus8+8)
 	}
 	return ""
 }

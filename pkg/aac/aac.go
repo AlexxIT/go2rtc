@@ -79,6 +79,9 @@ func DecodeConfig(b []byte) (objType, sampleFreqIdx, channels byte, sampleRate u
 	}
 
 	channels = rd.ReadBits8(4)
+	if rd.EOF {
+		return 0, 0, 0, 0
+	}
 	return
 }
 

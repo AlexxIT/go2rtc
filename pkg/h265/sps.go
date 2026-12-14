@@ -57,6 +57,27 @@ func (s *SPS) Size() (uint16, uint16) {
 	return uint16(width - cropX), uint16(height - cropY)
 }
 
+func (s *SPS) Profile() string {
+	if s.general_profile_space != 0 {
+		return ""
+	}
+	switch s.general_profile_idc {
+	case 1:
+		return "Main"
+	case 2:
+		return "Main 10"
+	case 3:
+		return "Main Still Picture"
+	case 4:
+		return "Rext"
+	}
+	return ""
+}
+
+func (s *SPS) Level() byte {
+	return s.general_level_idc
+}
+
 func DecodeSPS(nalu []byte) *SPS {
 	if len(nalu) < 2 || nalu[0]&0xFE != NALUTypeSPS<<1 || nalu[1]&7 == 0 {
 		return nil

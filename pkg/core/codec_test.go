@@ -130,10 +130,14 @@ func TestUnmarshalCodecMalformedRtpmap(t *testing.T) {
 }
 
 func TestG722Codec(t *testing.T) {
-	codec := ParseCodecString("g722")
-	if want := (Codec{Name: CodecG722, ClockRate: 8000}); codec == nil || *codec != want {
-		t.Fatalf("ParseCodecString(g722) = %#v, want %#v", codec, want)
+	for _, name := range []string{"g722", "adpcm_g722"} {
+		codec := ParseCodecString(name)
+		if want := (Codec{Name: CodecG722, ClockRate: 8000}); codec == nil || *codec != want {
+			t.Fatalf("ParseCodecString(%s) = %#v, want %#v", name, codec, want)
+		}
 	}
+
+	codec := ParseCodecString("g722")
 	if got := codec.SampleRate(); got != 16000 {
 		t.Fatalf("SampleRate() = %d, want 16000", got)
 	}
