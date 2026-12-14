@@ -16,13 +16,31 @@ func (s *celtDecoder) decode(d *rangeDecoder, f celtFrame, dst []int16) error {
 
 func (s *celtDecoder) decodeMix(d *rangeDecoder, f celtFrame, dst, low []int16) error {
 	if s.channels == 0 {
-		s.channels = f.channels
 		for c := range s.prev1 {
 			for i := range s.prev1[c] {
 				s.prev1[c][i], s.prev2[c][i] = -28<<10, -28<<10
 			}
 		}
 	}
+
+	// The API follows the packet channel count, unlike libopus's fixed
+	// output count. Downmix the linear synthesis history, or duplicate it
+	// when expanding to stereo. Energy prediction is merged by the entropy
+	// decoder, not by averaging the log energies here.
+	if s.channels == 2 && f.channels == 1 {
+		for i := range s.mdct.tail[0] {
+			s.mdct.tail[0][i] = .5 * (s.mdct.tail[0][i] + s.mdct.tail[1][i])
+		}
+		for i := range s.filter.history[0] {
+			s.filter.history[0][i] = .5 * (s.filter.history[0][i] + s.filter.history[1][i])
+		}
+		s.filter.memory[0] = .5 * (s.filter.memory[0] + s.filter.memory[1])
+	} else if s.channels == 1 && f.channels == 2 {
+		s.mdct.tail[1] = s.mdct.tail[0]
+		s.filter.history[1] = s.filter.history[0]
+		s.filter.memory[1] = s.filter.memory[0]
+	}
+	s.channels = f.channels
 
 	h := decodeCELTHeader(d, f)
 	var spectrum celtSpectrum

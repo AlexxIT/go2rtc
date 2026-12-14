@@ -7,6 +7,7 @@ import "errors"
 func (d *Decoder) decodeHybrid(r *rangeDecoder, f celtFrame, dst []int16) error {
 	var native [320 * 2]int16
 	n := f.samples() / 3
+	d.prepareSILKResampler(16000, f.channels)
 	d.silk.decode(r, native[:n*f.channels], 16000, n/80, 1, f.channels)
 	if r.failed || r.tell() > len(r.data)*8 {
 		return errors.New("opus: invalid hybrid SILK layer")

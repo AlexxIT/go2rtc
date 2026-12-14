@@ -10,7 +10,6 @@ import (
 // The zero value is ready to use. Use one decoder per audio stream.
 // Supports SILK, CELT and Hybrid, including mode transitions.
 // PLC and FEC recovery are not implemented.
-// Reset is required when changing CELT/Hybrid channel count.
 // Decoder is not safe for concurrent use.
 type Decoder struct {
 	silk           silkDecoder
@@ -29,7 +28,7 @@ func (d *Decoder) Reset() {
 // Decode decodes one complete Opus packet (including its TOC). It returns
 // the number of int16 samples written, native sample rate and channel count.
 // SILK uses its native sample rate; CELT and Hybrid return 48000 Hz PCM.
-// The rate and channel count can change between SILK packets. Resampling
+// The rate and channel count can change between packets. Resampling
 // and channel conversion are the responsibility of the caller.
 // dst must have room for the entire packet (at most 120 ms of audio).
 // On error n, rate and channels are zero; dst and decoder history are unchanged.
@@ -50,9 +49,6 @@ func (d *Decoder) Decode(dst []int16, packet []byte) (n, rate, channels int, err
 	f, isCELT := celtFrameFromTOC(packet[0])
 	if isCELT {
 		rate, samples = 48000, f.samples()*channels
-		if (d.mode != "silk" || d.prevRedundancy) && d.celt.channels != 0 && d.celt.channels != channels {
-			return 0, 0, 0, errors.New("opus: CELT channel count changed (reset required)")
-		}
 	}
 	n = samples * len(frames)
 	if len(dst) < n {

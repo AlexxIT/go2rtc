@@ -98,13 +98,10 @@ func TestDecoderCELTErrorsAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, pcm := d, dst
-	stereo := slices.Clone(packet)
-	stereo[0] |= 4
 	for _, test := range []struct {
 		packet []byte
 		short  bool
 	}{
-		{stereo, false},
 		{[]byte{0xf8}, false},
 		{[]byte{0xf8, 255}, false},
 		{packet, true},

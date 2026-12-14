@@ -91,9 +91,7 @@ func (d *Decoder) decodeSILKPacket(dst []int16, frames [][]byte, rate, ms, chann
 			next.silk = silkDecoder{}
 			next.resampler = [2]silkResampler48{}
 		}
-		if next.silk.rate != rate || next.silk.count != channels {
-			next.resampler = [2]silkResampler48{}
-		}
+		next.prepareSILKResampler(rate, channels)
 		out := pcm[i*samples : (i+1)*samples]
 		next.silk.decode(&r, out, rate, min(ms, 20)/5, max(1, ms/20), channels)
 		// Keep the WB resampler warm for a later SILK -> Hybrid transition.
@@ -122,7 +120,7 @@ func (d *Decoder) finishSILK(r *rangeDecoder, dst []int16, rate, channels int) e
 	d.finalRange = r.rng
 	previous := d.prevRedundancy
 	d.prevRedundancy = len(data) != 0 && !toSILK
-	if d.mode == "hybrid" && d.celt.channels == channels && !(len(data) != 0 && toSILK) {
+	if d.mode == "hybrid" && !(len(data) != 0 && toSILK) {
 		// Finish the pending MDCT overlap with a silent 2.5 ms frame. The
 		// low-pass removes most of the high band before native-rate mixing.
 		f := silkTransitionFrame(rate, channels)
@@ -143,7 +141,7 @@ func (d *Decoder) finishSILK(r *rangeDecoder, dst []int16, rate, channels int) e
 		d.celt = celtDecoder{}
 		return nil
 	}
-	if !toSILK || d.celt.channels != channels {
+	if !toSILK {
 		d.celt = celtDecoder{}
 	}
 	var transition [480]int16

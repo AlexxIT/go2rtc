@@ -86,3 +86,28 @@ func (s *silkResampler48) process(dst, src []int16, stride int) {
 		s.delay[i] = src[(n-len(s.delay)+i)*stride]
 	}
 }
+
+// Preserve the linear resampling history when the native channel count
+// changes. SILK's mid/side prediction history is managed separately.
+func (d *Decoder) prepareSILKResampler(rate, channels int) {
+	if d.silk.rate != rate {
+		d.resampler = [2]silkResampler48{}
+		return
+	}
+	if d.silk.count == 1 && channels == 2 {
+		d.resampler[1] = d.resampler[0]
+	} else if d.silk.count == 2 && channels == 1 {
+		a, b := &d.resampler[0], &d.resampler[1]
+		for i := range a.delay {
+			a.delay[i] = int16((int32(a.delay[i]) + int32(b.delay[i])) >> 1)
+		}
+		for i := range a.fir {
+			a.fir[i] = int16((int32(a.fir[i]) + int32(b.fir[i])) >> 1)
+		}
+		for i := range a.iir {
+			for j := range a.iir[i] {
+				a.iir[i][j] = int32((int64(a.iir[i][j]) + int64(b.iir[i][j])) >> 1)
+			}
+		}
+	}
+}
