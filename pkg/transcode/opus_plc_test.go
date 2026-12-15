@@ -267,6 +267,10 @@ func TestOpusRTPPartialFEC(t *testing.T) {
 	testOpusRTPFEC(t, "partial_fec")
 }
 
+func TestOpusRTPTrailingFEC(t *testing.T) {
+	testOpusRTPFEC(t, "trailing_fec")
+}
+
 func testOpusRTPFEC(t *testing.T, name string) {
 	t.Helper()
 	f, err := os.Open("../opus/testdata/" + name + ".json.gz")

@@ -44,9 +44,9 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 	count, subframes := max(1, ms/20), min(ms, 20)/5
 	r := newRangeDecoder(frames[0])
 	h := decodeSILKHeader(&r, count, channels)
-	// Require the last mid frame until trailing-loss recovery is validated.
+	// At least one mid frame must carry redundancy.
 	// Side LBRR also needs its corresponding mid stereo predictor.
-	if h.lbrr[0]&(1<<(count-1)) == 0 || h.lbrr[1]&^h.lbrr[0] != 0 {
+	if h.lbrr[0] == 0 || h.lbrr[1]&^h.lbrr[0] != 0 {
 		return 0, nil
 	}
 

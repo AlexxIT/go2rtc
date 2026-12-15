@@ -32,12 +32,20 @@ three unavailable/incomplete LBRR cases.
 ## Partial FEC
 
 `partial_fec.json.gz` uses the same encoder settings and reference format.
-It contains 13 recoverable partial masks (including missing leading mid
-frames, missing side frames and Hybrid) and two unsupported masks (missing
-final mid or side data without the corresponding mid). Three previously
+It contains 14 recoverable partial masks (including missing leading or
+trailing mid frames, missing side frames and Hybrid) and one unsupported
+mask (side data without the corresponding mid). Three previously
 unsupported vectors were moved here from the complete FEC suites. The PCM
 regression threshold is lower because missing SILK frames use approximate
 excitation PLC; the next frame is also compared against whole-packet PLC.
+
+`trailing_fec.json.gz` contains 12 additional cases with a missing final
+mid frame, selected from libopus 1.5.2 SILK encodes at 16/24/32 kbit/s
+per channel, with 40/60 ms frames, forced NB/MB/WB, mono or stereo,
+voice signal, VOIP, VBR, FEC and 30 percent packet loss. The input is
+the same speech fixture, with the stereo mixing described above.
+The tests compare both recovered and subsequent PCM against libopus
+and against native whole-packet PLC.
 
 ## SILK PLC
 
