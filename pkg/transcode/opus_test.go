@@ -14,7 +14,7 @@ import (
 func TestOpusTranscode(t *testing.T) {
 	for _, channels := range []uint8{1, 2} {
 		linear := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: channels}
-		codec := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: channels, PayloadType: 111}
+		codec := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: channels, PayloadType: 111, FmtpLine: "stereo=1"}
 		if !CanTranscode(codec, linear) || !CanTranscode(linear, codec) {
 			t.Fatal("Opus conversion not supported")
 		}
@@ -185,7 +185,7 @@ func TestOpusCameraFormats(t *testing.T) {
 			{1, 2, 2, core.PayloadTypeRAW}, // preserve raw output layout
 		} {
 			src := &core.Codec{Name: core.CodecPCML, ClockRate: tt.rate, Channels: layout.src, PayloadType: core.PayloadTypeRAW}
-			dst := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: layout.dst, PayloadType: layout.payloadType}
+			dst := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: layout.dst, PayloadType: layout.payloadType, FmtpLine: "stereo=1"}
 			originalSrc, originalDst := *src, *dst
 			decoder, err := opus.NewDecoder(48000, int(layout.dst))
 			if err != nil {

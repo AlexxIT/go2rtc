@@ -42,20 +42,19 @@ func newConverter(dst, src *core.Codec, emit func([]byte, uint32)) func([]byte) 
 	}
 
 	rate, channels := dst.SampleRate(), int(max(dst.Channels, 1))
+	var encode func([]int16)
 	if dst.Name == core.CodecOpus {
-		// The RTP clock is always 48 kHz, independently of the encoded bandwidth.
-		rate = opusEncoderRate(src.SampleRate())
-		if dst.IsRTP() {
-			// Opus RTP can carry mono even when SDP advertises two channels.
-			channels = min(channels, int(max(src.Channels, 1)))
-		}
+		var bitrate int
+		rate, channels, bitrate = opusEncoderFormat(dst, src)
+		encode = newOpusEncoder(rate, channels, bitrate, emit)
+	} else {
+		encode = newEncoder(dst, emit)
 	}
 
-	filter := newFilter(rate, channels, src)
-	encode := newEncoder(dst, rate, channels, emit)
 	if encode == nil {
 		return nil
 	}
+	filter := newFilter(rate, channels, src)
 
 	frameSize := pcm.BytesPerRTPTick(src)
 	return func(b []byte) {

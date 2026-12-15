@@ -7,51 +7,16 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flac"
 	"github.com/AlexxIT/go2rtc/pkg/g722"
-	"github.com/AlexxIT/go2rtc/pkg/opus"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
 // newEncoder converts interleaved signed 16-bit PCM to encoded audio.
 // It emits complete payloads and their durations in RTP clock ticks.
 // The callback runs synchronously; partial frames may be buffered.
-func newEncoder(codec *core.Codec, rate uint32, channels int, emit func([]byte, uint32)) func([]int16) {
+func newEncoder(codec *core.Codec, emit func([]byte, uint32)) func([]int16) {
+	channels := int(max(codec.Channels, 1))
+
 	switch codec.Name {
-	case core.CodecOpus:
-		// Use a smaller fixed bit budget for narrowband and wideband audio.
-		bitrate := 32000
-		switch rate {
-		case 8000:
-			bitrate = 16000
-		case 16000:
-			bitrate = 24000
-		}
-		encoder, err := opus.NewCELTEncoder(int(rate), channels, bitrate*channels)
-		if err != nil {
-			return nil
-		}
-
-		// Opus uses a 48 kHz RTP clock and 20 ms frames (960 ticks).
-		frameSize := encoder.FrameSamples()
-		frame := make([]int16, 0, frameSize)
-		return func(samples []int16) {
-			for len(samples) > 0 {
-				n := min(frameSize-len(frame), len(samples))
-				frame = append(frame, samples[:n]...)
-				samples = samples[n:]
-
-				if len(frame) < frameSize {
-					continue
-				}
-
-				payload := make([]byte, encoder.PacketSize())
-				n, err := encoder.Encode(payload, frame)
-				frame = frame[:0]
-				if err == nil {
-					emit(payload[:n], 960)
-				}
-			}
-		}
-
 	case core.CodecAAC:
 		// Target two bits per sample per channel (e.g. 32 kbit/s at 16 kHz mono).
 		bitrate := int(codec.ClockRate) * channels * 2
@@ -149,21 +114,6 @@ func newEncoder(codec *core.Codec, rate uint32, channels int, emit func([]byte, 
 		}
 	}
 	return nil
-}
-
-// Choose the smallest supported CELT input rate that preserves the source
-// bandwidth. G.722's actual PCM rate is supplied by Codec.SampleRate.
-func opusEncoderRate(rate uint32) uint32 {
-	switch {
-	case rate <= 8000:
-		return 8000
-	case rate <= 16000:
-		return 16000
-	case rate <= 24000:
-		return 24000
-	default:
-		return 48000
-	}
 }
 
 func encodePCM(src []int16) []byte {
