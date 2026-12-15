@@ -10,7 +10,7 @@ import (
 // FixedDecoder decodes to a fixed PCM sample rate and channel count.
 // Create it with NewDecoder. Like Decoder, it is not safe for concurrent use.
 // Conceal provides output PCM concealment for explicitly reported losses.
-// Codec-state PLC and FEC recovery are not implemented.
+// DecodeFEC can recover complete mono SILK LBRR frames.
 type FixedDecoder struct {
 	decoder        Decoder
 	rate, channels int
@@ -56,7 +56,12 @@ func (d *FixedDecoder) Decode(dst []int16, packet []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	frames := n / channels
+	return d.writePCM(dst, pcm[:n], channels, &next)
+}
+
+// Convert decoded 48 kHz audio and commit the decoder state only on success.
+func (d *FixedDecoder) writePCM(dst, pcm []int16, channels int, next *Decoder) (int, error) {
+	frames := len(pcm) / channels
 	ratio := 48000 / d.rate
 	samples := frames / ratio * d.channels
 	if len(dst) < samples {
@@ -95,7 +100,7 @@ func (d *FixedDecoder) Decode(dst []int16, packet []byte) (int, error) {
 			copy(d.history[c][:], work[frames:frames+96])
 		}
 	}
-	d.decoder = next
+	d.decoder = *next
 	d.plc.decoded(dst[:samples], d.rate, d.channels)
 	return samples, nil
 }

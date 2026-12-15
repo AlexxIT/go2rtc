@@ -2,8 +2,12 @@ package transcode
 
 import (
 	"bytes"
+	"compress/gzip"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"testing"
 	"time"
 
@@ -37,6 +41,7 @@ type opusPLCInput struct {
 	payload []byte
 	drop    bool
 	reset   bool
+	fec     bool
 }
 
 // Compare automatic recovery against explicit Conceal calls, including the
@@ -73,9 +78,16 @@ func checkOpusPLC(t *testing.T, channels int, steps []opusPLCInput) {
 			decoder.Reset()
 		}
 		if step.gap != 0 {
-			n, err := decoder.Conceal(pcm, time.Duration(step.gap)*time.Second/48000)
-			if err != nil {
-				t.Fatal(err)
+			duration := time.Duration(step.gap) * time.Second / 48000
+			var n int
+			var err error
+			if step.fec {
+				n, err = decoder.DecodeFEC(pcm, step.payload, duration)
+			} else {
+				n, err = decoder.Conceal(pcm, duration)
+			}
+			if err != nil || n != step.gap*channels {
+				t.Fatalf("recovery: %d %v", n, err)
 			}
 			want = append(want, encodePCM(pcm[:n]))
 		}
@@ -233,6 +245,54 @@ func TestOpusPLCReencode(t *testing.T) {
 			}
 		} else if count != 3 || ts != 1280 {
 			t.Fatalf("PCM output: %d packets, %d ticks", count, ts)
+		}
+	}
+}
+
+// Exercise actual libopus LBRR, not packets from the local encoder (which
+// does not generate FEC). Compare automatic recovery against the public API.
+func TestOpusRTPFEC(t *testing.T) {
+	f, err := os.Open("../opus/testdata/silk_fec.json.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	var vs []struct {
+		Rate, Ms  int
+		Packets   []string
+		Next      string
+		Available bool
+	}
+	if err = json.NewDecoder(z).Decode(&vs); err != nil {
+		t.Fatal(err)
+	}
+	decode := func(s string) []byte {
+		p, err := hex.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for i, v := range vs {
+		for _, ch := range []int{1, 2} {
+			for _, missing := range []uint16{1, 2} {
+				t.Run(fmt.Sprintf("%d/%d/%d", i, ch, missing), func(t *testing.T) {
+					ticks := v.Ms * 48
+					steps := make([]opusPLCInput, 0, len(v.Packets)+1)
+					for j, p := range v.Packets {
+						steps = append(steps, opusPLCInput{seq: uint16(j), ts: uint32(j * ticks), payload: decode(p)})
+					}
+					// A gap of this duration could also span two shorter packets. FEC
+					// is not used if two sequence numbers are missing.
+					steps = append(steps, opusPLCInput{seq: uint16(len(v.Packets)) + missing, ts: uint32((len(v.Packets) + 1) * ticks), gap: ticks, payload: decode(v.Next), fec: v.Available && missing == 1})
+					checkOpusPLC(t, ch, steps)
+				})
+			}
 		}
 	}
 }

@@ -161,7 +161,15 @@ func newOpusDecoder(codec *core.Codec, emit func([]int16)) func([]byte, *rtp.Hea
 			gap := int32(header.Timestamp - nextTS)
 			if missing > 0 && gap >= int32(missing)*120 && gap <= 5760 && gap%120 == 0 && opus.PacketSamples(payload) != 0 {
 				duration := time.Duration(gap) * time.Second / 48000
-				if n, err := decoder.Conceal(pcm, duration); err == nil {
+				// LBRR can recover the immediately preceding packet only.
+				var n int
+				if missing == 1 {
+					n, _ = decoder.DecodeFEC(pcm, payload, duration)
+				}
+				if n == 0 {
+					n, _ = decoder.Conceal(pcm, duration)
+				}
+				if n != 0 {
 					emit(pcm[:n])
 					// Do not conceal the same gap again if Decode fails below.
 					nextSeq, nextTS = header.SequenceNumber, header.Timestamp
