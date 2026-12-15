@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/device"
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/hardware"
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/virtual"
-	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/ffmpeg"
@@ -163,6 +163,9 @@ func newProducer(source string) (core.Producer, error) {
 	}
 
 	args := parseArgs(source[7:])
+	if args == nil {
+		return nil, errors.New("ffmpeg: RTSP server is not available")
+	}
 
 	// Auto selection opens the actual FFmpeg producer once the output
 	// codec is known. Its rewritten URL selects the input transport.
@@ -270,7 +273,13 @@ func parseArgs(s string) *sourceArgs {
 			inputStream = stream
 			args.Input = inputTemplate("input", "pipe:0", query)
 		} else {
-			s = "rtsp://127.0.0.1:" + rtsp.Port + "/" + url.PathEscape(s)
+			// Resolve the local stream URL without depending on the RTSP server.
+			location, err := streams.Location("rtsp:" + s)
+			if err != nil || location == "" {
+				return nil
+			}
+			s = location
+
 			switch {
 			case args.Video > 0 && args.Audio == 0:
 				s += "?video"
