@@ -3,6 +3,7 @@ package transcode
 import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/pion/rtp"
 )
 
 // Bytes converts codec payloads to a single PCM, G.711 or G.722 payload.
@@ -28,17 +29,23 @@ func Bytes(dst, src *core.Codec) func([]byte) []byte {
 	}
 }
 
-// newConverter connects the decoder, PCM filter and encoder.
-// The encoder may emit zero or more payloads with RTP clock durations.
+// newConverter converts complete codec payloads without RTP loss detection.
 func newConverter(dst, src *core.Codec, emit func([]byte, uint32)) func([]byte) {
-	// G.722 has a single supported format. Avoid decoding and reencoding it.
-	if src.Name == core.CodecG722 && dst.Name == core.CodecG722 {
-		return func(b []byte) { emit(b, uint32(len(b))) }
+	convert := newPacketConverter(dst, src, emit)
+	if convert == nil {
+		return nil
 	}
 
-	decode := newDecoder(src)
-	if decode == nil {
-		return nil
+	return func(b []byte) { convert(b, nil) }
+}
+
+// newPacketConverter connects the decoder, PCM filter and encoder.
+// A nil RTP header means raw input. The encoder may emit zero or more
+// payloads with RTP clock durations.
+func newPacketConverter(dst, src *core.Codec, emit func([]byte, uint32)) func([]byte, *rtp.Header) {
+	// G.722 has a single supported format. Avoid decoding and reencoding it.
+	if src.Name == core.CodecG722 && dst.Name == core.CodecG722 {
+		return func(b []byte, _ *rtp.Header) { emit(b, uint32(len(b))) }
 	}
 
 	rate, channels := dst.SampleRate(), int(max(dst.Channels, 1))
@@ -56,16 +63,28 @@ func newConverter(dst, src *core.Codec, emit func([]byte, uint32)) func([]byte) 
 	}
 	filter := newFilter(rate, channels, src)
 
+	output := func(samples []int16) {
+		if len(samples) != 0 {
+			encode(filter(samples))
+		}
+	}
+
+	if src.Name == core.CodecOpus {
+		return newOpusDecoder(src, output)
+	}
+
+	decode := newDecoder(src)
+	if decode == nil {
+		return nil
+	}
+
 	frameSize := pcm.BytesPerRTPTick(src)
-	return func(b []byte) {
+	return func(b []byte, _ *rtp.Header) {
 		// Ignore an incomplete input frame, including a partial stereo pair.
 		if frameSize > 1 {
 			b = b[:len(b)/frameSize*frameSize]
 		}
 
-		samples := decode(b)
-		if len(samples) != 0 {
-			encode(filter(samples))
-		}
+		output(decode(b))
 	}
 }

@@ -3,9 +3,11 @@ package transcode
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/opus"
+	"github.com/pion/rtp"
 )
 
 // opusEncoderFormat chooses the PCM format and total bitrate independently
@@ -118,5 +120,66 @@ func newOpusEncoder(rate uint32, channels, bitrate int, emit func([]byte, uint32
 				emit(payload[:n], 960)
 			}
 		}
+	}
+}
+
+// newOpusDecoder emits decoded PCM and, for RTP input, conceals short losses
+// before decoding the next received packet. No jitter buffer is introduced.
+func newOpusDecoder(codec *core.Codec, emit func([]int16)) func([]byte, *rtp.Header) {
+	channels := int(max(codec.Channels, 1))
+	decoder, err := opus.NewDecoder(48000, channels)
+	if err != nil {
+		return nil
+	}
+
+	// An Opus packet may contain up to 120 ms of audio.
+	pcm := make([]int16, 5760*channels)
+	var tracked bool
+	var ssrc, nextTS uint32
+	var nextSeq uint16
+
+	return func(payload []byte, header *rtp.Header) {
+		// Raw payloads (including Bytes) have no usable RTP sequence number.
+		track := codec.IsRTP() && header != nil && header.Version == 2
+		if !track {
+			tracked = false
+		} else if tracked && header.SSRC != ssrc {
+			// Do not carry PLC history between RTP sources.
+			decoder.Reset()
+			tracked = false
+		}
+
+		if track && tracked {
+			// Signed differences handle wraparound and reject late packets.
+			missing := int16(header.SequenceNumber - nextSeq)
+			if missing < 0 {
+				return
+			}
+
+			// DTX may jump timestamps without skipping sequence numbers.
+			// Only recover plausible gaps of at most 120 ms, in 2.5 ms steps.
+			gap := int32(header.Timestamp - nextTS)
+			if missing > 0 && gap >= int32(missing)*120 && gap <= 5760 && gap%120 == 0 && opus.PacketSamples(payload) != 0 {
+				duration := time.Duration(gap) * time.Second / 48000
+				if n, err := decoder.Conceal(pcm, duration); err == nil {
+					emit(pcm[:n])
+					// Do not conceal the same gap again if Decode fails below.
+					nextSeq, nextTS = header.SequenceNumber, header.Timestamp
+				}
+			}
+		}
+
+		n, err := decoder.Decode(pcm, payload)
+		if err != nil {
+			return
+		}
+
+		if track {
+			ssrc = header.SSRC
+			nextSeq = header.SequenceNumber + 1
+			nextTS = header.Timestamp + uint32(n/channels)
+			tracked = true
+		}
+		emit(pcm[:n])
 	}
 }

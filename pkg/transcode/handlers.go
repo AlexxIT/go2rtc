@@ -38,7 +38,7 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 	// An input packet may produce no output or several encoded frames.
 	// Encoders emit synchronously, so the current packet is available here.
 	var input *rtp.Packet
-	convert := newConverter(dst, src, func(payload []byte, duration uint32) {
+	convert := newPacketConverter(dst, src, func(payload []byte, duration uint32) {
 		if len(payload) == 0 {
 			return
 		}
@@ -66,7 +66,7 @@ func Handler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 
 	h := func(packet *rtp.Packet) {
 		input = packet
-		convert(packet.Payload)
+		convert(packet.Payload, &packet.Header)
 		input = nil
 	}
 
