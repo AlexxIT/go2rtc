@@ -58,7 +58,7 @@ Audio can also be sent directly to a camera:
 ffmpeg -re -i sound.mp3 -c:a pcm_s16le -ar 16000 -ac 1 -f nut pipe:1 | go2rtc -c camera.yaml -o 'camera1?speaker' > /dev/null
 ```
 
-For automatic backchannel, `starttimeout` includes NUT metadata discovery and `timeout` bounds each stdin write. Speaker-only sources have no streaming stdout read timeout. For other pipe sources without an explicit input, stdin is closed after probing. Use `#backchannel=0` for commands that need EOF on stdin before writing stdout.
+For automatic backchannel, `starttimeout` includes NUT metadata discovery and `timeout` bounds each stdin write. Speaker-only sources have no streaming stdout read timeout. A regular stdin write error closes only the reverse channel of a duplex source; a write timeout still stops the process. For other pipe sources without an explicit input, stdin is closed after probing. Use `#backchannel=0` for commands that need EOF on stdin before writing stdout.
 
 ## Logging
 

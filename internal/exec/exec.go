@@ -144,10 +144,14 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 				if bc, ok := prod.(interface {
 					WithBackchannel(io.WriteCloser) (core.Producer, error)
 				}); ok {
-					// Bound each reverse audio write. Unlike pipeInput, closing
-					// this writer stops the child so a failed backchannel can
-					// trigger normal producer reconnect.
-					prod, err = bc.WithBackchannel(core.NewTimeoutWriter(p, timeout))
+					// A duplex source may keep streaming even if its speaker
+					// fails. Close only stdin on write errors in that case.
+					// A speaker-only source must stop the child on failure.
+					var writer core.DeadlineWriter = p
+					if len(prod.GetMedias()) != 0 {
+						writer = pipeInput{p}
+					}
+					prod, err = bc.WithBackchannel(core.NewTimeoutWriter(writer, timeout))
 					if err != nil {
 						return nil, err
 					}
