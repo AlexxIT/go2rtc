@@ -1,4 +1,4 @@
-package magic
+package keyframe
 
 import (
 	"io"
@@ -17,7 +17,7 @@ type Keyframe struct {
 }
 
 // Deprecated: should be rewritten
-func NewKeyframe() *Keyframe {
+func New() *Keyframe {
 	medias := []*core.Media{
 		{
 			Kind:      core.KindVideo,

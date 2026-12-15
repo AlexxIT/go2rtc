@@ -9,8 +9,8 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flv"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
-	"github.com/AlexxIT/go2rtc/pkg/magic/bitstream"
-	"github.com/AlexxIT/go2rtc/pkg/magic/mjpeg"
+	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
+	"github.com/AlexxIT/go2rtc/pkg/mpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/nut"
@@ -28,7 +28,7 @@ func Open(rd core.PeekReader) (core.Producer, error) {
 
 	switch string(b) {
 	case annexb.StartCode:
-		return bitstream.Open(rd)
+		return mpeg.Open(rd)
 	case wav.FourCC:
 		return wav.Open(rd)
 	case y4m.FourCC:
