@@ -58,6 +58,10 @@ var log zerolog.Logger
 // Return nil cleanup if there are no attached resources to release.
 type Input func(io.WriteCloser) (func(), error)
 
+type backchannelProducer interface {
+	WithBackchannel(io.WriteCloser, string) (core.Producer, error)
+}
+
 // Open starts an external media source with optional input from a stream.
 // The input callback and the output transport are independent: a child can
 // receive media over stdin and publish it over stdout or a local server.
@@ -94,7 +98,9 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 			return nil, errors.New("exec: backchannel cannot publish RTSP")
 		}
 
-		backchannel, err := prepareBackchannel(query)
+		// Validate the backchannel before launch and bind its writer afterwards.
+		writer := core.NewTimeoutWriter(nil, timeout)
+		backchannel, err := prepareBackchannel(query, writer)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +109,7 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 		open = func(p *exec.Process) (connection, error) {
 			// Unlike pipeInput, closing this writer stops the child.
 			// Otherwise a write-only source could wait forever after a write error.
-			backchannel.Writer = core.NewTimeoutWriter(p, timeout)
+			writer.DeadlineWriter = p
 			return backchannel, nil
 		}
 
@@ -151,9 +157,7 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 			if input == nil && opt.Stdin {
 				// Only formats supporting backchannels need to inspect their
 				// metadata. They may return a producer with an audio sink.
-				if bc, ok := prod.(interface {
-					WithBackchannel(io.WriteCloser) (core.Producer, error)
-				}); ok {
+				if bc, ok := prod.(backchannelProducer); ok {
 					// A duplex source may keep streaming even if its speaker
 					// fails. Close only stdin on write errors in that case.
 					// A speaker-only source must stop the child on failure.
@@ -161,7 +165,12 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 					if len(prod.GetMedias()) != 0 {
 						writer = pipeInput{p}
 					}
-					prod, err = bc.WithBackchannel(core.NewTimeoutWriter(writer, timeout))
+					// The parent selects the reverse audio format.
+					audio := query.Get("audio")
+					if audio == "" {
+						audio = "PCML/16000"
+					}
+					prod, err = bc.WithBackchannel(core.NewTimeoutWriter(writer, timeout), audio)
 					if err != nil {
 						return nil, err
 					}

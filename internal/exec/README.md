@@ -4,7 +4,7 @@ Exec source can run any external application and expect data from it. Two transp
 
 If you want to use **RTSP** transport, the command must contain the `{output}` argument in any place. On launch, it will be replaced by the local address of the RTSP server.
 
-**pipe** reads data from app stdout in different formats: **MJPEG**, **H.264/H.265 bitstream**, **MPEG-TS**, **NUT**. Explicit backchannel sources (`#backchannel=1`) write WAV or raw audio to app stdin. NUT sources can also announce a reverse audio channel in container metadata.
+**pipe** reads data from app stdout in different formats: **MJPEG**, **H.264/H.265 bitstream**, **MPEG-TS**, **NUT**. Explicit backchannel sources (`#backchannel=1`) write NUT, WAV or raw audio to app stdin. NUT sources can also announce a reverse audio channel in container metadata.
 
 The source can be used with:
 
@@ -21,7 +21,7 @@ Exec commands support parameters (format: `exec:{command}#{param1}#{param2}`):
 - `killsignal` - signal which will be sent to stop the process (numeric form)
 - `killtimeout` - time in seconds for forced termination with sigkill
 - `backchannel` - enable backchannel for two-way audio
-- `format` - backchannel format (`wav` by default, `pcm` for raw audio)
+- `format` - backchannel format (`nut` by default, `wav` for WAV, `pcm` for raw audio)
 - `starttimeout` - startup timeout (default 30 seconds for pipe and RTSP sources)
 - `timeout` - streaming read or backchannel write timeout (default 5 seconds)
 
@@ -50,7 +50,7 @@ streams:
   speaker: exec:go2rtc -c camera.yaml -o camera1?speaker
 ```
 
-The child writes NUT to stdout. With `speaker`, metadata announces a reverse NUT channel with mono signed 16-bit little-endian PCM at 16000 Hz on stdin. In speaker-only mode stdout contains a metadata-only NUT header and is then closed. This header is intended for go2rtc, not FFmpeg. No `#backchannel=1` or FFmpeg is needed.
+The child writes NUT to stdout. With `speaker`, an empty metadata tag announces a reverse NUT channel on stdin. The parent selects the audio format with `#audio`, defaulting to `s16le/16000`. In speaker-only mode stdout contains a metadata-only NUT header and is then closed. This header is intended for go2rtc, not FFmpeg. No `#backchannel=1` or FFmpeg is needed.
 
 Audio can also be sent directly to a camera:
 
@@ -76,19 +76,22 @@ The application's own verbosity is controlled by its command-line arguments. For
 
 ## Backchannel
 
-WAV sends a streaming header with the negotiated audio codec, sample rate and channel count, followed by the audio payload. No input sample rate or raw codec needs to be specified in FFplay. By default, PCML, PCMA and PCMU are copied with their original sample rate and channel count, or converted to a supported WAV codec if needed.
+NUT is the default format for explicit backchannels (`#backchannel=1`). Without `#audio`, the input audio format is preserved for PCM, G.711, G.722, AAC and stereo Opus when supported by the NUT muxer. Unsupported input formats require an explicit `#audio` selection for transcoding. Use `#audio=s16le/16000` to request a fixed format. The first attached track determines the NUT stream format until the pipe is closed; subsequent tracks must be compatible with it.
+
+WAV (`#format=wav`) sends a streaming header with the negotiated audio codec, sample rate and channel count, followed by the audio payload. No input sample rate or raw codec needs to be specified in FFplay. By default, PCML, PCMA and PCMU are copied with their original sample rate and channel count, or converted to a supported WAV codec if needed.
 
 For WAV and raw PCM, `#audio=s16le` selects the codec while preserving the input sample rate and channel count. Use `#audio=s16le/22050` for a fixed rate (mono), or `#audio=s16le//1` for mono at the input rate. Transcoding is performed when supported. Raw audio consumers must know the resulting format.
 
-**Migration:** commands expecting raw audio must explicitly set `#format=pcm`, even when `#audio` is specified. The default raw format remains s16le/16000.
+**Migration:** commands expecting WAV must set `#format=wav`; commands expecting raw audio must set `#format=pcm`. The default raw format remains s16le/16000.
 
 - You can check audio card names in the **Go2rtc > WebUI > Add**
 - You can specify multiple backchannel lines with different codecs
 
 ```yaml
 streams:
-  play_wav: exec:ffplay -nodisp -i -#backchannel=1
-  play_wav48k: exec:ffplay -nodisp -i -#backchannel=1#audio=s16le/48000
+  play_nut: exec:ffplay -nodisp -i -#backchannel=1
+  play_wav: exec:ffplay -nodisp -i -#backchannel=1#format=wav
+  play_wav48k: exec:ffplay -nodisp -i -#backchannel=1#format=wav#audio=s16le/48000
   play_pcma: exec:ffplay -fflags nobuffer -f alaw -ar 8000 -i -#backchannel=1#format=pcm#audio=alaw/8000
   play_pcm48k: exec:ffplay -fflags nobuffer -f s16be -ar 48000 -i -#backchannel=1#format=pcm#audio=s16be/48000
   two_way_audio_win:

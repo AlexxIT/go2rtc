@@ -108,7 +108,7 @@ func TestBackchannelMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 		if speaker {
-			if err = m.WriteMetadata("speaker", "PCMA/8000"); err != nil {
+			if err = m.WriteMetadata("speaker", ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -120,12 +120,18 @@ func TestBackchannelMetadata(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn, err := p.WithBackchannel(&consumerBuffer{})
+		conn, err := p.WithBackchannel(&consumerBuffer{}, "PCMA/8000")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := conn.(core.Consumer); ok != speaker {
 			t.Fatalf("speaker=%v: %T", speaker, conn)
+		}
+		if speaker {
+			codec := conn.GetMedias()[1].Codecs[0]
+			if codec.Name != core.CodecPCMA || codec.ClockRate != 8000 {
+				t.Fatal(codec)
+			}
 		}
 		frame, err := p.demuxer.ReadFrame()
 		if err != nil || !bytes.Equal(frame.Data, []byte{1, 2, 3}) {
@@ -137,7 +143,7 @@ func TestBackchannelMetadata(t *testing.T) {
 
 func TestBackchannelSpeakerOnly(t *testing.T) {
 	var b bytes.Buffer
-	if err := WriteSpeakerHeader(&b, "PCMA/8000"); err != nil {
+	if err := WriteSpeakerHeader(&b, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -152,7 +158,7 @@ func TestBackchannelSpeakerOnly(t *testing.T) {
 		t.Fatal("accepted frame without streams")
 	}
 
-	conn, err := p.WithBackchannel(&consumerBuffer{})
+	conn, err := p.WithBackchannel(&consumerBuffer{}, "PCMA/8000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,9 +185,111 @@ func TestBackchannelSpeakerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err = p.WithBackchannel(&consumerBuffer{})
+	conn, err = p.WithBackchannel(&consumerBuffer{}, "PCMA/8000")
 	if err != nil || conn != p || len(conn.GetMedias()) != 0 {
 		t.Fatalf("empty container: %v, %v", conn, err)
 	}
 	_ = conn.Stop()
+}
+
+func TestBackchannelAuto(t *testing.T) {
+	for _, tc := range []struct {
+		codec core.Codec
+		tag   string
+		rate  uint32
+		ch    uint8
+		data  []byte
+	}{
+		{core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 2}, "PSD\x10", 24000, 2, []byte{1, 2, 3, 4}},
+		{core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, "ALAW", 8000, 1, []byte{1, 2, 3}},
+		{core.Codec{Name: core.CodecG722, ClockRate: 8000}, "\x8f\x02\x00\x00", 16000, 1, []byte{1, 2, 3}},
+		{core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}, "Opus", 48000, 2, []byte{0xf8, 0xff, 0xfe}},
+		{core.Codec{Name: core.CodecAAC, ClockRate: 16000, Channels: 1, PayloadType: core.PayloadTypeRAW, FmtpLine: "config=1408"}, "\xff\x00\x00\x00", 16000, 1, []byte{1, 2, 3}},
+	} {
+		t.Run(tc.codec.String(), func(t *testing.T) {
+			var b consumerBuffer
+			p, err := NewBackchannel(nil, &b, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Stop()
+
+			media := p.GetMedias()[0]
+			if media.AllowTranscode {
+				t.Fatal("ANY must not request transcoding")
+			}
+			remote := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{&tc.codec}}
+			codec, src := transcode.MatchMedia(media, remote)
+			if codec != media.Codecs[0] || codec.Name != core.CodecAny || src != &tc.codec {
+				t.Fatalf("no passthrough match: %v, %v", codec, src)
+			}
+			if input, selected := transcode.MatchMedia(remote, media); input != src || selected != codec {
+				t.Fatalf("play selected a different codec: %v", selected)
+			}
+			track := core.NewReceiver(remote, src)
+			if err = p.AddTrack(media, codec, track); err != nil {
+				t.Fatal(err)
+			}
+			track.WriteRTP(&rtp.Packet{Payload: tc.data})
+			p.Senders[0].Close()
+			p.Senders[0].Wait()
+
+			d, err := NewDemuxer(&b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(d.Streams) != 1 || d.Streams[0].Tag != tc.tag || d.Streams[0].SampleRate != tc.rate || d.Streams[0].Channels != tc.ch {
+				t.Fatalf("streams: %+v", d.Streams)
+			}
+			frame, err := d.ReadFrame()
+			if err != nil || !bytes.Equal(frame.Data, tc.data) {
+				t.Fatalf("frame: %+v, %v", frame, err)
+			}
+		})
+	}
+}
+
+func TestBackchannelAutoReattach(t *testing.T) {
+	var b consumerBuffer
+	p, err := NewBackchannel(nil, &b, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop()
+
+	media := p.GetMedias()[0]
+	data := []byte{1, 2, 3}
+	pcma := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	pcmu := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000}
+	for _, src := range []*core.Codec{pcma, pcmu} {
+		codec := transcode.MatchCodec(media, src)
+		if codec != media.Codecs[0] || codec.Name != core.CodecAny {
+			t.Fatalf("unexpected match: %v", codec)
+		}
+		track := core.NewReceiver(media, src)
+		if err = p.AddTrack(media, codec, track); err != nil {
+			t.Fatal(err)
+		}
+		track.WriteRTP(&rtp.Packet{Payload: data})
+		p.Senders[0].Close()
+		p.Senders[0].Wait()
+	}
+
+	// The second track must use the first stream's format, not a new header.
+	d, err := NewDemuxer(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Streams) != 1 || d.Streams[0].Tag != "ALAW" {
+		t.Fatal(d.Streams)
+	}
+	first, err := d.ReadFrame()
+	if err != nil || !bytes.Equal(first.Data, data) {
+		t.Fatalf("first frame: %+v, %v", first, err)
+	}
+	want := transcode.Bytes(pcma, pcmu)(data)
+	second, err := d.ReadFrame()
+	if err != nil || !bytes.Equal(second.Data, want) || second.PTS < first.PTS {
+		t.Fatalf("second frame: %+v, %v", second, err)
+	}
 }

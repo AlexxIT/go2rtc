@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 	"github.com/AlexxIT/go2rtc/pkg/wav"
 )
@@ -69,11 +70,13 @@ func TestExecBackchannelFormats(t *testing.T) {
 		codec  core.Codec
 		mode   string
 	}{
-		{"default PCM", nil, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
-		{"default PCMA", nil, "wav", core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, "wav-pcma"},
-		{"default PCMU", nil, "wav", core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, "wav-pcmu"},
+		{"default NUT", nil, "nut", core.Codec{Name: core.CodecPCML, ClockRate: 16000}, "nut-pcml"},
+		{"explicit NUT", url.Values{"format": {"nut"}, "audio": {"pcma/8000"}}, "nut", core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, "nut-pcma"},
+		{"WAV PCM", url.Values{"format": {"wav"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
+		{"WAV PCMA", url.Values{"format": {"wav"}}, "wav", core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, "wav-pcma"},
+		{"WAV PCMU", url.Values{"format": {"wav"}}, "wav", core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, "wav-pcmu"},
 		{"explicit WAV", url.Values{"format": {"wav"}, "audio": {"s16le/24000/1"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
-		{"WAV with audio", url.Values{"audio": {"s16le/24000/1"}}, "wav", core.Codec{Name: core.CodecPCML, ClockRate: 24000, Channels: 1}, "wav-pcml"},
+		{"NUT with audio", url.Values{"audio": {"pcma/8000"}}, "nut", core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, "nut-pcma"},
 		{"raw with audio", url.Values{"format": {"pcm"}, "audio": {"s16le/16000"}}, "pcm", core.Codec{Name: core.CodecPCML, ClockRate: 16000}, "raw"},
 		{"explicit raw", url.Values{"format": {"pcm"}}, "pcm", core.Codec{Name: core.CodecPCML, ClockRate: 16000}, "raw"},
 	} {
@@ -86,8 +89,19 @@ func TestExecBackchannelFormats(t *testing.T) {
 			}
 			p := prod.(*duplexProducer)
 			t.Cleanup(func() { _ = p.Stop() })
-			if got, want := p.connection.(*pipe.Backchannel).FormatName, tc.format; got != want {
-				t.Fatalf("format = %q, want %q", got, want)
+
+			var info struct {
+				FormatName string `json:"format_name"`
+			}
+			b, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = json.Unmarshal(b, &info); err != nil {
+				t.Fatal(err)
+			}
+			if info.FormatName != tc.format {
+				t.Fatalf("format = %q, want %q", info.FormatName, tc.format)
 			}
 
 			media := p.GetMedias()[0]
@@ -147,7 +161,7 @@ func TestExecBackchannelStartFailure(t *testing.T) {
 	}
 }
 
-// A real process checks both raw audio and WAV on stdin without FFmpeg.
+// A real process checks NUT, WAV and raw audio on stdin without FFmpeg.
 func TestBackchannelHelperProcess(t *testing.T) {
 	args := os.Args
 	if len(args) < 3 || args[len(args)-2] != "--" {
@@ -159,6 +173,23 @@ func TestBackchannelHelperProcess(t *testing.T) {
 	case "exit-error":
 		_, _ = os.Stderr.WriteString("backchannel test failure")
 		os.Exit(7)
+	case "nut-pcml", "nut-pcma":
+		d, err := nut.NewDemuxer(os.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tag, rate := "PSD\x10", uint32(16000)
+		if mode == "nut-pcma" {
+			tag, rate = "ALAW", 8000
+		}
+		if len(d.Streams) != 1 || d.Streams[0].Tag != tag || d.Streams[0].SampleRate != rate {
+			t.Fatalf("streams: %+v", d.Streams)
+		}
+		frame, err := d.ReadFrame()
+		if err != nil || string(frame.Data) != "pcm test" {
+			t.Fatalf("frame: %+v, %v", frame, err)
+		}
+		os.Exit(0)
 	case "wav-pcml", "wav-pcma", "wav-pcmu":
 		codec, err := wav.ReadHeader(os.Stdin)
 		if err != nil {

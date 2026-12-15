@@ -189,7 +189,7 @@ func outputSpeakerHeader(t *scenario, root, binary string, enableAPI bool) {
 	must(t, r.SetReadDeadline(time.Now().Add(waitTimeout)))
 	header, err := io.ReadAll(io.LimitReader(r, 64<<10))
 	must(t, err)
-	require(t, len(header) < 64<<10 && bytes.HasPrefix(header, []byte("nut/multimedia container\x00")) && bytes.Contains(header, []byte("speaker")) && bytes.Contains(header, []byte("PCML/16000")), "unexpected NUT speaker header: %x", header)
+	require(t, len(header) < 64<<10 && bytes.HasPrefix(header, []byte("nut/multimedia container\x00")) && bytes.Contains(header, []byte("speaker\x02\x00")), "unexpected NUT speaker header: %x", header)
 	must(t, os.WriteFile(filepath.Join(s.dir, "speaker-header.nut"), header, 0600))
 	p.alive(t)
 	_, err = os.Stat(folder)

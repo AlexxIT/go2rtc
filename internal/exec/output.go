@@ -10,8 +10,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/nut"
 )
 
-const outputSpeakerCodec = "PCML/16000"
-
 // outputNUT writes a stream as NUT until the output fails or is stopped.
 func outputNUT(stream *streams.Stream, query url.Values, r io.ReadCloser, w io.WriteCloser) error {
 	medias := core.ParseQuery(query)
@@ -21,10 +19,11 @@ func outputNUT(stream *streams.Stream, query url.Values, r io.ReadCloser, w io.W
 		// A metadata-only NUT header ends at stdout EOF. The parent can
 		// discover the speaker before either side waits for reverse audio.
 		defer r.Close()
-		if err := errors.Join(nut.WriteSpeakerHeader(w, outputSpeakerCodec), w.Close()); err != nil {
+		err := nut.WriteSpeakerHeader(w, "")
+		if err = errors.Join(err, w.Close()); err != nil {
 			return err
 		}
-		err := outputSpeaker(stream, r)
+		err = outputSpeaker(stream, r)
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -33,7 +32,7 @@ func outputNUT(stream *streams.Stream, query url.Values, r io.ReadCloser, w io.W
 
 	cons := nut.NewConsumer(w, medias)
 	if speaker {
-		cons.Metadata = map[string]string{"speaker": outputSpeakerCodec}
+		cons.Metadata = map[string]string{"speaker": ""}
 	}
 
 	if err := stream.AddConsumer(cons); err != nil {

@@ -126,7 +126,7 @@ func TestOutputSpeaker(t *testing.T) {
 		t.Fatal(err)
 	}
 	tags, err := d.ReadMetadata()
-	if err != nil || tags["speaker"] != outputSpeakerCodec {
+	if value, ok := tags["speaker"]; err != nil || !ok || value != "" {
 		t.Fatalf("metadata: %v, %v", tags, err)
 	}
 	if _, err = d.ReadFrame(); err != nil {
@@ -220,7 +220,7 @@ func TestOutputSpeakerOnly(t *testing.T) {
 	if len(prod.GetMedias()) != 0 {
 		t.Fatal(prod.GetMedias())
 	}
-	conn, err := prod.WithBackchannel(mic)
+	conn, err := prod.WithBackchannel(mic, "PCML/16000")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -494,6 +494,8 @@ func TestPipeNUTSpeaker(t *testing.T) {
 			query := url.Values{"starttimeout": {"5"}, "timeout": {"5"}}
 			if mode == "disabled" {
 				query.Set("backchannel", "0")
+			} else if mode == "speaker" {
+				query.Set("audio", "PCMA/8000")
 			}
 
 			var input Input
@@ -514,6 +516,10 @@ func TestPipeNUTSpeaker(t *testing.T) {
 			if mode == "speaker" {
 				if !ok || len(medias) != 2 || medias[1].Direction != core.DirectionSendonly {
 					t.Fatalf("missing speaker: %v", medias)
+				}
+				codec := medias[1].Codecs[0]
+				if codec.Name != core.CodecPCMA || codec.ClockRate != 8000 {
+					t.Fatal(codec)
 				}
 			} else if ok || len(medias) != 1 {
 				t.Fatalf("unexpected speaker: %v", medias)
@@ -567,7 +573,7 @@ func writeNUTAudio(w io.Writer, speaker bool) error {
 		return err
 	}
 	if speaker {
-		if err = m.WriteMetadata("speaker", "PCMA/8000"); err != nil {
+		if err = m.WriteMetadata("speaker", ""); err != nil {
 			return err
 		}
 	}
@@ -582,7 +588,7 @@ func TestPipeNUTSpeakerHelper(t *testing.T) {
 	mode := args[len(args)-1]
 
 	if mode == "speaker-only" {
-		if err := nut.WriteSpeakerHeader(os.Stdout, "PCMA/8000"); err != nil {
+		if err := nut.WriteSpeakerHeader(os.Stdout, ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Stdout.Close(); err != nil {
@@ -592,8 +598,11 @@ func TestPipeNUTSpeakerHelper(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(d.Streams) != 1 || d.Streams[0].Tag != "PSD\x10" || d.Streams[0].SampleRate != 16000 || d.Streams[0].Channels != 1 {
+			t.Fatal(d.Streams)
+		}
 		f, err := d.ReadFrame()
-		if err != nil || !bytes.Equal(f.Data, []byte{1, 2, 3}) {
+		if err != nil || !bytes.Equal(f.Data, []byte{1, 2, 3, 4}) {
 			t.Fatalf("speaker frame: %+v, %v", f, err)
 		}
 		os.Exit(0)
@@ -717,6 +726,9 @@ func TestPipeNUTSpeakerOnly(t *testing.T) {
 	if !ok || len(medias) != 1 || medias[0].Direction != core.DirectionSendonly {
 		t.Fatalf("speaker: %v", medias)
 	}
+	if codec := medias[0].Codecs[0]; codec.Name != core.CodecPCML || codec.ClockRate != 16000 {
+		t.Fatal(codec)
+	}
 
 	finished := make(chan error, 1)
 	go func() { finished <- prod.Start() }()
@@ -734,7 +746,7 @@ func TestPipeNUTSpeakerOnly(t *testing.T) {
 	if err = cons.AddTrack(media, codec, track); err != nil {
 		t.Fatal(err)
 	}
-	track.WriteRTP(&core.Packet{Payload: []byte{1, 2, 3}})
+	track.WriteRTP(&core.Packet{Payload: []byte{1, 2, 3, 4}})
 
 	select {
 	case err = <-finished:
