@@ -12,6 +12,7 @@ import (
 // every session when a new session sets up the video track.
 
 const (
+	KeyframeNone    = "0"
 	KeyframeReSETUP = "resetup"
 	KeyframeRePLAY  = "replay"
 	KeyframePLAY    = "play"
@@ -19,7 +20,18 @@ const (
 	KeyframeFIR     = "fir" // RTCP Full Intra Request (RFC 5104)
 
 	keyframeInterval = time.Second
+
+	unifiProtectServer = "Media Server (www.ui.com)"
 )
+
+func (c *Conn) hasKeyframe() bool {
+	switch c.Keyframe {
+	case KeyframePLAY, KeyframeReSETUP, KeyframeRePLAY, KeyframePLI, KeyframeFIR:
+		return true
+	default:
+		return false
+	}
+}
 
 func (c *Conn) RequestKeyframe() {
 	now := time.Now().UnixNano()
