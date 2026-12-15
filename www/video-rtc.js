@@ -875,7 +875,8 @@ class VideoMSE {
         const cutoff = Math.max(end - 30, Math.min(end, video.currentTime) - 15);
         // Trim in batches and let the next updateend resume appending.
         if (cutoff > start + 5) {
-            sb.remove(start, cutoff);
+            // WebKit may retain the first frame due to timestamp rounding.
+            sb.remove(0, cutoff);
             return;
         }
 
