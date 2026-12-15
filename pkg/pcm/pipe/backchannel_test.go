@@ -36,6 +36,9 @@ func TestBackchannelPartialWrite(t *testing.T) {
 		if err := p.Stop(); err != nil {
 			t.Fatal(err)
 		}
+		if err := p.Wait(); !errors.Is(err, io.ErrShortWrite) {
+			t.Fatalf("Wait = %v, want %v", err, io.ErrShortWrite)
+		}
 		if got := p.sent.Load(); got != 2 {
 			t.Fatalf("p.sent.Load() = %v, want %v", got, 2)
 		}
@@ -87,6 +90,9 @@ func TestBackchannelTranscode(t *testing.T) {
 			}
 			track.WriteRTP(&core.Packet{Payload: tt.payload})
 			if err := p.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Wait(); err != nil {
 				t.Fatal(err)
 			}
 			want := append([]byte("head"), tt.want...)

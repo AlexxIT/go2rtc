@@ -30,6 +30,8 @@ func outputScenarios(root, binary string) []testCase {
 		{"OutputMP4", base, "?format=mp4", av},
 		{"OutputMP4Video", base, "?format=mp4&video=h264", mediaSpec{video: "h264", width: 160, height: 120}},
 		{"OutputMP4Audio", base, "?format=mp4&audio=aac", mediaSpec{audio: "aac", rate: 48000}},
+		{"OutputWAV", "ffmpeg:fixture.mp4#audio=pcma", "?format=wav", mediaSpec{audio: "pcm_alaw", rate: 8000}},
+		{"OutputWAVPCM", "ffmpeg:fixture.mp4#audio=pcma", "?format=wav&audio=s16le/16000", mediaSpec{audio: "pcm_s16le", rate: 16000}},
 		{"OutputHEVC", "ffmpeg:fixture.mp4#video=h265", "?video=h265", mediaSpec{video: "hevc", width: 160, height: 120}},
 		{"OutputMJPEG", "ffmpeg:fixture.mp4#video=mjpeg#width=80#height=60", "?video=mjpeg", mediaSpec{video: "mjpeg", width: 80, height: 60}},
 		{"OutputRAW", "ffmpeg:fixture.mp4#video=raw/yuv420p#width=80#height=60", "?video=raw", mediaSpec{video: "rawvideo", width: 80, height: 60}},
@@ -159,6 +161,8 @@ func outputInvalidQuery(t *scenario, root, binary string) {
 		{"missing", "stream not found"},
 		{"camera?format=invalid", "unsupported format"},
 		{"camera?format=mp4&speaker", "mp4: speaker is not supported"},
+		{"camera?format=wav&speaker", "wav: only audio output is supported"},
+		{"camera?format=wav&video", "wav: only audio output is supported"},
 		{"camera?audio=%ZZ", "invalid URL escape"},
 	} {
 		label := "invalid-" + strconv.Itoa(i)

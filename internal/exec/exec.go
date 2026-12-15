@@ -44,6 +44,7 @@ func Init() {
 		return Open(rawURL, rawURL[5:], streams.ParseQuery(rawQuery), nil)
 	})
 	streams.HandleOutputFunc("nut", outputNUT)
+	streams.HandleOutputFunc("wav", outputWAV)
 	streams.MarkInsecure("exec")
 
 	log = app.GetLogger("exec")

@@ -22,7 +22,8 @@ type Backchannel struct {
 	// Header is optional for raw PCM and describes the negotiated output codec.
 	Header func(*core.Codec) []byte
 
-	sent atomic.Int64
+	sent   atomic.Int64
+	waiter core.Waiter
 }
 
 // NewBackchannel prepares a raw audio sink. No data is written until a track
@@ -66,6 +67,7 @@ func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 		if err != nil {
 			// Notify the transport owner of a failed write by closing the writer.
 			_ = p.Writer.Close()
+			p.waiter.Done(err)
 		}
 	}
 
@@ -92,7 +94,9 @@ func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 		n, err := p.Writer.Write(b)
 		p.sent.Add(int64(n))
 		if err != nil {
-			return errors.Join(err, p.Writer.Close())
+			err = errors.Join(err, p.Writer.Close())
+			p.waiter.Done(err)
+			return err
 		}
 	}
 
@@ -103,12 +107,18 @@ func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 	return nil
 }
 
+// Wait blocks until a write fails or Stop is called.
+func (p *Backchannel) Wait() error {
+	return p.waiter.Wait()
+}
+
 func (p *Backchannel) Stop() error {
 	// Interrupt blocked writes before closing and joining the sender.
 	err := errors.Join(p.Writer.Close(), p.Connection.Stop())
 	for _, sender := range p.Senders {
 		sender.Wait()
 	}
+	p.waiter.Done(nil)
 	return err
 }
 

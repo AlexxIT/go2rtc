@@ -9,6 +9,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/format"
 	"github.com/AlexxIT/go2rtc/pkg/nut"
+	"github.com/AlexxIT/go2rtc/pkg/wav"
 )
 
 // outputNUT writes a stream as NUT until the output fails or is stopped.
@@ -54,6 +55,22 @@ func outputNUT(stream *streams.Stream, query url.Values, r io.ReadCloser, w io.W
 			}
 		}()
 	}
+
+	return cons.Wait()
+}
+
+// outputWAV writes a single audio track with a streaming WAV header.
+func outputWAV(stream *streams.Stream, query url.Values, _ io.ReadCloser, w io.WriteCloser) error {
+	cons, err := wav.NewBackchannel(w, query.Get("audio"))
+	if err != nil {
+		return err
+	}
+
+	if err = stream.AddConsumer(cons); err != nil {
+		_ = cons.Stop()
+		return err
+	}
+	defer stream.RemoveConsumer(cons)
 
 	return cons.Wait()
 }
