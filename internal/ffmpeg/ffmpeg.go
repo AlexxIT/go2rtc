@@ -14,9 +14,6 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/ffmpeg"
-	"github.com/AlexxIT/go2rtc/pkg/format"
-	"github.com/AlexxIT/go2rtc/pkg/nut"
-	"github.com/AlexxIT/go2rtc/pkg/wav"
 	"github.com/rs/zerolog"
 )
 
@@ -41,14 +38,6 @@ func Init() {
 		cfg.Log.Level = "warning"
 	}
 	defaults["global"] += " -v " + cfg.Log.Level
-
-	format.Register(nut.Signature, func(rd core.PeekReader) (core.Producer, error) {
-		return nut.Open(rd)
-	})
-	// FFmpeg is not the best place to register WAV, but there is no better module for it yet.
-	format.Register(wav.FourCC, func(rd core.PeekReader) (core.Producer, error) {
-		return wav.Open(rd)
-	})
 
 	streams.HandleFunc("ffmpeg", newProducer)
 

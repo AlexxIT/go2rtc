@@ -13,7 +13,10 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 	"github.com/AlexxIT/go2rtc/pkg/shell"
+	"github.com/AlexxIT/go2rtc/pkg/wav"
 	"github.com/rs/zerolog"
 )
 
@@ -27,6 +30,14 @@ func Init() {
 	app.LoadConfig(&cfg)
 
 	allowPaths = cfg.Mod.AllowPaths
+
+	// Adding this to `exec` because the backchannel depends on it anyway.
+	format.Register(nut.Signature, func(rd core.PeekReader) (core.Producer, error) {
+		return nut.Open(rd)
+	})
+	format.Register(wav.FourCC, func(rd core.PeekReader) (core.Producer, error) {
+		return wav.Open(rd)
+	})
 
 	streams.HandleFunc("exec", func(rawURL string) (core.Producer, error) {
 		rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
