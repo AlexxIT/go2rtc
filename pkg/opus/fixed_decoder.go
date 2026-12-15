@@ -10,7 +10,7 @@ import (
 // FixedDecoder decodes to a fixed PCM sample rate and channel count.
 // Create it with NewDecoder. Like Decoder, it is not safe for concurrent use.
 // Conceal provides output PCM concealment for explicitly reported losses.
-// DecodeFEC can recover complete mono SILK LBRR frames.
+// DecodeFEC can recover complete mono SILK and Hybrid LBRR frames.
 type FixedDecoder struct {
 	decoder        Decoder
 	rate, channels int

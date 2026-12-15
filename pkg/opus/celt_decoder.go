@@ -4,10 +4,11 @@ import "errors"
 
 type celtDecoder struct {
 	energy, prev1, prev2 celtEnergy
+	background           celtEnergy
 	mdct                 celtMDCTState
 	filter               celtPostfilterState
 	seed                 uint32
-	channels             int
+	channels, end        int
 }
 
 func (s *celtDecoder) decode(d *rangeDecoder, f celtFrame, dst []int16) error {
@@ -40,7 +41,7 @@ func (s *celtDecoder) decodeMix(d *rangeDecoder, f celtFrame, dst, low []int16) 
 		s.filter.history[1] = s.filter.history[0]
 		s.filter.memory[1] = s.filter.memory[0]
 	}
-	s.channels = f.channels
+	s.channels, s.end = f.channels, f.end
 
 	h := decodeCELTHeader(d, f)
 	var spectrum celtSpectrum
@@ -70,6 +71,8 @@ func (s *celtDecoder) decodeMix(d *rangeDecoder, f celtFrame, dst, low []int16) 
 	}
 	for c := range s.energy {
 		for i := range s.energy[c] {
+			// Slowly raise the noise floor, but follow decreases immediately.
+			s.background[c][i] = min(s.background[c][i]+int32(1<<f.lm), s.energy[c][i])
 			if i < f.start || i >= f.end {
 				s.energy[c][i] = 0
 				s.prev1[c][i], s.prev2[c][i] = -28<<10, -28<<10

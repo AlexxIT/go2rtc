@@ -23,7 +23,12 @@ type silkFECVector struct {
 
 func readSILKFECVectors(t *testing.T) []silkFECVector {
 	t.Helper()
-	f, err := os.Open("testdata/silk_fec.json.gz")
+	return readFECVectors(t, "silk_fec")
+}
+
+func readFECVectors(t *testing.T, name string) []silkFECVector {
+	t.Helper()
+	f, err := os.Open("testdata/" + name + ".json.gz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +57,18 @@ func fecPacket(t *testing.T, s string) []byte {
 // Reference PCM and entropy ranges from libopus 1.5.2, with a single lost
 // packet and the next packet decoded first with decode_fec=1, then normally.
 func TestSILKFEC(t *testing.T) {
-	for i, v := range readSILKFECVectors(t) {
+	testFECVectors(t, readSILKFECVectors(t), 25, 15)
+}
+
+func TestHybridFEC(t *testing.T) {
+	// Hybrid high-band PLC is approximate. Include difficult 10 ms
+	// sequences where the next frame is less accurate than the recovered one.
+	testFECVectors(t, readFECVectors(t, "hybrid_fec"), 25, 10)
+}
+
+func testFECVectors(t *testing.T, vectors []silkFECVector, fecFloor, nextFloor float64) {
+	t.Helper()
+	for i, v := range vectors {
 		t.Run(fmt.Sprintf("%d/%d/%d", v.Rate, v.Ms, i), func(t *testing.T) {
 			d, _ := NewDecoder(48000, 1)
 			pcm := make([]int16, 5760)
@@ -95,15 +111,14 @@ func TestSILKFEC(t *testing.T) {
 					t.Fatalf("SNR %.2f below %.2f", snr, floor)
 				}
 			}
-			check(pcm[:n], v.Fec, 25)
+			check(pcm[:n], v.Fec, fecFloor)
 			n, err = d.Decode(pcm, p)
 			if err != nil || n != len(v.After) || d.decoder.finalRange != v.NextRng {
 				t.Fatalf("next packet: %d %v range %08x, want %08x", n, err, d.decoder.finalRange, v.NextRng)
 			}
-			// Some 60 ms SILK sequences have larger synthesis errors
-			// after LBRR, despite an exact entropy range. Keep a regression
-			// floor below the worst observed case (17.84 dB).
-			check(pcm[:n], v.After, 15)
+			// The recovered prediction history can differ from libopus
+			// even when the entropy range is identical.
+			check(pcm[:n], v.After, nextFloor)
 		})
 	}
 }

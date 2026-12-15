@@ -252,7 +252,16 @@ func TestOpusPLCReencode(t *testing.T) {
 // Exercise actual libopus LBRR, not packets from the local encoder (which
 // does not generate FEC). Compare automatic recovery against the public API.
 func TestOpusRTPFEC(t *testing.T) {
-	f, err := os.Open("../opus/testdata/silk_fec.json.gz")
+	testOpusRTPFEC(t, "silk_fec")
+}
+
+func TestOpusRTPHybridFEC(t *testing.T) {
+	testOpusRTPFEC(t, "hybrid_fec")
+}
+
+func testOpusRTPFEC(t *testing.T, name string) {
+	t.Helper()
+	f, err := os.Open("../opus/testdata/" + name + ".json.gz")
 	if err != nil {
 		t.Fatal(err)
 	}

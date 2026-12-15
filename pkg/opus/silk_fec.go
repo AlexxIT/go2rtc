@@ -6,7 +6,7 @@ import (
 )
 
 // DecodeFEC recovers one lost packet from the following packet's SILK LBRR.
-// Only complete mono SILK frames with unchanged bandwidth and matching
+// Only complete mono SILK or Hybrid frames with unchanged bandwidth and matching
 // duration are supported. A zero count and nil error means no usable FEC;
 // the caller should use Conceal instead. On either failure state is unchanged.
 // After recovery, pass the same packet to Decode to decode its regular audio.
@@ -19,13 +19,23 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 		return 0, err
 	}
 	config := packet[0] >> 3
+	mode := parseMode(config)
 	rate := int(parseSampleRate(config))
+	hybrid := mode == "hybrid"
+	f, _ := celtFrameFromTOC(packet[0])
+	if hybrid {
+		rate = 16000
+	}
 	// Do not attempt recovery across a mode, bandwidth or channel change.
 	// Partial LBRR masks and multi-frame packets need additional PLC logic.
-	if config > 11 || packet[0]&4 != 0 || len(frames) != 1 ||
+	if mode == "celt" || packet[0]&4 != 0 || len(frames) != 1 ||
 		len(frames[0]) <= 1 || duration != parseFrameSize(config) ||
-		d.decoder.mode != "silk" || d.decoder.silk.rate != rate ||
+		d.decoder.mode != mode || d.decoder.silk.rate != rate ||
 		d.decoder.silk.count != 1 || d.decoder.prevRedundancy {
+		return 0, nil
+	}
+
+	if hybrid && (d.decoder.celt.channels != 1 || d.decoder.celt.end != f.end) {
 		return 0, nil
 	}
 
@@ -54,7 +64,11 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 	// Advance the resampler and SILK prediction state for the recovered frame.
 	var pcm [2880]int16
 	next.resampler[0].processRate(pcm[:48*ms], native[:n*count], 1, rate)
-	next.celt = celtDecoder{}
+	if hybrid {
+		next.celt.concealHighBand(f, pcm[:48*ms])
+	} else {
+		next.celt = celtDecoder{}
+	}
 	next.finalRange = r.rng
 	return d.writePCM(dst, pcm[:48*ms], 1, &next)
 }
