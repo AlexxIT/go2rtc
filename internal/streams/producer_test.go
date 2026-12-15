@@ -336,3 +336,135 @@ func TestStopDuringReconnectBackoff(t *testing.T) {
 		}
 	})
 }
+
+type startTestProducer struct {
+	core.Connection
+	duration time.Duration
+	err      error
+}
+
+func (p *startTestProducer) Start() error {
+	time.Sleep(p.duration)
+	return p.err
+}
+
+func TestReconnectAfterStartFailure(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+	}{
+		{"error", errors.New("start failed")},
+		{"nil", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resetTestStreams(t)
+
+			synctest.Test(t, func(t *testing.T) {
+				conn := &startTestProducer{err: tt.err}
+				p := &Producer{
+					url:      "reconnect:camera",
+					conn:     conn,
+					state:    stateStart,
+					workerID: 1,
+				}
+				defer func() {
+					p.stopUnused()
+					// Let the pending worker finish its reconnect delay.
+					time.Sleep(time.Second)
+					synctest.Wait()
+				}()
+
+				attempts := 0
+				HandleFunc("reconnect", func(string) (core.Producer, error) {
+					attempts++
+					// Bound the number of failures so the test cannot spin forever.
+					if attempts > 2 {
+						return newReconnectTestProducer(), nil
+					}
+					return &startTestProducer{err: tt.err}, nil
+				})
+
+				go p.worker(conn, 1)
+				synctest.Wait()
+				if attempts != 0 || p.Dial() != errReconnecting {
+					t.Fatal("producer did not enter reconnect backoff")
+				}
+
+				// Successful dialing must not bypass the delay between failures.
+				for want := 1; want <= 2; want++ {
+					time.Sleep(time.Second)
+					synctest.Wait()
+					if attempts != want {
+						t.Fatalf("attempts = %d, want %d", attempts, want)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestReconnectAfterLongRunningProducer(t *testing.T) {
+	resetTestStreams(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		conn := &startTestProducer{duration: 2 * time.Second, err: errors.New("disconnected")}
+		p := &Producer{
+			url:      "reconnect:camera",
+			conn:     conn,
+			state:    stateStart,
+			workerID: 1,
+		}
+		defer func() {
+			p.stopUnused()
+			synctest.Wait()
+		}()
+
+		attempts := 0
+		HandleFunc("reconnect", func(string) (core.Producer, error) {
+			attempts++
+			return newReconnectTestProducer(), nil
+		})
+
+		go p.worker(conn, 1)
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+
+		// A previously working producer should reconnect immediately.
+		if attempts != 1 || !p.started() {
+			t.Fatal("reconnect was delayed after a long-running producer stopped")
+		}
+	})
+}
+
+func TestStopDuringStartFailureBackoff(t *testing.T) {
+	resetTestStreams(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		conn := &startTestProducer{err: errors.New("start failed")}
+		p := &Producer{
+			url:      "reconnect:camera",
+			conn:     conn,
+			state:    stateStart,
+			workerID: 1,
+		}
+		defer p.stopUnused()
+
+		attempts := 0
+		HandleFunc("reconnect", func(string) (core.Producer, error) {
+			attempts++
+			return newReconnectTestProducer(), nil
+		})
+
+		go p.worker(conn, 1)
+		synctest.Wait()
+		p.stopUnused()
+
+		// The pending worker must not reopen an unused producer.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if attempts != 0 || p.state != stateNone || p.conn != nil {
+			t.Fatal("reconnect continued after stop")
+		}
+	})
+}

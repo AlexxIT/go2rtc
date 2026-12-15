@@ -240,16 +240,25 @@ func (p *Producer) start() {
 
 func (p *Producer) worker(conn core.Producer, workerID int) {
 	// TODO: fix reconnect logic https://github.com/AlexxIT/go2rtc/pull/2728
-	if err := conn.Start(); err != nil {
-		p.mu.Lock()
-		closed := p.workerID != workerID
+	started := time.Now()
+	err := conn.Start()
+
+	p.mu.Lock()
+	if p.workerID != workerID {
 		p.mu.Unlock()
+		return
+	}
+	p.state = stateReconnect
+	p.mu.Unlock()
 
-		if closed {
-			return
-		}
-
+	if err != nil {
 		log.Warn().Err(err).Str("url", p.source()).Caller().Send()
+	}
+
+	// Prevent a busy reconnect loop when Start returns immediately.
+	// Do not delay reconnecting a previously running producer.
+	if delay := time.Second - time.Since(started); delay > 0 {
+		time.Sleep(delay)
 	}
 
 	p.reconnect(workerID, 0)
