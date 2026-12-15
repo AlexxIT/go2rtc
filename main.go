@@ -121,5 +121,5 @@ func main() {
 		}
 	}
 
-	shell.RunUntilSignal()
+	shell.WaitForSignal()
 }

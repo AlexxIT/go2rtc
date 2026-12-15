@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,7 +102,7 @@ func Dial(rawURL string) (*Client, error) {
 	c.authKey = string(dtls.CalculateAuthKey(c.enr, c.mac))
 
 	if c.verbose {
-		fmt.Printf("[Wyze] Connecting to %s (UID: %s)\n", c.host, c.uid)
+		fmt.Fprintf(os.Stderr, "[Wyze] Connecting to %s (UID: %s)\n", c.host, c.uid)
 	}
 
 	if err := c.connect(); err != nil {
@@ -120,7 +121,7 @@ func Dial(rawURL string) (*Client, error) {
 	}
 
 	if c.verbose {
-		fmt.Printf("[Wyze] Connection established\n")
+		fmt.Fprintf(os.Stderr, "[Wyze] Connection established\n")
 	}
 
 	return c, nil
@@ -174,7 +175,7 @@ func (c *Client) SetResolution(quality byte) error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[Wyze] SetResolution: quality=%d frameSize=%d bitrate=%d model=%s\n", quality, frameSize, bitrate, c.model)
+		fmt.Fprintf(os.Stderr, "[Wyze] SetResolution: quality=%d frameSize=%d bitrate=%d model=%s\n", quality, frameSize, bitrate, c.model)
 	}
 
 	// Use K10052 (doorbell format) for certain models
@@ -216,7 +217,7 @@ func (c *Client) StartIntercom() error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[Wyze] Speaker channel enabled, waiting for readiness...\n")
+		fmt.Fprintf(os.Stderr, "[Wyze] Speaker channel enabled, waiting for readiness...\n")
 	}
 
 	return c.conn.AVServStart()
@@ -243,7 +244,7 @@ func (c *Client) WriteAudio(codec byte, payload []byte, timestamp uint32, sample
 	}
 
 	if c.verbose {
-		fmt.Printf("[Wyze] WriteAudio: codec=0x%02x, payload=%d bytes, rate=%d, ch=%d\n", codec, len(payload), sampleRate, channels)
+		fmt.Fprintf(os.Stderr, "[Wyze] WriteAudio: codec=0x%02x, payload=%d bytes, rate=%d, ch=%d\n", codec, len(payload), sampleRate, channels)
 	}
 
 	return c.conn.AVSendAudioData(codec, payload, timestamp, sampleRate, channels)
@@ -277,7 +278,7 @@ func (c *Client) Close() error {
 	c.closeMu.Unlock()
 
 	if c.verbose {
-		fmt.Printf("[Wyze] Closing connection\n")
+		fmt.Fprintf(os.Stderr, "[Wyze] Closing connection\n")
 	}
 
 	c.StopIntercom()
@@ -287,7 +288,7 @@ func (c *Client) Close() error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[Wyze] Connection closed\n")
+		fmt.Fprintf(os.Stderr, "[Wyze] Connection closed\n")
 	}
 
 	return nil
@@ -311,7 +312,7 @@ func (c *Client) connect() error {
 
 	c.conn = conn
 	if c.verbose {
-		fmt.Printf("[Wyze] Connected to %s (IOTC + DTLS)\n", conn.RemoteAddr())
+		fmt.Fprintf(os.Stderr, "[Wyze] Connected to %s (IOTC + DTLS)\n", conn.RemoteAddr())
 	}
 
 	return nil
@@ -319,7 +320,7 @@ func (c *Client) connect() error {
 
 func (c *Client) doAVLogin() error {
 	if c.verbose {
-		fmt.Printf("[Wyze] Sending AV Login\n")
+		fmt.Fprintf(os.Stderr, "[Wyze] Sending AV Login\n")
 	}
 
 	if err := c.conn.AVClientStart(5 * time.Second); err != nil {
@@ -327,7 +328,7 @@ func (c *Client) doAVLogin() error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[Wyze] AV Login response received\n")
+		fmt.Fprintf(os.Stderr, "[Wyze] AV Login response received\n")
 	}
 	return nil
 }
@@ -346,7 +347,7 @@ func (c *Client) doKAuth() error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[Wyze] K10001 challenge received, status=%d\n", status)
+		fmt.Fprintf(os.Stderr, "[Wyze] K10001 challenge received, status=%d\n", status)
 	}
 
 	// Step 2: K10002 -> K10003 (Auth)
@@ -364,7 +365,7 @@ func (c *Client) doKAuth() error {
 
 	if c.verbose && authResp != nil {
 		if jsonBytes, err := json.MarshalIndent(authResp, "", "  "); err == nil {
-			fmt.Printf("[Wyze] K10003 response:\n%s\n", jsonBytes)
+			fmt.Fprintf(os.Stderr, "[Wyze] K10003 response:\n%s\n", jsonBytes)
 		}
 	}
 
@@ -384,13 +385,13 @@ func (c *Client) doKAuth() error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[Wyze] K10003 auth success\n")
+		fmt.Fprintf(os.Stderr, "[Wyze] K10003 auth success\n")
 	}
 
 	c.hasIntercom = c.conn.HasTwoWayStreaming()
 
 	if c.verbose {
-		fmt.Printf("[Wyze] K-auth complete\n")
+		fmt.Fprintf(os.Stderr, "[Wyze] K-auth complete\n")
 	}
 
 	return nil
@@ -463,7 +464,7 @@ func (c *Client) buildK10056(frameSize uint8, bitrate uint16) []byte {
 
 func (c *Client) parseK10001(data []byte) (challenge []byte, status byte, err error) {
 	if c.verbose {
-		fmt.Printf("[Wyze] parseK10001: received %d bytes\n", len(data))
+		fmt.Fprintf(os.Stderr, "[Wyze] parseK10001: received %d bytes\n", len(data))
 	}
 
 	if len(data) < 33 {
@@ -488,7 +489,7 @@ func (c *Client) parseK10001(data []byte) (challenge []byte, status byte, err er
 
 func (c *Client) parseK10003(data []byte) (*AuthResponse, error) {
 	if c.verbose {
-		fmt.Printf("[Wyze] parseK10003: received %d bytes\n", len(data))
+		fmt.Fprintf(os.Stderr, "[Wyze] parseK10003: received %d bytes\n", len(data))
 	}
 
 	if len(data) < 16 {
@@ -513,7 +514,7 @@ func (c *Client) parseK10003(data []byte) (*AuthResponse, error) {
 				var resp AuthResponse
 				if err := json.Unmarshal(jsonData[i:], &resp); err == nil {
 					if c.verbose {
-						fmt.Printf("[Wyze] parseK10003: parsed JSON\n")
+						fmt.Fprintf(os.Stderr, "[Wyze] parseK10003: parsed JSON\n")
 					}
 					return &resp, nil
 				}

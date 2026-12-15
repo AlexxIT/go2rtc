@@ -2,6 +2,7 @@ package wyze
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -21,7 +22,7 @@ func (p *Producer) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 	}
 
 	if p.client.verbose {
-		fmt.Printf("[Wyze] Intercom enabled, using codec=0x%04x rate=%d ch=%d\n", tutkCodec, sampleRate, channels)
+		fmt.Fprintf(os.Stderr, "[Wyze] Intercom enabled, using codec=0x%04x rate=%d ch=%d\n", tutkCodec, sampleRate, channels)
 	}
 
 	sender := core.NewSender(media, track.Codec)
