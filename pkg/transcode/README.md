@@ -47,6 +47,7 @@ These are examples of negotiated formats, not fixed mappings. The result depends
 | PCMU | G.711 mu-law | Sample rate | Sample rate |
 | G722 | G.722, 64 kbit/s, mono | 8000 | 16000 |
 | AAC | AAC-LC | Sample rate | Sample rate |
+| Opus | SILK/CELT/Hybrid decoding, CELT encoding | 48000 | 48000 |
 | FLAC | Verbatim FLAC, output only | Sample rate | Sample rate |
 
 PCM, G.711 and G.722 can be converted in either direction, including changes in sample rate, byte order and channel count. Native conversion supports PCM and G.711 rates from 7350 to 96000 Hz and up to two channels. Stereo resampling preserves both channels. Identical formats can be copied.
@@ -56,6 +57,8 @@ G.722 uses an 8 kHz RTP clock with 16 kHz audio samples. Matching uses the actua
 An unspecified FLAC sample rate requests the built-in FLAC encoder. The output format is derived from the source. G.722 and AAC-LC are decoded to PCM before FLAC encoding. PCM and G.711 use the direct FLAC encoder. The verbatim FLAC encoder supports 8000, 16000, 22050, 24000, 32000, 44100, 48000 and 96000 Hz, preserving mono or stereo without changing the sample rate. Native FLAC is not decoded by this package.
 
 AAC-LC decoding supports mono/stereo, all 13 standard sample rates and 1024-sample access units (raw or complete AAC-hbr RTP AUs). Other AAC profiles and unsupported RTP configurations are not transcoded. Copy-compatible AAC and Opus still pass through unchanged. AAC-LC encoding is available via `Handler` for raw output (MP4/MSE) and AAC-hbr RTP output (RTSP backchannel). `OutputCodec` resolves both automatic AAC and FLAC requests to their concrete output formats. An unspecified AAC output preserves the input sample rate and channel count when supported. The encoder targets two bits per sample per channel, and buffers complete 1024-sample frames. RTP output uses the negotiated sample rate, channel count and payload type. When a camera omits FMTP for AAC backchannel, the encoder assumes AAC-LC with standard AAC-hbr packetization. The decoder still requires a valid configuration.
+
+Opus decoding supports SILK, CELT and Hybrid with fixed 48 kHz PCM output, mono or stereo. Encoding uses CELT, 20 ms frames and 32 kbit/s per channel. `Handler` accepts complete Opus packets and emits complete packets with 960 RTP ticks per frame. `Bytes` also supports Opus input, but not Opus output. Packet loss concealment and FEC recovery are not implemented. Negotiation uses the nominal 48 kHz sample rate, not the bandwidth signaled by each Opus packet.
 
 For concrete RTP destinations without FMTP, copying a known AAC configuration also requires supported AAC-LC. If both endpoints omit FMTP, legacy passthrough is preserved. An unspecified AAC output or a raw destination without FMTP remains a format filter and can accept other AAC profiles without reencoding.
 
@@ -72,7 +75,7 @@ score = 16 * min(source sample rate, destination sample rate) + bonuses
 | Copy without reencoding | 12 |
 | Encode to PCM or FLAC | 8 |
 | Encode to G.711 or G.722 | 4 |
-| Encode to AAC-LC | 0 |
+| Encode to AAC-LC or Opus | 0 |
 | Same sample rate | 2 |
 | Same channel count | 1 |
 

@@ -36,12 +36,15 @@ func CanTranscode(dst, src *core.Codec) bool {
 	return true
 }
 
-// validCommonFormat reports the PCM, G.711 and G.722 formats supported
+// validCommonFormat reports the PCM, G.711, G.722 and Opus formats supported
 // in both directions.
 // G.722 uses an 8 kHz RTP clock for 16 kHz mono audio.
 func validCommonFormat(codec *core.Codec) bool {
 	if codec.Name == core.CodecG722 {
 		return codec.ClockRate == 8000 && codec.Channels <= 1
+	}
+	if codec.Name == core.CodecOpus {
+		return codec.ClockRate == 48000 && codec.Channels <= 2
 	}
 
 	// Native PCM and G.711 conversion supports mono and stereo.

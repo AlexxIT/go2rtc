@@ -6,8 +6,8 @@ import (
 )
 
 // Bytes converts codec payloads to a single PCM, G.711 or G.722 payload.
-// For AAC input, each call takes one raw access unit. Use Handler for RTP
-// packetized AAC or AAC/FLAC output.
+// AAC and Opus input must contain one complete access unit or Opus packet.
+// Use Handler for RTP packetized AAC or AAC/FLAC/Opus output.
 func Bytes(dst, src *core.Codec) func([]byte) []byte {
 	if !CanTranscode(dst, src) || pcm.BytesPerRTPTick(dst) == 0 {
 		return nil
@@ -54,6 +54,9 @@ func newConverter(dst, src *core.Codec, emit func([]byte, uint32)) func([]byte) 
 			b = b[:len(b)/frameSize*frameSize]
 		}
 
-		encode(filter(decode(b)))
+		samples := decode(b)
+		if len(samples) != 0 {
+			encode(filter(samples))
+		}
 	}
 }

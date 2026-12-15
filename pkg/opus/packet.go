@@ -104,6 +104,29 @@ func splitFrames(b []byte) ([][]byte, error) {
 	return frames, nil
 }
 
+// PacketSamples reports the packet duration in 48 kHz RTP clock ticks.
+// A zero result means the TOC or frame count is invalid. The compressed
+// frame lengths and contents are not validated.
+func PacketSamples(b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+
+	count := int(parseFrames(b[0] & 3))
+	if count == 0xFF {
+		if len(b) < 2 {
+			return 0
+		}
+		count = int(b[1] & 0x3F)
+	}
+
+	samples := int(parseFrameSize(b[0]>>3)*48000/time.Second) * count
+	if count == 0 || count > 48 || samples > 5760 {
+		return 0
+	}
+	return samples
+}
+
 // readFrameSize returns the frame size and the number of bytes consumed.
 // A zero byte count indicates a truncated length field.
 func readFrameSize(b []byte) (size, n int) {

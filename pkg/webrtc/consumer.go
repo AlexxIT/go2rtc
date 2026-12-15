@@ -17,15 +17,16 @@ import (
 func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
 	core.Assert(media.Direction == core.DirectionSendonly)
 
-	// PCM conversion and repacketization keep state specific to the input.
+	// Audio conversion and repacketization keep state specific to the input.
 	// Rebuild the audio pipeline when a new source is attached (e.g. TTS),
 	// even if the negotiated output codec remains unchanged.
 	// Find the old sender by media as the new source may select another
-	// PCM codec or payload type on the same transceiver.
+	// audio codec or payload type on the same transceiver.
 	pcmOutput := pcm.BytesPerRTPTick(codec) != 0
 	replace := -1
 	for i, sender := range c.Senders {
-		if sender.Media == media && pcmOutput && pcm.BytesPerRTPTick(sender.Codec) != 0 {
+		if sender.Media == media && (pcmOutput && pcm.BytesPerRTPTick(sender.Codec) != 0 ||
+			codec.Name == core.CodecOpus && sender.Codec.Name == core.CodecOpus) {
 			replace = i
 			break
 		}
@@ -56,11 +57,15 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 	// Nonzero for G.711 and G.722: bytes per RTP tick used by the local
 	// track to advance its RTP clock independently of the sender.
 	var frameSize int
+	var clock *opusClock
+	if codec.Name == core.CodecOpus {
+		clock = &opusClock{}
+	}
 
 	sender := core.NewSender(media, codec)
 	sender.Handler = func(packet *rtp.Packet) {
 		c.Send += packet.MarshalSize()
-		_ = localTrack.writeRTP(payloadType, packet, frameSize)
+		_ = localTrack.writeRTP(payloadType, packet, frameSize, clock)
 	}
 
 	// Build the pipeline from output to input: each wrapper runs before
@@ -91,7 +96,7 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		sender.Handler = pcm.RepackG711(true, sender.Handler)
 		// G.711 may also need conversion, just like linear PCM.
 		fallthrough
-	case core.CodecG722, core.CodecPCM, core.CodecPCML:
+	case core.CodecG722, core.CodecPCM, core.CodecPCML, core.CodecOpus:
 		if codec.Name == core.CodecG722 {
 			frameSize = pcm.BytesPerRTPTick(codec)
 		}

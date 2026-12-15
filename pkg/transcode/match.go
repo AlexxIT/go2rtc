@@ -116,7 +116,7 @@ func matchScore(dst, src *core.Codec, same bool) int {
 		dst.Name == core.CodecPCML,
 		dst.Name == core.CodecFLAC:
 		score += 8
-	case dst.Name != core.CodecAAC:
+	case dst.Name != core.CodecAAC && dst.Name != core.CodecOpus:
 		score += 4
 	}
 

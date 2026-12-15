@@ -25,7 +25,7 @@ func TestMatchMedia(t *testing.T) {
 		{"prefer copy", []*core.Codec{pcm, mono}, true, mono},
 		{"implicit mono is not stereo", []*core.Codec{stereo, mono}, true, mono},
 		{"downmix", []*core.Codec{stereo}, true, stereo},
-		{"unsupported", []*core.Codec{opus}, true, nil},
+		{"Opus conversion", []*core.Codec{opus}, true, opus},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: tt.inputs}
@@ -220,7 +220,6 @@ func TestMatchBackchannelQuality(t *testing.T) {
 	wide := &core.Codec{Name: core.CodecG722, ClockRate: 8000, PayloadType: 9}
 	pcmu := &core.Codec{Name: core.CodecPCMU, ClockRate: 8000}
 	pcma := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000, PayloadType: 8}
-	opus := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}
 	pcm16 := &core.Codec{Name: core.CodecPCM, ClockRate: 16000, PayloadType: 103}
 	pcm48 := &core.Codec{Name: core.CodecPCM, ClockRate: 48000, PayloadType: 104}
 
@@ -229,7 +228,7 @@ func TestMatchBackchannelQuality(t *testing.T) {
 	aac48 := &core.Codec{Name: core.CodecAAC, ClockRate: 48000, PayloadType: 100}
 	aac16 := &core.Codec{Name: core.CodecAAC, ClockRate: 16000, PayloadType: 97}
 
-	src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{opus, wide, pcmu, pcma}}
+	src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{wide, pcmu, pcma}}
 	for _, tt := range []struct {
 		name    string
 		outputs []*core.Codec

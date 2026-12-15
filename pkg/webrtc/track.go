@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/opus"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
@@ -17,8 +18,18 @@ type Track struct {
 	writer   webrtc.TrackLocalWriter
 	sender   *core.Sender // asked for a keyframe on PLI/FIR
 	mu       sync.Mutex
-	// G.711 timestamps survive replacing a sender with a new input format.
+	// G.711/G.722 timestamps survive replacing a sender with a new input format.
 	audioTimestamp uint32
+	// Opus retains the input timing (including DTX gaps), rebased only
+	// when attaching a different source to the same track.
+	opusTimestamp      uint32
+	opusTimestampValid bool
+}
+
+// Each Opus sender has its own timestamp origin.
+type opusClock struct {
+	offset      uint32
+	initialized bool
 }
 
 func NewTrack(kind string) *Track {
@@ -67,12 +78,12 @@ func (t *Track) Kind() webrtc.RTPCodecType {
 }
 
 func (t *Track) WriteRTP(payloadType uint8, packet *rtp.Packet) error {
-	return t.writeRTP(payloadType, packet, 0)
+	return t.writeRTP(payloadType, packet, 0, nil)
 }
 
-// frameSize is nonzero for G.711 and G.722; all other codecs retain their
-// original RTP timestamps.
-func (t *Track) writeRTP(payloadType uint8, packet *rtp.Packet, frameSize int) (err error) {
+// frameSize is nonzero for G.711 and G.722; clock is non-nil for Opus.
+// Other codecs retain their original RTP timestamps.
+func (t *Track) writeRTP(payloadType uint8, packet *rtp.Packet, frameSize int, clock *opusClock) (err error) {
 	// using mutex because Unbind https://github.com/AlexxIT/go2rtc/issues/994
 	t.mu.Lock()
 
@@ -88,6 +99,18 @@ func (t *Track) writeRTP(payloadType uint8, packet *rtp.Packet, frameSize int) (
 		if frameSize != 0 {
 			header.Timestamp = t.audioTimestamp
 			t.audioTimestamp += uint32(len(packet.Payload) / frameSize)
+		} else if clock != nil {
+			if !clock.initialized {
+				if t.opusTimestampValid {
+					clock.offset = t.opusTimestamp - packet.Timestamp
+				}
+				clock.initialized = true
+			}
+			header.Timestamp += clock.offset
+			if samples := opus.PacketSamples(packet.Payload); samples != 0 {
+				t.opusTimestamp = header.Timestamp + uint32(samples)
+				t.opusTimestampValid = true
+			}
 		}
 		_, err = t.writer.WriteRTP(&header, packet.Payload)
 	}

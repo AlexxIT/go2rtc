@@ -26,7 +26,7 @@ func TestFLACCodec(t *testing.T) {
 		{core.CodecPCM, 48000, 3, 0},
 		{core.CodecPCM, 0, 1, 0},
 		{core.CodecPCM, 12345, 1, 0},
-		{core.CodecOpus, 48000, 1, 0},
+		{core.CodecOpus, 48000, 1, 48000},
 		{core.CodecFLAC, 48000, 1, 0},
 	} {
 		src := &core.Codec{Name: tt.name, ClockRate: tt.rate, Channels: tt.channels}
@@ -83,7 +83,8 @@ func TestCanTranscodeLimits(t *testing.T) {
 		{Name: core.CodecPCM, ClockRate: 1},
 		{Name: core.CodecPCM, ClockRate: 48000, Channels: 3},
 		{Name: core.CodecPCM},
-		{Name: core.CodecOpus, ClockRate: 48000},
+		{Name: core.CodecOpus, ClockRate: 16000},
+		{Name: core.CodecOpus, ClockRate: 48000, Channels: 3},
 	} {
 		if CanTranscode(mono, invalid) || CanTranscode(invalid, mono) {
 			t.Fatalf("accepted invalid format: %v", invalid)

@@ -7,6 +7,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flac"
 	"github.com/AlexxIT/go2rtc/pkg/g722"
+	"github.com/AlexxIT/go2rtc/pkg/opus"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 )
 
@@ -17,6 +18,34 @@ func newEncoder(codec *core.Codec, emit func([]byte, uint32)) func([]int16) {
 	channels := int(max(codec.Channels, 1))
 
 	switch codec.Name {
+	case core.CodecOpus:
+		encoder, err := opus.NewCELTEncoder(48000, channels, 32000*channels)
+		if err != nil {
+			return nil
+		}
+
+		// Opus uses a 48 kHz RTP clock and 20 ms frames (960 ticks).
+		frameSize := encoder.FrameSamples()
+		frame := make([]int16, 0, frameSize)
+		return func(samples []int16) {
+			for len(samples) > 0 {
+				n := min(frameSize-len(frame), len(samples))
+				frame = append(frame, samples[:n]...)
+				samples = samples[n:]
+
+				if len(frame) < frameSize {
+					continue
+				}
+
+				payload := make([]byte, encoder.PacketSize())
+				n, err := encoder.Encode(payload, frame)
+				frame = frame[:0]
+				if err == nil {
+					emit(payload[:n], 960)
+				}
+			}
+		}
+
 	case core.CodecAAC:
 		// Target two bits per sample per channel (e.g. 32 kbit/s at 16 kHz mono).
 		bitrate := int(codec.ClockRate) * channels * 2

@@ -182,7 +182,7 @@ func TestBytesUnsupportedFormat(t *testing.T) {
 		{Name: core.CodecPCML},
 		{Name: core.CodecG722, ClockRate: 16000},
 		{Name: core.CodecG722, ClockRate: 8000, Channels: 2},
-		{Name: core.CodecOpus, ClockRate: 48000},
+		{Name: core.CodecOpus, ClockRate: 16000},
 	} {
 		if Bytes(valid, invalid) != nil || Bytes(invalid, valid) != nil || Bytes(invalid, invalid) != nil {
 			t.Fatalf("unsupported format accepted: %v", invalid)

@@ -397,7 +397,7 @@ func TestBackchannelUnsupportedTranscode(t *testing.T) {
 	}
 	p.Header = func(*core.Codec) []byte { return []byte("head") }
 	media := p.Medias[0]
-	track := core.NewReceiver(nil, &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2})
+	track := core.NewReceiver(nil, &core.Codec{Name: core.CodecOpus, ClockRate: 16000, Channels: 2})
 	if err := p.AddTrack(media, media.Codecs[0], track); err == nil {
 		t.Fatal("unsupported conversion was accepted")
 	}
