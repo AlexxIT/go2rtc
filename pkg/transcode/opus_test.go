@@ -29,7 +29,7 @@ func TestOpusTranscode(t *testing.T) {
 			if p.Timestamp != uint32(i)*960 || p.SequenceNumber != uint16(i) || p.PayloadType != codec.PayloadType {
 				t.Fatalf("unexpected RTP header: %+v", p.Header)
 			}
-			if len(p.Payload) != 80*int(channels) {
+			if len(p.Payload) != 60*int(channels) {
 				t.Fatalf("unexpected Opus payload size: %d", len(p.Payload))
 			}
 			packets = append(packets, p.Payload)
@@ -155,5 +155,91 @@ func TestMatchOpus(t *testing.T) {
 	output.AllowTranscode = false
 	if a, b := MatchMedia(input, output); a != nil || b != nil {
 		t.Fatalf("conversion not allowed: %v, %v", a, b)
+	}
+}
+
+func TestOpusCameraFormats(t *testing.T) {
+	for _, tt := range []struct {
+		rate, wantRate uint32
+		bytes          int // bytes per channel per 20 ms packet
+	}{
+		{7350, 8000, 40},
+		{8000, 8000, 40},
+		{12000, 16000, 60},
+		{16000, 16000, 60},
+		{22050, 24000, 80},
+		{24000, 24000, 80},
+		{32000, 48000, 80},
+		{44100, 48000, 80},
+		{48000, 48000, 80},
+		{96000, 48000, 80},
+	} {
+		for _, layout := range []struct {
+			src, dst, want uint8
+			payloadType    uint8
+		}{
+			{0, 2, 1, 111}, // SDP stereo capability, implicit mono PCM
+			{1, 2, 1, 111},
+			{2, 2, 2, 111},
+			{2, 1, 1, 111},
+			{1, 2, 2, core.PayloadTypeRAW}, // preserve raw output layout
+		} {
+			src := &core.Codec{Name: core.CodecPCML, ClockRate: tt.rate, Channels: layout.src, PayloadType: core.PayloadTypeRAW}
+			dst := &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: layout.dst, PayloadType: layout.payloadType}
+			originalSrc, originalDst := *src, *dst
+			decoder, err := opus.NewDecoder(48000, int(layout.dst))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pcm := make([]int16, 960*int(layout.dst))
+			var count int
+			var want [][]byte
+			h := Handler(dst, src, func(p *rtp.Packet) {
+				if count >= len(want) || !bytes.Equal(p.Payload, want[count]) {
+					t.Fatal("chunked input changed the encoded stream")
+				}
+				if len(p.Payload) != tt.bytes*int(layout.want) {
+					t.Fatalf("%v to %v: packet size %d", src, dst, len(p.Payload))
+				}
+				header := opus.UnmarshalHeader(p.Payload)
+				if uint32(header.SampleRate) != tt.wantRate || header.Channels != layout.want || opus.PacketSamples(p.Payload) != 960 {
+					t.Fatalf("%v to %v: wrong Opus header %+v", src, dst, header)
+				}
+				if p.Timestamp != uint32(count)*960 || p.SequenceNumber != uint16(count) || dst.IsRTP() && p.PayloadType != dst.PayloadType {
+					t.Fatalf("wrong RTP header: %+v", p.Header)
+				}
+				if n, err := decoder.Decode(pcm, p.Payload); err != nil || n != len(pcm) {
+					t.Fatalf("decoded %d samples: %v", n, err)
+				}
+				count++
+			})
+			if h == nil {
+				t.Fatal("missing handler")
+			}
+			// Use 60 ms of PCM split at irregular packet boundaries, including
+			// incomplete Opus frames and resampling across input packets.
+			channels := int(max(layout.src, 1))
+			input := make([]byte, int(tt.rate)*3/50*channels*2)
+			for i := 0; i < len(input)/2; i++ {
+				v := int16(10000 * math.Sin(float64(i/channels)*0.14))
+				binary.LittleEndian.PutUint16(input[2*i:], uint16(v))
+			}
+			newConverter(dst, src, func(payload []byte, _ uint32) {
+				want = append(want, payload)
+			})(input)
+			if len(want) != 3 {
+				t.Fatalf("whole input: got %d packets, want 3", len(want))
+			}
+
+			step := 73 * channels * 2
+			for len(input) > 0 {
+				n := min(step, len(input))
+				h(&rtp.Packet{Payload: input[:n]})
+				input = input[n:]
+			}
+			if count != 3 || *src != originalSrc || *dst != originalDst {
+				t.Fatalf("%v to %v: %d packets or modified codec", src, dst, count)
+			}
+		}
 	}
 }

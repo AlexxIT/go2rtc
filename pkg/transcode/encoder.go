@@ -14,12 +14,18 @@ import (
 // newEncoder converts interleaved signed 16-bit PCM to encoded audio.
 // It emits complete payloads and their durations in RTP clock ticks.
 // The callback runs synchronously; partial frames may be buffered.
-func newEncoder(codec *core.Codec, emit func([]byte, uint32)) func([]int16) {
-	channels := int(max(codec.Channels, 1))
-
+func newEncoder(codec *core.Codec, rate uint32, channels int, emit func([]byte, uint32)) func([]int16) {
 	switch codec.Name {
 	case core.CodecOpus:
-		encoder, err := opus.NewCELTEncoder(48000, channels, 32000*channels)
+		// Use a smaller fixed bit budget for narrowband and wideband audio.
+		bitrate := 32000
+		switch rate {
+		case 8000:
+			bitrate = 16000
+		case 16000:
+			bitrate = 24000
+		}
+		encoder, err := opus.NewCELTEncoder(int(rate), channels, bitrate*channels)
 		if err != nil {
 			return nil
 		}
@@ -143,6 +149,21 @@ func newEncoder(codec *core.Codec, emit func([]byte, uint32)) func([]int16) {
 		}
 	}
 	return nil
+}
+
+// Choose the smallest supported CELT input rate that preserves the source
+// bandwidth. G.722's actual PCM rate is supplied by Codec.SampleRate.
+func opusEncoderRate(rate uint32) uint32 {
+	switch {
+	case rate <= 8000:
+		return 8000
+	case rate <= 16000:
+		return 16000
+	case rate <= 24000:
+		return 24000
+	default:
+		return 48000
+	}
 }
 
 func encodePCM(src []int16) []byte {
