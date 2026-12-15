@@ -6,27 +6,29 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
 // NewBackchannel prepares a WAV sink without writing to the transport.
 // The header is generated later from the codec selected during AddTrack.
 func NewBackchannel(wr io.WriteCloser, audio string) (*pipe.Backchannel, error) {
-	var codecs []*core.Codec
+	media := &core.Media{
+		Kind:      core.KindAudio,
+		Direction: core.DirectionSendonly,
+	}
 	if audio != "" {
 		codec := core.ParseCodecString(audio)
 		if codec == nil || Header(codec) == nil {
 			return nil, errors.New("wav: unsupported audio format: " + audio)
 		}
-		codecs = []*core.Codec{codec}
+		media.Codecs = []*core.Codec{codec}
+		media.AllowTranscode = transcode.CanTranscode(codec, codec)
 	} else {
-		// Codec.Match treats zero on the remote side as a wildcard only.
-		// Advertise concrete formats rather than changing global matching.
-		for _, name := range []string{core.CodecPCMA, core.CodecPCMU, core.CodecPCML} {
-			for _, rate := range []uint32{8000, 16000, 24000, 32000, 44100, 48000} {
-				for _, channels := range []uint8{0, 1} {
-					codecs = append(codecs, &core.Codec{Name: name, ClockRate: rate, Channels: channels})
-				}
-			}
+		// The WAV header describes the actual input format.
+		media.Codecs = []*core.Codec{
+			{Name: core.CodecPCMA},
+			{Name: core.CodecPCMU},
+			{Name: core.CodecPCML},
 		}
 	}
 
@@ -35,11 +37,7 @@ func NewBackchannel(wr io.WriteCloser, audio string) (*pipe.Backchannel, error) 
 			ID:         core.NewID(),
 			FormatName: "wav",
 			Protocol:   "pipe",
-			Medias: []*core.Media{{
-				Kind:      core.KindAudio,
-				Direction: core.DirectionSendonly,
-				Codecs:    codecs,
-			}},
+			Medias:     []*core.Media{media},
 		},
 		Writer: wr,
 		Header: Header,
