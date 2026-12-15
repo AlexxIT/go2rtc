@@ -56,7 +56,9 @@ The application's own verbosity is controlled by its command-line arguments. For
 
 ## Backchannel
 
-WAV sends a streaming header with the negotiated audio codec, sample rate and channel count, followed by the audio payload. No input sample rate or raw codec needs to be specified in FFplay. The default supports mono PCML, PCMA and PCMU at common sample rates. Use `#audio=s16le/22050` to request a specific WAV format.
+WAV sends a streaming header with the negotiated audio codec, sample rate and channel count, followed by the audio payload. No input sample rate or raw codec needs to be specified in FFplay. By default, PCML, PCMA and PCMU are copied with their original sample rate and channel count, or converted to a supported WAV codec if needed.
+
+For WAV and raw PCM, `#audio=s16le` selects the codec while preserving the input sample rate and channel count. Use `#audio=s16le/22050` for a fixed rate (mono), or `#audio=s16le//1` for mono at the input rate. Transcoding is performed when supported. Raw audio consumers must know the resulting format.
 
 **Migration:** commands expecting raw audio must explicitly set `#format=pcm`, even when `#audio` is specified. The default raw format remains s16le/16000.
 

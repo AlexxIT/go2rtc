@@ -71,8 +71,8 @@ func canCopy(dst, src *core.Codec, same bool) bool {
 		return SameFormat(dst, src)
 	}
 
-	// AAC output capabilities may be matched in either argument order.
-	if dst.Name == core.CodecAAC && dst.ClockRate == 0 && src.Match(dst) {
+	// Automatic output capabilities may be matched in either argument order.
+	if dst.ClockRate == 0 && (dst.Name == core.CodecAAC || pcm.Is(dst)) && src.Match(dst) {
 		return true
 	}
 

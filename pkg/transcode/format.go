@@ -45,8 +45,7 @@ func validCommonFormat(codec *core.Codec) bool {
 	}
 
 	// Native PCM and G.711 conversion supports mono and stereo.
-	return pcm.BytesPerSample(codec) != 0 &&
-		codec.ClockRate >= 7350 && codec.ClockRate <= 96000 && codec.Channels <= 2
+	return pcm.Is(codec) && codec.ClockRate >= 7350 && codec.ClockRate <= 96000 && codec.Channels <= 2
 }
 
 // OutputCodec resolves a requested conversion to a concrete output format.
@@ -70,6 +69,12 @@ func OutputCodec(dst, src *core.Codec) *core.Codec {
 			}
 		case core.CodecAAC:
 			out = aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, rate, channels, false))
+		case core.CodecPCM, core.CodecPCML, core.CodecPCMA, core.CodecPCMU:
+			out = dst.Clone()
+			out.ClockRate = rate
+			if out.Channels == 0 {
+				out.Channels = channels
+			}
 		default:
 			return nil
 		}
