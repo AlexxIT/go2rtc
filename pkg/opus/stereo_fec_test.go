@@ -12,8 +12,9 @@ func TestStereoFEC(t *testing.T) {
 
 func TestStereoFECFormats(t *testing.T) {
 	vectors := readFECVectors(t, "stereo_fec")
-	// 10 ms NB SILK and 10 ms SWB Hybrid, with both LBRR channels.
-	for _, v := range []silkFECVector{vectors[0], vectors[12]} {
+	// Complete LBRR in SILK and Hybrid, and side-only redundancy.
+	side := readFECVectors(t, "side_fec")
+	for _, v := range []silkFECVector{vectors[0], vectors[12], side[0], side[len(side)-1]} {
 		packet := fecPacket(t, v.Next)
 		duration := time.Duration(v.Ms) * time.Millisecond
 		for _, rate := range []int{8000, 12000, 16000, 24000, 48000} {

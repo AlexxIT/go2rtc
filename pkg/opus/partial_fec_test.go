@@ -58,7 +58,7 @@ func TestPartialFECFormats(t *testing.T) {
 	vectors := readFECVectors(t, "partial_fec")
 	// Mono with missing leading frames, stereo with partial side LBRR,
 	// Hybrid stereo with only mid LBRR, and trailing mid loss in SILK.
-	for _, v := range []silkFECVector{vectors[0], vectors[5], vectors[len(vectors)-3], vectors[3], readFECVectors(t, "trailing_fec")[2]} {
+	for _, v := range []silkFECVector{vectors[0], vectors[5], vectors[len(vectors)-2], vectors[3], readFECVectors(t, "trailing_fec")[2]} {
 		p := fecPacket(t, v.Next)
 		duration := time.Duration(v.Ms) * time.Millisecond
 		for _, rate := range []int{8000, 12000, 16000, 24000, 48000} {

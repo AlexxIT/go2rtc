@@ -27,15 +27,17 @@ Hybrid uses 48 or 64 kbit/s at 48 kHz, with SWB or FB bandwidth and a
 low-amplitude opposite-phase 9700 Hz tone added to the speech. SILK uses
 10/20/40/60 ms frames; Hybrid uses 10/20 ms frames. The fixtures cover all
 16 bandwidth/duration pairs with complete mid and side LBRR and include
-three unavailable/incomplete LBRR cases.
+one unavailable LBRR case. Two side-only cases were moved to
+`side_fec.json.gz`.
 
 ## Partial FEC
 
 `partial_fec.json.gz` uses the same encoder settings and reference format.
 It contains 14 recoverable partial masks (including missing leading or
-trailing mid frames, missing side frames and Hybrid) and one unsupported
-mask (side data without the corresponding mid). Three previously
-unsupported vectors were moved here from the complete FEC suites. The PCM
+trailing mid frames, missing side frames and Hybrid); the previously
+unsupported side-only mask was moved to `side_fec.json.gz`. Three
+previously unsupported vectors were moved here from the complete FEC
+suites. The PCM
 regression threshold is lower because missing SILK frames use approximate
 excitation PLC; the next frame is also compared against whole-packet PLC.
 
@@ -46,6 +48,14 @@ voice signal, VOIP, VBR, FEC and 30 percent packet loss. The input is
 the same speech fixture, with the stereo mixing described above.
 The tests compare both recovered and subsequent PCM against libopus
 and against native whole-packet PLC.
+
+`side_fec.json.gz` contains eleven stereo cases with side redundancy but
+missing corresponding mid redundancy. Eight use the trailing-FEC encoder
+settings above; three were previously unavailable cases in the stereo
+and partial suites (10 ms NB SILK and Hybrid, and 60 ms WB SILK). The
+lost mid frames use native SILK PLC and the previous stereo predictor.
+Reference PCM and entropy ranges are from
+libopus 1.5.2. Tests also compare both frames against whole-packet PLC.
 
 ## SILK PLC
 
