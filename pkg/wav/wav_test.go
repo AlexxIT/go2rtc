@@ -14,7 +14,7 @@ func TestHeaderValidation(t *testing.T) {
 		{Name: core.CodecPCML},
 		{Name: core.CodecOpus, ClockRate: 48000},
 		{Name: core.CodecPCML, ClockRate: math.MaxUint32},
-		{Name: core.CodecPCMA, ClockRate: 8000, Channels: 2},
+		{Name: core.CodecPCMA, ClockRate: math.MaxUint32, Channels: 2},
 	} {
 		if got := Header(codec); got != nil {
 			t.Fatalf("Header(codec) = %v, want nil", got)
@@ -29,6 +29,8 @@ func TestHeaderValidation(t *testing.T) {
 		{core.Codec{Name: core.CodecPCML, ClockRate: 16000}, 1, 2},
 		{core.Codec{Name: core.CodecPCMU, ClockRate: 8000, Channels: 1}, 1, 1},
 		{core.Codec{Name: core.CodecPCMA, ClockRate: 48000, Channels: 1}, 1, 1},
+		{core.Codec{Name: core.CodecPCML, ClockRate: 22050, Channels: 2}, 2, 4},
+		{core.Codec{Name: core.CodecPCMA, ClockRate: 11025, Channels: 2}, 2, 2},
 	} {
 		b := Header(&tc.codec)
 		if got := b; got == nil {
