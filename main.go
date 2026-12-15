@@ -111,6 +111,8 @@ func main() {
 		{"debug", debug.Init},
 		{"ngrok", ngrok.Init},
 		{"srtp", srtp.Init},
+		// Start
+		{"", streams.Start},
 	}
 
 	for _, m := range modules {

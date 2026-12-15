@@ -43,6 +43,7 @@ func Init() {
 		rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
 		return Open(rawURL, rawURL[5:], streams.ParseQuery(rawQuery), nil)
 	})
+	streams.HandleOutputFunc("nut", outputNUT)
 	streams.MarkInsecure("exec")
 
 	log = app.GetLogger("exec")

@@ -4,7 +4,7 @@ Exec source can run any external application and expect data from it. Two transp
 
 If you want to use **RTSP** transport, the command must contain the `{output}` argument in any place. On launch, it will be replaced by the local address of the RTSP server.
 
-**pipe** reads data from app stdout in different formats: **MJPEG**, **H.264/H.265 bitstream**, **MPEG-TS**. Backchannel writes WAV by default, or raw audio to app stdin.
+**pipe** reads data from app stdout in different formats: **MJPEG**, **H.264/H.265 bitstream**, **MPEG-TS**, **NUT**. Explicit backchannel sources (`#backchannel=1`) write WAV or raw audio to app stdin. NUT sources can also announce a reverse audio channel in container metadata.
 
 The source can be used with:
 
@@ -39,6 +39,26 @@ streams:
   pi5cam_h264: exec:libcamera-vid -t 0 --libav-format h264 -o -
   canon: exec:gphoto2 --capture-movie --stdout#killsignal=2#killtimeout=5
 ```
+
+## Go2rtc as a source
+
+Another go2rtc process can be used as an exec source without an RTSP server:
+
+```yaml
+streams:
+  camera: exec:go2rtc -c camera.yaml -o camera1?video&audio&speaker
+  speaker: exec:go2rtc -c camera.yaml -o camera1?speaker
+```
+
+The child writes NUT to stdout. With `speaker`, metadata announces a reverse NUT channel with mono signed 16-bit little-endian PCM at 16000 Hz on stdin. In speaker-only mode stdout contains a metadata-only NUT header and is then closed. This header is intended for go2rtc, not FFmpeg. No `#backchannel=1` or FFmpeg is needed.
+
+Audio can also be sent directly to a camera:
+
+```bash
+ffmpeg -re -i sound.mp3 -c:a pcm_s16le -ar 16000 -ac 1 -f nut pipe:1 | go2rtc -c camera.yaml -o 'camera1?speaker' > /dev/null
+```
+
+For automatic backchannel, `starttimeout` includes NUT metadata discovery and `timeout` bounds each stdin write. Speaker-only sources have no streaming stdout read timeout. For other pipe sources without an explicit input, stdin is closed after probing. Use `#backchannel=0` for commands that need EOF on stdin before writing stdout.
 
 ## Logging
 

@@ -23,6 +23,19 @@ or a simpler version
 go2rtc -c log.format=text -c /config/go2rtc.yaml -c rtsp.listen='' -c /usr/local/go2rtc/go2rtc.yaml
 ```
 
+## Output
+
+Use `-o` (`--output`) to write a named stream to stdout. The default format is NUT, provided by the exec module. Without media filters, one compatible video and audio track are selected if available.
+
+```bash
+go2rtc -c camera.yaml -o camera1 | ffplay -i pipe:0
+go2rtc -c camera.yaml -o 'camera1?format=nut&video=h264&audio'
+```
+
+Use `video`, `audio` and `speaker` to select directions. `speaker` accepts NUT audio on stdin and can be used alone or with `video` and `audio`. See [Exec](../exec/README.md#go2rtc-as-a-source) for two-way audio examples.
+
+In output mode, the API, RTSP and WebRTC listeners are disabled by default, but can be enabled explicitly in the config. Keep logs on stderr (the default) to avoid corrupting stdout.
+
 ## Environment variables
 
 There is support for loading external variables into the config. First, they will be loaded from [credential files](https://systemd.io/CREDENTIALS). If `CREDENTIALS_DIRECTORY` is not set, then the key will be loaded from an environment variable. If no environment variable is set, then the string will be left as-is.
@@ -64,7 +77,7 @@ ffmpeg:
 
 log:
   level: "info"    # default log level
-  output: "stdout"
+  output: "stderr"
   time: "UNIXMS"
 
 rtsp:
@@ -88,7 +101,7 @@ You can set different log levels for different modules.
 log:
   format: ""        # empty (default, autodetect color support), color, json, text 
   level: "info"     # disabled, trace, debug, info (default), warn, error
-  output: "stdout"  # empty (only to memory), stderr, stdout (default)
+  output: "stderr"  # empty (only to memory), stderr (default), stdout
   time: "UNIXMS"    # empty (disable timestamp), UNIXMS (default), UNIXMICRO, UNIXNANO
   
   api: trace   # module name: log level
