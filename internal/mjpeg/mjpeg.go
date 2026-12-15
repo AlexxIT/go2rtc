@@ -45,6 +45,8 @@ func Init() {
 
 	ws.HandleFunc("mjpeg", handlerWS)
 
+	streams.HandleOutputFunc("mjpeg", outputMJPEG)
+
 	log = app.GetLogger("mjpeg")
 }
 
@@ -280,4 +282,18 @@ func apiStreamY4M(w http.ResponseWriter, r *http.Request) {
 	_, _ = cons.WriteTo(w)
 
 	stream.RemoveConsumer(cons)
+}
+
+func outputMJPEG(stream *streams.Stream, _ url.Values, _ io.ReadCloser, w io.WriteCloser) error {
+	cons := mjpeg.NewConsumer()
+	cons.Protocol = "pipe"
+	if err := stream.AddConsumer(cons); err != nil {
+		_ = cons.Stop()
+		return err
+	}
+	defer stream.RemoveConsumer(cons)
+
+	// Write JPEG frames directly, without HTTP multipart framing.
+	_, err := cons.WriteTo(w)
+	return err
 }

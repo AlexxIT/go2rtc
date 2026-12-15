@@ -34,6 +34,8 @@ func outputScenarios(root, binary string) []testCase {
 		{"OutputWAVPCM", "ffmpeg:fixture.mp4#audio=pcma", "?format=wav&audio=s16le/16000", mediaSpec{audio: "pcm_s16le", rate: 16000}},
 		{"OutputHEVC", "ffmpeg:fixture.mp4#video=h265", "?video=h265", mediaSpec{video: "hevc", width: 160, height: 120}},
 		{"OutputMJPEG", "ffmpeg:fixture.mp4#video=mjpeg#width=80#height=60", "?video=mjpeg", mediaSpec{video: "mjpeg", width: 80, height: 60}},
+		{"OutputMJPEGFormat", "ffmpeg:fixture.mp4#video=mjpeg#width=80#height=60", "?format=mjpeg", mediaSpec{video: "mjpeg", width: 80, height: 60}},
+		{"OutputMJPEGRaw", "ffmpeg:fixture.mp4#video=raw/yuv420p#width=80#height=60", "?format=mjpeg", mediaSpec{video: "mjpeg", width: 80, height: 60}},
 		{"OutputRAW", "ffmpeg:fixture.mp4#video=raw/yuv420p#width=80#height=60", "?video=raw", mediaSpec{video: "rawvideo", width: 80, height: 60}},
 		{"OutputOpus", "ffmpeg:fixture.mp4#audio=opus", "?audio=opus", mediaSpec{audio: "opus", rate: 48000}},
 		{"OutputPCMA", "ffmpeg:fixture.mp4#audio=pcma", "?audio=pcma", mediaSpec{audio: "pcm_alaw", rate: 8000}},
@@ -102,7 +104,7 @@ func startOutputProcess(t *scenario, dir, label, binary string, in, out *os.File
 func outputConfig(t *scenario, dir string, sources any) string {
 	name := filepath.Join(dir, "output.json")
 	b, err := json.MarshalIndent(map[string]any{
-		"app":     map[string]any{"modules": []string{"api", "ws", "rtsp", "webrtc", "exec", "ffmpeg", "mp4"}},
+		"app":     map[string]any{"modules": []string{"api", "ws", "rtsp", "webrtc", "exec", "ffmpeg", "mp4", "mjpeg"}},
 		"ffmpeg":  map[string]string{"file": "-stream_loop -1 -re -i {input}"},
 		"streams": map[string]any{"camera": sources},
 		"log":     map[string]string{"level": "debug", "exec": "trace"},

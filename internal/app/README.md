@@ -27,7 +27,7 @@ go2rtc -c log.format=text -c /config/go2rtc.yaml -c rtsp.listen='' -c /usr/local
 
 Use `-o` (`--output`) to exchange media over stdin and stdout without running a local streaming server. The syntax is `-o 'stream?format=nut&video&audio&speaker'`.
 
-- `format` - `nut` (default) or `wav` (audio only), provided by the exec module, or `mp4` (fragmented MP4, provided by the mp4 module)
+- `format` - `nut` (default), `wav` (audio only), `mp4` (fragmented MP4), or `mjpeg` (video only)
 - `video` - select a video track for stdout (e.g. `video=h264`)
 - `audio` - select an audio track for stdout (e.g. `audio=aac`)
 - `speaker` - send audio from stdin to a source with two-way audio support (only with `format=nut`)
@@ -35,6 +35,8 @@ Use `-o` (`--output`) to exchange media over stdin and stdout without running a 
 Without media filters, one compatible video and audio track are selected if available. NUT selects existing tracks without transcoding. MP4 uses the same codec selection and native audio conversion as the [MP4 HTTP stream](../mp4/README.md#api-examples), with H.264, H.265 and AAC by default.
 
 WAV selects a single audio track, preserving PCM (little-endian), PCMA or PCMU when available, or converting compatible audio to a supported format. Use `audio=s16le/16000` to select a specific output format.
+
+MJPEG selects a JPEG or RAW video track and writes consecutive JPEG frames without multipart headers. RAW video is encoded to JPEG. Media filters do not apply to MJPEG output.
 
 In output mode, the API, RTSP and WebRTC listeners are disabled by default, but can be enabled explicitly in the config. Keep logs on stderr (the default) to avoid corrupting stdout. Do not combine output with daemon mode (`-d`).
 
@@ -57,6 +59,9 @@ go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?video=h264&audio=aac' 
 
 # Stream WAV audio with a specific format
 go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?format=wav&audio=s16le/16000' | ffplay -nodisp -i pipe:0
+
+# Play an MJPEG camera
+go2rtc -c streams.cam=http://192.168.1.123/stream.mjpeg -o 'cam?format=mjpeg' | ffplay -f mjpeg -i pipe:0
 ```
 
 ### Recording
