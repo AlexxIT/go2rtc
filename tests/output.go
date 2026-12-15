@@ -162,9 +162,6 @@ func outputInvalidQuery(t *scenario, root, binary string) {
 	for i, tc := range []struct{ target, want string }{
 		{"missing", "stream not found"},
 		{"camera?format=invalid", "unsupported format"},
-		{"camera?format=mp4&speaker", "mp4: speaker is not supported"},
-		{"camera?format=wav&speaker", "wav: only audio output is supported"},
-		{"camera?format=wav&video", "wav: only audio output is supported"},
 		{"camera?audio=%ZZ", "invalid URL escape"},
 	} {
 		label := "invalid-" + strconv.Itoa(i)

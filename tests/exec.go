@@ -23,6 +23,7 @@ func execScenarios(root, binary string) []testCase {
 		{"ExecBackchannelWAVPCMA", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 6, 8000, "") }},
 		{"ExecBackchannelWAVPCMU", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 7, 8000, "") }},
 		{"ExecBackchannelWAV22050", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 1, 22050, "s16le/22050") }},
+		{"ExecBackchannelWAVAutoRate", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 1, 22050, "s16le") }},
 		{"ExecBackchannelPCMPCMA", func(t *scenario) { execBackchannelBytes(t, root, binary, false, 6, 8000, "alaw/8000") }},
 		{"ExecBackchannelPCMPCMU", func(t *scenario) { execBackchannelBytes(t, root, binary, false, 7, 8000, "mulaw/8000") }},
 		{"ExecBackchannelStop", func(t *scenario) { execBackchannelStop(t, root, binary) }},
@@ -322,7 +323,7 @@ func execSourceValidation(t *scenario, root, binary string) {
 	tests := []struct{ name, query, want string }{
 		{"bad_format", "format=bad", "unsupported backchannel format"},
 		{"bad_wav_codec", "format=wav#audio=opus/48000", "unsupported audio format"},
-		{"missing_wav_rate", "format=wav#audio=s16le", "unsupported audio format"},
+		{"bad_wav_rate", "format=wav#audio=s16le/-1", "unsupported audio format"},
 		{"bad_pcm_codec", "format=pcm#audio=bad", "unsupported audio format"},
 	}
 	s := newConfiguredServer(t, root, binary, serverOptions{configure: func(s *server, c map[string]any) {
