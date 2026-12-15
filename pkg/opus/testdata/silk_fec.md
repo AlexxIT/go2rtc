@@ -11,7 +11,7 @@ Each entry contains the successfully received packets, followed by `next`
 (the packet after one dropped packet). Reference PCM and final range are
 from a libopus decoder at 48 kHz mono, first with `decode_fec=1` for the lost
 packet duration and then with `decode_fec=0` for the same received packet.
-`available=false` marks absent or incomplete LBRR, for which the local
+`available=false` marks absent or unsupported LBRR, for which the local
 implementation deliberately uses PLC. These fixtures need no external
 library at test time. SNR against libopus is a decoder regression metric,
 not a perceptual audio quality metric.
@@ -27,4 +27,14 @@ Hybrid uses 48 or 64 kbit/s at 48 kHz, with SWB or FB bandwidth and a
 low-amplitude opposite-phase 9700 Hz tone added to the speech. SILK uses
 10/20/40/60 ms frames; Hybrid uses 10/20 ms frames. The fixtures cover all
 16 bandwidth/duration pairs with complete mid and side LBRR and include
-five unavailable/incomplete LBRR cases.
+three unavailable/incomplete LBRR cases.
+
+## Partial FEC
+
+`partial_fec.json.gz` uses the same encoder settings and reference format.
+It contains 13 recoverable partial masks (including missing leading mid
+frames, missing side frames and Hybrid) and two unsupported masks (missing
+final mid or side data without the corresponding mid). Three previously
+unsupported vectors were moved here from the complete FEC suites. The PCM
+regression threshold is lower because missing SILK frames use approximate
+waveform PLC; the next frame is also compared against whole-packet PLC.
