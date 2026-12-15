@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,10 +17,14 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/exec"
 	"github.com/AlexxIT/go2rtc/pkg/format"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 )
 
 // The exec module does not register media formats itself.
 func TestMain(m *testing.M) {
+	format.Register(nut.Signature, func(rd core.PeekReader) (core.Producer, error) {
+		return nut.Open(rd)
+	})
 	format.Register("\xff\xd8", func(rd core.PeekReader) (core.Producer, error) {
 		return mjpeg.Open(rd)
 	})
@@ -479,5 +484,214 @@ func TestOpenSharesStartupDeadline(t *testing.T) {
 	}
 	if prod != nil || !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("Open = %v, %v; want shared startup timeout", prod, err)
+	}
+}
+
+func TestPipeNUTSpeaker(t *testing.T) {
+	for _, mode := range []string{"speaker", "no-speaker", "input", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			command := fmt.Sprintf(`"%s" -test.run=^TestPipeNUTSpeakerHelper$ -- %s`, os.Args[0], mode)
+			query := url.Values{"starttimeout": {"5"}, "timeout": {"5"}}
+			if mode == "disabled" {
+				query.Set("backchannel", "0")
+			}
+
+			var input Input
+			if mode == "input" {
+				input = func(w io.WriteCloser) (func(), error) {
+					return nil, writeNUTAudio(w, false)
+				}
+			}
+
+			prod, err := Open("test", command, query, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer prod.Stop()
+
+			medias := prod.GetMedias()
+			cons, ok := prod.(core.Consumer)
+			if mode == "speaker" {
+				if !ok || len(medias) != 2 || medias[1].Direction != core.DirectionSendonly {
+					t.Fatalf("missing speaker: %v", medias)
+				}
+			} else if ok || len(medias) != 1 {
+				t.Fatalf("unexpected speaker: %v", medias)
+			}
+
+			finished := make(chan error, 1)
+			go func() { finished <- prod.Start() }()
+
+			if ok {
+				media := medias[len(medias)-1]
+				codec := media.Codecs[0]
+				track := core.NewReceiver(media, codec)
+				if err = cons.AddTrack(media, codec, track); err != nil {
+					t.Fatal(err)
+				}
+				track.WriteRTP(&core.Packet{Payload: []byte{1, 2, 3}})
+			}
+
+			// The helper verifies reverse audio, or EOF for unused stdin.
+			select {
+			case err = <-finished:
+				if !errors.Is(err, io.EOF) {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("producer did not stop")
+			}
+
+			var p *producer
+			switch v := prod.(type) {
+			case *producer:
+				p = v
+			case *duplexProducer:
+				p = v.producer
+			default:
+				t.Fatalf("unexpected producer: %T", prod)
+			}
+			if err = p.process.Wait(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func writeNUTAudio(w io.Writer, speaker bool) error {
+	m, err := nut.NewMuxer(w, []nut.Stream{{
+		Class: 1, Tag: "ALAW", TimeBase: nut.TimeBase{Num: 1, Den: 8000},
+		SampleRate: 8000, Channels: 1,
+	}})
+	if err != nil {
+		return err
+	}
+	if speaker {
+		if err = m.WriteMetadata("speaker", "PCMA/8000"); err != nil {
+			return err
+		}
+	}
+	return m.WriteFrame(nut.Frame{Key: true, Data: []byte{1, 2, 3}})
+}
+
+func TestPipeNUTSpeakerHelper(t *testing.T) {
+	args := os.Args
+	if len(args) < 3 || args[len(args)-2] != "--" {
+		return
+	}
+	mode := args[len(args)-1]
+
+	if mode == "speaker-only" {
+		if err := nut.WriteSpeakerHeader(os.Stdout, "PCMA/8000"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Stdout.Close(); err != nil {
+			t.Fatal(err)
+		}
+		d, err := nut.NewDemuxer(os.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := d.ReadFrame()
+		if err != nil || !bytes.Equal(f.Data, []byte{1, 2, 3}) {
+			t.Fatalf("speaker frame: %+v, %v", f, err)
+		}
+		os.Exit(0)
+	}
+
+	if mode == "metadata-timeout" {
+		// Valid container headers, but no metadata or first frame yet.
+		if _, err := nut.NewMuxer(os.Stdout, []nut.Stream{{
+			Class: 1, Tag: "ALAW", TimeBase: nut.TimeBase{Num: 1, Den: 8000},
+			SampleRate: 8000, Channels: 1,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+
+	// With discovery disabled, stdin must be EOF even before stdout probing.
+	if mode == "disabled" {
+		if _, err := io.ReadAll(os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := writeNUTAudio(os.Stdout, mode != "no-speaker" && mode != "disabled"); err != nil {
+		t.Fatal(err)
+	}
+
+	if mode == "no-speaker" {
+		if _, err := io.ReadAll(os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+	} else if mode != "disabled" {
+		d, err := nut.NewDemuxer(os.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := d.ReadFrame()
+		if err != nil || !bytes.Equal(f.Data, []byte{1, 2, 3}) {
+			t.Fatalf("reverse frame: %+v, %v", f, err)
+		}
+	}
+	os.Exit(0)
+}
+
+func TestPipeNUTMetadataStartupTimeout(t *testing.T) {
+	command := fmt.Sprintf(`"%s" -test.run=^TestPipeNUTSpeakerHelper$ -- metadata-timeout`, os.Args[0])
+	started := time.Now()
+	prod, err := Open("test", command, url.Values{"starttimeout": {"1s"}, "timeout": {"10s"}}, nil)
+	if prod != nil {
+		_ = prod.Stop()
+	}
+	if prod != nil || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("Open = %v, %v; want startup timeout", prod, err)
+	}
+	if elapsed := time.Since(started); elapsed >= 5*time.Second {
+		t.Fatalf("metadata probe exceeded startup budget: %v", elapsed)
+	}
+}
+
+func TestPipeNUTSpeakerOnly(t *testing.T) {
+	command := fmt.Sprintf(`"%s" -test.run=^TestPipeNUTSpeakerHelper$ -- speaker-only`, os.Args[0])
+	prod, err := Open("test", command, url.Values{"starttimeout": {"5s"}, "timeout": {"100ms"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prod.Stop()
+
+	medias := prod.GetMedias()
+	cons, ok := prod.(core.Consumer)
+	if !ok || len(medias) != 1 || medias[0].Direction != core.DirectionSendonly {
+		t.Fatalf("speaker: %v", medias)
+	}
+
+	finished := make(chan error, 1)
+	go func() { finished <- prod.Start() }()
+
+	// stdout is already at EOF. An idle speaker must not hit the read timeout.
+	select {
+	case err = <-finished:
+		t.Fatalf("speaker ended before audio: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	media := medias[0]
+	codec := media.Codecs[0]
+	track := core.NewReceiver(media, codec)
+	if err = cons.AddTrack(media, codec, track); err != nil {
+		t.Fatal(err)
+	}
+	track.WriteRTP(&core.Packet{Payload: []byte{1, 2, 3}})
+
+	select {
+	case err = <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("speaker did not stop after child exit")
 	}
 }
