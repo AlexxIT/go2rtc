@@ -9,6 +9,73 @@ import (
 	"testing"
 )
 
+// The generic FFT used before specializing the radix-3 and radix-5
+// butterflies. The fast path must preserve its arithmetic order.
+func referenceCELTFFT(dst, src []complex128, stride int) {
+	n := len(dst)
+	if n == 1 {
+		dst[0] = src[0]
+		return
+	}
+
+	radix := 5
+	if n%2 == 0 {
+		radix = 2
+	} else if n%3 == 0 {
+		radix = 3
+	}
+	m := n / radix
+	for j := 0; j < radix; j++ {
+		referenceCELTFFT(dst[j*m:(j+1)*m], src[j*stride:], stride*radix)
+	}
+
+	step := len(celtFFTRoots) / n
+	if radix == 2 {
+		for k := 0; k < m; k++ {
+			a, b := dst[k], dst[m+k]*celtFFTRoots[k*step]
+			dst[k], dst[m+k] = a+b, a-b
+		}
+		return
+	}
+
+	for k := 0; k < m; k++ {
+		var v [5]complex128
+		for j := 0; j < radix; j++ {
+			v[j] = dst[j*m+k]
+		}
+		for i := 0; i < radix; i++ {
+			p := k + i*m
+			sum := v[0]
+			for j := 1; j < radix; j++ {
+				sum += v[j] * celtFFTRoots[(p*j*step)%len(celtFFTRoots)]
+			}
+			dst[p] = sum
+		}
+	}
+}
+
+func TestCELTFFT(t *testing.T) {
+	rng := rand.New(rand.NewSource(74))
+	for _, n := range []int{5, 15, 60, 120, 240, 480} {
+		for _, stride := range []int{1, 2, 4, 8} {
+			src := make([]complex128, n*stride)
+			got, want := make([]complex128, n), make([]complex128, n)
+			for trial := 0; trial < 10; trial++ {
+				for i := range src {
+					src[i] = complex(rng.NormFloat64(), rng.NormFloat64())
+				}
+				celtFFT(got, src, stride)
+				referenceCELTFFT(want, src, stride)
+				for i := range got {
+					if got[i] != want[i] {
+						t.Fatalf("FFT %d stride %d bin %d: %v != %v", n, stride, i, got[i], want[i])
+					}
+				}
+			}
+		}
+	}
+}
+
 // A direct DCT-IV is slow, but independent of the FFT implementation.
 func referenceCELTIMDCT(dst, freq []float32, stride int) {
 	n := len(dst)

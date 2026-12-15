@@ -37,28 +37,35 @@ var celtMDCTRotations = func() (rot [4][480]complex128) {
 	return
 }()
 
+// Twiddles for the terminal radix-5 butterfly. Keep the same roots and
+// accumulation order as the larger FFTs.
+var celtFFT5Roots = func() (roots [5][4]complex128) {
+	for i := range roots {
+		for j := range roots[i] {
+			roots[i][j] = celtFFTRoots[(i*(j+1)%5)*96]
+		}
+	}
+	return
+}()
+
 // celtFFT is an unscaled forward FFT for the CELT lengths (2^k * 3 * 5).
 // Decimate the input into independent transforms, then combine in place.
 func celtFFT(dst, src []complex128, stride int) {
 	n := len(dst)
-	if n == 1 {
-		dst[0] = src[0]
+	if n == 5 {
+		a, b, c, d, e := src[0], src[stride], src[2*stride], src[3*stride], src[4*stride]
+		for i, r := range celtFFT5Roots {
+			dst[i] = a + b*r[0] + c*r[1] + d*r[2] + e*r[3]
+		}
 		return
 	}
 
-	radix := 5
 	if n%2 == 0 {
-		radix = 2
-	} else if n%3 == 0 {
-		radix = 3
-	}
-	m := n / radix
-	for j := 0; j < radix; j++ {
-		celtFFT(dst[j*m:(j+1)*m], src[j*stride:], stride*radix)
-	}
+		m := n / 2
+		celtFFT(dst[:m], src, stride*2)
+		celtFFT(dst[m:], src[stride:], stride*2)
 
-	step := len(celtFFTRoots) / n
-	if radix == 2 {
+		step := len(celtFFTRoots) / n
 		for k := 0; k < m; k++ {
 			a, b := dst[k], dst[m+k]*celtFFTRoots[k*step]
 			dst[k], dst[m+k] = a+b, a-b
@@ -66,18 +73,14 @@ func celtFFT(dst, src []complex128, stride int) {
 		return
 	}
 
-	for k := 0; k < m; k++ {
-		var v [5]complex128
-		for j := 0; j < radix; j++ {
-			v[j] = dst[j*m+k]
-		}
-		for i := 0; i < radix; i++ {
-			p := k + i*m
-			sum := v[0]
-			for j := 1; j < radix; j++ {
-				sum += v[j] * celtFFTRoots[(p*j*step)%len(celtFFTRoots)]
-			}
-			dst[p] = sum
+	// The only remaining size is 15: three radix-5 transforms.
+	celtFFT(dst[:5], src, stride*3)
+	celtFFT(dst[5:10], src[stride:], stride*3)
+	celtFFT(dst[10:], src[2*stride:], stride*3)
+	for k := 0; k < 5; k++ {
+		a, b, c := dst[k], dst[5+k], dst[10+k]
+		for i := k; i < 15; i += 5 {
+			dst[i] = a + b*celtFFTRoots[i*32] + c*celtFFTRoots[(i*64)%480]
 		}
 	}
 }
