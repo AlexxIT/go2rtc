@@ -49,3 +49,12 @@ by libopus 1.5.2 at 48 kHz with `opus_decode` called with a null packet,
 zero length and `decode_fec=0`, rather than decoding LBRR. The `after`
 field holds the next normally decoded packet. These vectors test native
 SILK concealment and recovery without an external library.
+
+## Hybrid PLC
+
+`hybrid_plc.json.gz` uses the Hybrid mono and stereo FEC encoder inputs
+and the same null-packet decoder calls as `silk_plc.json.gz`. The first
+eight fixtures cover SWB/FB, 10/20 ms and mono/stereo combinations. The
+last four include difficult concealment and recovery cases, including
+one where the next frame is less accurate than with PCM extrapolation.
+Reference PCM and final ranges are from libopus 1.5.2 at 48 kHz.

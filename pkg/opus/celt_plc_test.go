@@ -32,3 +32,33 @@ func TestCELTRecoverEnergy(t *testing.T) {
 		})
 	}
 }
+
+func TestCELTConcealDecay(t *testing.T) {
+	f := celtFrame{lm: 2, start: 17, end: 19, channels: 2}
+	var s celtDecoder
+	var pcm [960]int16
+	for c := range s.energy {
+		s.background[c][17] = -2048
+		s.background[c][18] = -4096
+	}
+	// The first missing frame decays faster than subsequent losses, and
+	// the background envelope bounds the decay.
+	for i, want := range []int32{-1536, -2048, -2560, -3072} {
+		clear(pcm[:])
+		s.concealHighBand(f, pcm[:])
+		for c := range s.energy {
+			if s.energy[c][17] != max(-2048, want) || s.energy[c][18] != want {
+				t.Fatal("wrong spectral energy decay", i, s.energy[c])
+			}
+		}
+		if s.lossDuration != (i+1)*4 {
+			t.Fatal("wrong loss duration", s.lossDuration)
+		}
+	}
+	s.lossDuration = 9998
+	s.concealHighBand(f, pcm[:])
+	s.concealHighBand(f, pcm[:])
+	if s.lossDuration != 10000 {
+		t.Fatal("loss duration did not saturate", s.lossDuration)
+	}
+}

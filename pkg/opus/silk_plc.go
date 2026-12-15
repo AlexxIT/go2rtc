@@ -184,7 +184,8 @@ func silkPLCExpand(a []int16, chirp int64) {
 }
 
 // concealSILK advances native SILK prediction, stereo mixing and the 48 kHz
-// resampler. A gap may contain several internal 20 ms frames and a 10 ms tail.
+// resampler. In Hybrid mode, also conceal the missing CELT high band.
+// A gap may contain several internal 20 ms frames and a 10 ms tail.
 func (d *Decoder) concealSILK(dst []int16) {
 	s := &d.silk
 	rate, channels := s.rate, s.count
@@ -199,10 +200,18 @@ func (d *Decoder) concealSILK(dst []int16) {
 			}
 		}
 		s.stereo.unmix(native[:n*channels], mid[:n], side[:n], s.stereo.weights, rate, channels)
+		out := dst[:48*ms*channels]
 		for c := 0; c < channels; c++ {
-			d.resampler[c].processRate(dst[c:48*ms*channels], native[c:n*channels], channels, rate)
+			d.resampler[c].processRate(out[c:], native[c:n*channels], channels, rate)
 		}
-		dst = dst[48*ms*channels:]
+		if d.mode == "hybrid" {
+			f := celtFrame{lm: 2, start: 17, end: d.celt.end, channels: channels}
+			if ms == 20 {
+				f.lm = 3
+			}
+			d.celt.concealHighBand(f, out)
+		}
+		dst = dst[len(out):]
 	}
 	d.finalRange = 0
 }

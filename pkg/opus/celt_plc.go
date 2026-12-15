@@ -2,15 +2,19 @@ package opus
 
 // See celt_energy_tables.go for the libopus copyright and license notice.
 
-// concealHighBand synthesizes the missing CELT layer of a Hybrid FEC
-// frame. Hybrid LBRR carries SILK only, so use decaying spectral noise and
-// advance the MDCT overlap, de-emphasis and energy prediction history.
-// This is the first-loss noise-based PLC path, not general CELT PLC.
+// concealHighBand synthesizes the missing CELT layer of a Hybrid frame.
+// Use decaying spectral noise and advance the MDCT overlap, de-emphasis
+// and energy prediction history, whether SILK was concealed or recovered
+// from LBRR. This is not the pitch-based PLC path for CELT-only packets.
 func (s *celtDecoder) concealHighBand(f celtFrame, low []int16) {
+	decay := int32(1536)
+	if s.lossDuration != 0 {
+		decay = 512
+	}
 	var spectrum celtSpectrum
 	for c := 0; c < f.channels; c++ {
 		for i := f.start; i < f.end; i++ {
-			s.energy[c][i] = max(s.background[c][i], s.energy[c][i]-1536)
+			s.energy[c][i] = max(s.background[c][i], s.energy[c][i]-decay)
 			x := spectrum.coefficients[c][celtBands[i]<<f.lm : celtBands[i+1]<<f.lm]
 			for j := range x {
 				s.seed = 1664525*s.seed + 1013904223
@@ -21,7 +25,7 @@ func (s *celtDecoder) concealHighBand(f celtFrame, low []int16) {
 	}
 	// For mono, keep the other channel's previous energy until inter prediction
 	// merges both histories, just as the reference decoder does.
-	s.lossDuration += 1 << f.lm
+	s.lossDuration = min(10000, s.lossDuration+(1<<f.lm))
 
 	var pcm [2][960]float32
 	s.mdct.synthesize(f, celtHeader{}, &spectrum, &s.energy, &pcm)
