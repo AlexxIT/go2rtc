@@ -9,6 +9,7 @@ type celtDecoder struct {
 	filter               celtPostfilterState
 	seed                 uint32
 	channels, end        int
+	lossDuration         int // consecutive lost short blocks (2.5 ms)
 }
 
 func (s *celtDecoder) decode(d *rangeDecoder, f celtFrame, dst []int16) error {
@@ -44,6 +45,9 @@ func (s *celtDecoder) decodeMix(d *rangeDecoder, f celtFrame, dst, low []int16) 
 	s.channels, s.end = f.channels, f.end
 
 	h := decodeCELTHeader(d, f)
+	if s.lossDuration != 0 && !h.intra {
+		s.recoverEnergy(f)
+	}
 	var spectrum celtSpectrum
 	decodeCELTSpectrum(d, f, h, &s.energy, &s.prev1, &s.prev2, s.seed, &spectrum)
 	if d.failed || d.tell() > len(d.data)*8 {
@@ -69,15 +73,18 @@ func (s *celtDecoder) decodeMix(d *rangeDecoder, f celtFrame, dst, low []int16) 
 			}
 		}
 	}
+	// Slowly raise the noise floor, including the duration of the loss,
+	// but follow decreases immediately.
+	increase := int32(min(160, s.lossDuration+(1<<f.lm)))
 	for c := range s.energy {
 		for i := range s.energy[c] {
-			// Slowly raise the noise floor, but follow decreases immediately.
-			s.background[c][i] = min(s.background[c][i]+int32(1<<f.lm), s.energy[c][i])
+			s.background[c][i] = min(s.background[c][i]+increase, s.energy[c][i])
 			if i < f.start || i >= f.end {
 				s.energy[c][i] = 0
 				s.prev1[c][i], s.prev2[c][i] = -28<<10, -28<<10
 			}
 		}
 	}
+	s.lossDuration = 0
 	return nil
 }

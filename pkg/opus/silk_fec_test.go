@@ -61,9 +61,9 @@ func TestSILKFEC(t *testing.T) {
 }
 
 func TestHybridFEC(t *testing.T) {
-	// Hybrid high-band PLC is approximate. Include difficult 10 ms
-	// sequences where the next frame is less accurate than the recovered one.
-	testFECVectors(t, readFECVectors(t, "hybrid_fec"), 25, 10)
+	// Hybrid high-band PLC is approximate, but energy prediction must
+	// recover without loud artifacts in the next frame.
+	testFECVectors(t, readFECVectors(t, "hybrid_fec"), 25, 30)
 }
 
 func testFECVectors(t *testing.T, vectors []silkFECVector, fecFloor, nextFloor float64) {

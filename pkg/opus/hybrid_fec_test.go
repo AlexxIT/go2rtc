@@ -41,6 +41,9 @@ func TestHybridFECFormats(t *testing.T) {
 				if d.decoder.celt.seed == before.decoder.celt.seed || d.decoder.celt.mdct == before.decoder.celt.mdct {
 					t.Fatal("high-band synthesis history did not advance")
 				}
+				if d.decoder.celt.lossDuration != v.Ms*2/5 {
+					t.Fatal("missing CELT loss duration")
+				}
 				if ch == 2 {
 					for i := 0; i < n; i += 2 {
 						if pcm[i] != pcm[i+1] {
@@ -50,6 +53,9 @@ func TestHybridFECFormats(t *testing.T) {
 				}
 				if got, err := d.Decode(pcm[:], packet); got != n || err != nil || d.decoder.finalRange != v.NextRng {
 					t.Fatalf("next packet: %d %v", got, err)
+				}
+				if d.decoder.celt.lossDuration != 0 {
+					t.Fatal("CELT loss duration was not cleared")
 				}
 				d.Reset()
 				if got, err := d.DecodeFEC(pcm[:], packet, duration); got != 0 || err != nil {

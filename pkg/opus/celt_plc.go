@@ -17,9 +17,45 @@ func (s *celtDecoder) concealHighBand(f celtFrame, low []int16) {
 		}
 		celtNormalizeBand(x, 1)
 	}
-	s.energy[1] = s.energy[0]
+	// Keep the other channel's previous energy until mono inter prediction
+	// merges both histories, just as the reference decoder does.
+	s.lossDuration += 1 << f.lm
 
 	var pcm [2][960]float32
 	s.mdct.synthesize(f, celtHeader{}, &spectrum, &s.energy, &pcm)
 	s.filter.processMix(f, celtHeader{}, &pcm, low, low)
+}
+
+// recoverEnergy limits the inter prediction after a lost CELT layer.
+// As in libopus, continue a falling energy trend or take the minimum of
+// the recent estimates to avoid amplifying a stale spectral envelope.
+func (s *celtDecoder) recoverEnergy(f celtFrame) {
+	missing := int32(min(10, s.lossDuration>>f.lm))
+	safety := int32(0)
+	switch f.lm {
+	case 0:
+		safety = 1536
+	case 1:
+		safety = 512
+	}
+
+	for i := f.start; i < f.end; i++ {
+		if f.channels == 1 {
+			s.energy[0][i] = max(s.energy[0][i], s.energy[1][i])
+		}
+		for c := 0; c < f.channels; c++ {
+			e, p1, p2 := s.energy[c][i], s.prev1[c][i], s.prev2[c][i]
+			if e < max(p1, p2) {
+				slope := max(p1-e, (p2-e)>>1)
+				e = max(-20<<10, e-max(0, (1+missing)*slope))
+			} else {
+				e = min(e, p1, p2)
+			}
+			s.energy[c][i] = e - safety
+		}
+		if f.channels == 1 {
+			// Coarse energy decoding also merges the channel histories.
+			s.energy[1][i] = s.energy[0][i]
+		}
+	}
 }
