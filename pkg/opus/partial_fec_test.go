@@ -7,10 +7,10 @@ import (
 )
 
 func TestPartialFEC(t *testing.T) {
-	// Missing internal SILK frames use approximate waveform PLC. Their
-	// PCM need not match libopus, but the next decoded frame must recover.
+	// Missing internal SILK frames use excitation PLC. The output is
+	// approximate, but both the recovered and next frames must be close.
 	vectors := readFECVectors(t, "partial_fec")
-	testFECVectors(t, vectors, -8, 6)
+	testFECVectors(t, vectors, 6, 15)
 
 	for _, v := range vectors {
 		if !v.Available {

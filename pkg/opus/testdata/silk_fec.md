@@ -37,4 +37,4 @@ frames, missing side frames and Hybrid) and two unsupported masks (missing
 final mid or side data without the corresponding mid). Three previously
 unsupported vectors were moved here from the complete FEC suites. The PCM
 regression threshold is lower because missing SILK frames use approximate
-waveform PLC; the next frame is also compared against whole-packet PLC.
+excitation PLC; the next frame is also compared against whole-packet PLC.

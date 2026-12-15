@@ -44,8 +44,7 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 	count, subframes := max(1, ms/20), min(ms, 20)/5
 	r := newRangeDecoder(frames[0])
 	h := decodeSILKHeader(&r, count, channels)
-	// Require the last mid frame: approximate PLC at the end of a packet
-	// leaves unreliable prediction history for the next regular frame.
+	// Require the last mid frame until trailing-loss recovery is validated.
 	// Side LBRR also needs its corresponding mid stereo predictor.
 	if h.lbrr[0]&(1<<(count-1)) == 0 || h.lbrr[1]&^h.lbrr[0] != 0 {
 		return 0, nil
@@ -56,7 +55,6 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 	// LBRR frames, not across missing internal SILK frames.
 	next := d.decoder
 	var native [1920]int16
-	var plc [2]pcmPLC
 	n := rate / 200 * subframes
 	for i := 0; i < count; i++ {
 		var mid, side [320]int16
@@ -74,9 +72,8 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 			if h.lbrr[c]&(1<<i) != 0 {
 				conditional := i > 0 && h.lbrr[c]&(1<<(i-1)) != 0
 				s.decode(&r, pcm, rate, subframes, true, conditional, !conditional)
-				plc[c] = pcmPLC{}
 			} else if s.valid {
-				s.concealFEC(pcm, rate, &plc[c])
+				s.concealFEC(pcm, rate)
 			}
 		}
 		if midOnly {

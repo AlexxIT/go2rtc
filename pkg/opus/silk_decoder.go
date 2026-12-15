@@ -6,11 +6,13 @@ type silkChannel struct {
 	lsf               [16]int32
 	valid             bool
 	synthesis         silkSynthesis
+	plc               silkPLC
 }
 
 // decode reads a regular or LBRR frame. A nil dst consumes redundancy
 // without reconstructing PCM or touching the regular channel history.
 func (s *silkChannel) decode(d *rangeDecoder, dst []int16, rate, subframes int, active, conditional, readScale bool) {
+	previousSignal := s.signal
 	signal, offset := decodeSILKFrameType(d, active)
 	gains, gain := decodeSILKGains(d, signal, subframes, conditional, s.gain)
 	indices := decodeSILKLSF(d, signal, rate == 16000, subframes)
@@ -37,7 +39,20 @@ func (s *silkChannel) decode(d *rangeDecoder, dst []int16, rate, subframes int, 
 		previous = s.lsf[:order]
 	}
 	a, b := silkFrameLPC(lsf[:order], previous, indices.interp)
+	if s.plc.lost != 0 {
+		// After loss, reduce LPC ringing and retain a little pitch
+		// prediction across the voiced-to-unvoiced transition.
+		silkPLCExpand(a[:order], 63570)
+		silkPLCExpand(b[:order], 63570)
+		if previousSignal == silkVoiced && signal != silkVoiced {
+			for i := 0; i < 2; i++ {
+				ltp.lags[i] = int((s.plc.pitch + 128) >> 8)
+				ltp.coeffs[i][2] = 32
+			}
+		}
+	}
 	s.synthesis.synthesize(dst, excitation[:n], rate, gains, a, b, ltp, s.valid && indices.interp < 4)
+	s.plc.decoded(dst, excitation[:n], rate, signal, gains, b, ltp)
 	s.lsf, s.valid = lsf, true
 }
 

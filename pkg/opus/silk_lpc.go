@@ -110,6 +110,12 @@ func silkLPCExpand(a []int64, chirp int64) {
 // recurrence. RFC 8251 section 6 requires saturation of the numerator
 // and rejection of overflowing coefficients before the next iteration.
 func silkLPCStable(lpc []int16) bool {
+	return silkLPCInverseGain(lpc) != 0
+}
+
+// silkLPCInverseGain returns the inverse LPC prediction gain in Q30,
+// or zero for an unstable filter. PLC uses the same stability recurrence.
+func silkLPCInverseGain(lpc []int16) int64 {
 	var a, next [16]int64 // Q24
 	var dc int32
 	for i, v := range lpc {
@@ -117,22 +123,22 @@ func silkLPCStable(lpc []int16) bool {
 		a[i] = int64(v) << 12
 	}
 	if dc >= 4096 {
-		return false
+		return 0
 	}
 
 	gain := int64(1 << 30)
 	for k := len(lpc) - 1; k >= 0; k-- {
 		if a[k] < -16773022 || a[k] > 16773022 {
-			return false
+			return 0
 		}
 		rc := -a[k] << 7 // Q31 reflection coefficient
 		div := (1 << 30) - (rc * rc >> 32)
 		gain = (gain * div >> 32) << 2
 		if gain < 107374 {
-			return false
+			return 0
 		}
 		if k == 0 {
-			return true
+			return gain
 		}
 
 		// Approximate the reciprocal as specified, preserving the rounding
@@ -148,13 +154,13 @@ func silkLPCStable(lpc []int16) bool {
 			num = min(1<<31-1, max(-1<<31, num))
 			v := (num*inv + (1 << (n - 1))) >> n
 			if v < -1<<31 || v > 1<<31-1 {
-				return false
+				return 0
 			}
 			next[i] = v
 		}
 		a, next = next, a
 	}
-	return true
+	return gain
 }
 
 // RFC 6716, Table 28: cosine approximation in Q12, including both endpoints.
