@@ -43,6 +43,8 @@ func Init() {
 		rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
 		return Open(rawURL, rawURL[5:], streams.ParseQuery(rawQuery), nil)
 	})
+	streams.HandleOutputFunc("nut", outputNUT)
+	streams.HandleOutputFunc("wav", outputWAV)
 	streams.MarkInsecure("exec")
 
 	log = app.GetLogger("exec")
@@ -56,6 +58,10 @@ var log zerolog.Logger
 // Closing the supplied writer sends EOF to stdin without stopping the child.
 // Return nil cleanup if there are no attached resources to release.
 type Input func(io.WriteCloser) (func(), error)
+
+type backchannelProducer interface {
+	WithBackchannel(io.WriteCloser, string) (core.Producer, error)
+}
 
 // Open starts an external media source with optional input from a stream.
 // The input callback and the output transport are independent: a child can
@@ -93,7 +99,9 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 			return nil, errors.New("exec: backchannel cannot publish RTSP")
 		}
 
-		backchannel, err := prepareBackchannel(query)
+		// Validate the backchannel before launch and bind its writer afterwards.
+		writer := core.NewTimeoutWriter(nil, timeout)
+		backchannel, err := prepareBackchannel(query, writer)
 		if err != nil {
 			return nil, err
 		}
@@ -102,7 +110,7 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 		open = func(p *exec.Process) (connection, error) {
 			// Unlike pipeInput, closing this writer stops the child.
 			// Otherwise a write-only source could wait forever after a write error.
-			backchannel.Writer = core.NewTimeoutWriter(p, timeout)
+			writer.DeadlineWriter = p
 			return backchannel, nil
 		}
 
@@ -124,10 +132,69 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 		}
 
 	default:
-		// The demuxer will detect the container from the child's stdout.
+		// Reserve stdin before launch: a pipe cannot be added once the child
+		// is running. An explicit input always needs it; otherwise reserve it
+		// for reverse audio discovery unless backchannel=0 is set.
+		opt.Stdin = input != nil || query.Get("backchannel") != "0"
 		opt.Stdout = true
 		open = func(p *exec.Process) (connection, error) {
-			return openPipe(p, query, deadline)
+			// Use a single buffered reader for probing and subsequent media reads.
+			// All startup reads share one absolute deadline, including metadata.
+			// Keep the per-read timeout disabled until discovery is complete.
+			rd := core.NewTimeoutReaderSize(p, 0, core.BufferSize)
+			if err := rd.SetReadDeadline(deadline); err != nil {
+				return nil, err
+			}
+
+			// Detect the media format and read its headers without consuming
+			// any buffered media packets needed by the producer.
+			prod, err := format.Open(rd)
+			if err != nil {
+				return nil, err
+			}
+
+			// Input has already attached its writer before this callback runs.
+			// Never discover or close a reverse channel on an occupied stdin.
+			if input == nil && opt.Stdin {
+				// Only formats supporting backchannels need to inspect their
+				// metadata. They may return a producer with an audio sink.
+				if bc, ok := prod.(backchannelProducer); ok {
+					// A duplex source may keep streaming even if its speaker
+					// fails. Close only stdin on write errors in that case.
+					// A speaker-only source must stop the child on failure.
+					var writer core.DeadlineWriter = p
+					if len(prod.GetMedias()) != 0 {
+						writer = pipeInput{p}
+					}
+					// The parent selects the reverse audio format.
+					audio := query.Get("audio")
+					if audio == "" {
+						audio = "PCML/16000"
+					}
+					prod, err = bc.WithBackchannel(core.NewTimeoutWriter(writer, timeout), audio)
+					if err != nil {
+						return nil, err
+					}
+				}
+
+				// Without a reverse channel, close only stdin. The child sees
+				// EOF while stdout remains available for streaming.
+				if _, ok := prod.(core.Consumer); !ok {
+					_ = p.CloseStdin()
+				}
+			}
+
+			// A metadata-only producer needs a reverse transport to be usable.
+			if len(prod.GetMedias()) == 0 {
+				return nil, errors.New("exec: no media")
+			}
+
+			// Discovery is complete. Clear the absolute startup deadline even
+			// if the streaming timeout is disabled, then allow each transport
+			// read to use a fresh deadline. Buffered reads need no new deadline.
+			_ = rd.SetReadDeadline(time.Time{})
+			rd.Timeout = timeout
+			return prod, nil
 		}
 	}
 

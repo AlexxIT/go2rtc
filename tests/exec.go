@@ -176,6 +176,7 @@ func execBackchannelBytes(t *scenario, root, binary string, wav bool, tag uint16
 	want := payload
 	query := "backchannel=1#timeout=2"
 	if wav {
+		query += "#format=wav"
 		want = append(fixtureAudioHeader(0xffffffff, tag, rate), payload...)
 	} else {
 		query += "#format=pcm"
@@ -198,7 +199,7 @@ func execBackchannelBytes(t *scenario, root, binary string, wav bool, tag uint16
 }
 func execBackchannelFFmpegWAV(t *scenario, root, binary string) {
 	s := newConfiguredServer(t, root, binary, serverOptions{configure: func(_ *server, c map[string]any) {
-		streamsConfig(c)["speaker_wav"] = "exec:ffmpeg -hide_banner -loglevel error -f wav -probesize 32 -analyzeduration 1 -i pipe:0 -t 0.2 -c:a pcm_s16le -f s16le -y decoded.pcm#backchannel=1#timeout=2"
+		streamsConfig(c)["speaker_wav"] = "exec:ffmpeg -hide_banner -loglevel error -f wav -probesize 32 -analyzeduration 1 -i pipe:0 -t 0.2 -c:a pcm_s16le -f s16le -y decoded.pcm#backchannel=1#format=wav#timeout=2"
 	}})
 	payload := bytes.Repeat(fixtureBlock(), 512)
 	h := waveSource(t, payload, 10*time.Millisecond)

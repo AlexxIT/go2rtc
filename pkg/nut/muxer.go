@@ -39,7 +39,7 @@ type Muxer struct {
 // NewMuxer writes the container and stream headers. Payloads and codec
 // configuration must already use the representation described by the stream headers.
 func NewMuxer(w io.Writer, streams []Stream) (*Muxer, error) {
-	if len(streams) == 0 || len(streams) > 256 {
+	if len(streams) > 256 {
 		return nil, errInvalid
 	}
 
@@ -83,6 +83,12 @@ func NewMuxer(w io.Writer, streams []Stream) (*Muxer, error) {
 		m.baseIDs[i] = uint8(j)
 	}
 
+	// A speaker-only pipe has no media timestamps, but NUT still requires
+	// one time base even when no frames will be written.
+	if len(bases) == 0 {
+		bases = []TimeBase{{1, 1000}}
+	}
+
 	m.baseCount = uint64(len(bases))
 
 	initCRC()
@@ -94,16 +100,19 @@ func NewMuxer(w io.Writer, streams []Stream) (*Muxer, error) {
 		b = appendFields(b, uint64(tb.Num), uint64(tb.Den))
 	}
 
-	// Only two frame codes are needed: ordinary and key frames. Both carry
-	// the stream ID, absolute PTS, size and header CRC. Code 'N' is reserved
-	// by the format and skipped automatically when expanding the table.
-	b = appendFields(b, flagInvalid, 0)           // code 0
-	b = appendFields(b, muxFrameFlags, 0)         // code 1
-	b = appendFields(b, muxFrameFlags|flagKey, 0) // code 2
+	// Code 0 is invalid. Add ordinary and key frame codes only when
+	// there are media streams. Code 'N' is reserved by the format.
+	b = appendFields(b, flagInvalid, 0)
+	remaining := uint64(254)
+	if len(streams) != 0 {
+		b = appendFields(b, muxFrameFlags, 0)         // code 1
+		b = appendFields(b, muxFrameFlags|flagKey, 0) // code 2
+		remaining -= 2
+	}
 
-	// Mark the remaining 252 codes invalid in a single run (excluding 'N').
+	// Mark the remaining codes invalid in a single run (excluding 'N').
 	// Six fields: pts_delta, size_mul, stream_id, size_lsb, reserved_count, count.
-	b = appendFields(b, flagInvalid, 6, 0, 1, 0, 0, 0, 252)
+	b = appendFields(b, flagInvalid, 6, 0, 1, 0, 0, 0, remaining)
 	b = appendFields(b, 0) // no elision prefixes
 	m.writeHeader(mainCode, b)
 

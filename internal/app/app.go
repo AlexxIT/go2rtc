@@ -14,6 +14,7 @@ var (
 	Modules    []string
 	UserAgent  string
 	ConfigPath string
+	Output     string
 	Info       = make(map[string]any)
 )
 
@@ -21,6 +22,7 @@ const usage = `Usage of go2rtc:
 
   -c, --config   Path to config file or config string as YAML or JSON, support multiple
   -d, --daemon   Run in background
+  -o, --output   Write a stream to stdout (name?format=nut&video&audio&speaker)
   -v, --version  Print version and exit
 `
 
@@ -33,6 +35,8 @@ func Init() {
 	flag.Var(&config, "c", "")
 	flag.BoolVar(&daemon, "daemon", false, "")
 	flag.BoolVar(&daemon, "d", false, "")
+	flag.StringVar(&Output, "output", "", "")
+	flag.StringVar(&Output, "o", "", "")
 	flag.BoolVar(&version, "version", false, "")
 	flag.BoolVar(&version, "v", false, "")
 
@@ -51,6 +55,10 @@ func Init() {
 			fmt.Println("Daemon mode is not supported on Windows")
 			os.Exit(1)
 		}
+		if Output != "" {
+			fmt.Println("Output mode is not supported in daemon mode")
+			os.Exit(1)
+		}
 
 		// Re-run the program in background and exit
 		cmd := exec.Command(os.Args[0], os.Args[1:]...)
@@ -66,6 +74,12 @@ func Init() {
 
 	Info["version"] = Version
 	Info["revision"] = revision
+
+	if Output != "" {
+		// Disable the default listeners, but keep the source modules available.
+		// Explicit configuration can still enable a listener when needed.
+		configs = append(configs, []byte(`{api: {listen: ""}, rtsp: {listen: ""}, webrtc: {listen: ""}}`))
+	}
 
 	initConfig(config)
 	initLogger()
