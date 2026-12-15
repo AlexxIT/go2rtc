@@ -173,7 +173,7 @@ func TestPLCRecoveryFade(t *testing.T) {
 	}
 }
 
-func TestPLCRecovery(t *testing.T) {
+func TestPCMPLCRecovery(t *testing.T) {
 	// Use real packets with mode/channel transitions as well as stationary
 	// SILK, Hybrid and CELT. The reference skips the same packets without
 	// calling Conceal: codec state must be identical after recovery.
@@ -206,9 +206,15 @@ func TestPLCRecovery(t *testing.T) {
 							}
 							samples := PacketSamples(packet) * rate / 48000 * channels
 							if i%4 == 1 {
-								duration := time.Duration(PacketSamples(packet)) * time.Second / 48000
-								if n, err := d.Conceal(pcm[:], duration); err != nil || n != samples {
-									t.Fatal(n, err)
+								// Exercise the PCM fallback even for losses that
+								// the public API can now recover with native SILK.
+								if d.decoder.mode == "silk" {
+									d.plc.conceal(pcm[:samples], rate, channels)
+								} else {
+									duration := time.Duration(PacketSamples(packet)) * time.Second / 48000
+									if n, err := d.Conceal(pcm[:], duration); err != nil || n != samples {
+										t.Fatal(n, err)
+									}
 								}
 								before, output := *d, pcm
 								if _, err := d.Decode(pcm[:], packet[:1]); err == nil || *d != before || pcm != output {

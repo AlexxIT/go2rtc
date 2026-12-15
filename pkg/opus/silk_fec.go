@@ -73,7 +73,7 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 				conditional := i > 0 && h.lbrr[c]&(1<<(i-1)) != 0
 				s.decode(&r, pcm, rate, subframes, true, conditional, !conditional)
 			} else if s.valid {
-				s.concealFEC(pcm, rate)
+				s.conceal(pcm, rate)
 			}
 		}
 		if midOnly {

@@ -38,3 +38,14 @@ final mid or side data without the corresponding mid). Three previously
 unsupported vectors were moved here from the complete FEC suites. The PCM
 regression threshold is lower because missing SILK frames use approximate
 excitation PLC; the next frame is also compared against whole-packet PLC.
+
+## SILK PLC
+
+`silk_plc.json.gz` uses the same encoder inputs and settings as the mono
+and stereo SILK FEC vectors. It contains four received packets, a lost
+packet (10/20/40/60 ms), and the next received packet for every SILK
+rate/channel/duration combination. The `fec` field holds the PCM produced
+by libopus 1.5.2 at 48 kHz with `opus_decode` called with a null packet,
+zero length and `decode_fec=0`, rather than decoding LBRR. The `after`
+field holds the next normally decoded packet. These vectors test native
+SILK concealment and recovery without an external library.

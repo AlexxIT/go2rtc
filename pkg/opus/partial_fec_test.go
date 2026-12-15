@@ -27,9 +27,7 @@ func TestPartialFEC(t *testing.T) {
 		}
 		fallback := *d
 		duration := time.Duration(v.Ms) * time.Millisecond
-		if _, err := fallback.Conceal(pcm[:], duration); err != nil {
-			t.Fatal(err)
-		}
+		fallback.plc.conceal(pcm[:48*v.Ms*channels], 48000, channels)
 		if _, err := fallback.Decode(pcm[:], p); err != nil {
 			t.Fatal(err)
 		}

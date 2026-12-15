@@ -32,18 +32,18 @@ func TestSILKExcitationPLC(t *testing.T) {
 				s.plc.decoded(pcm[:n], exc[:n], rate, signal, gains, a, ltp)
 				before := s
 				var concealed [320]int16
-				s.concealFEC(concealed[:n], rate)
+				s.conceal(concealed[:n], rate)
 				if s.plc.lost != 1 || s.plc.energy == 0 || s.plc.random >= before.plc.random || s.plc.pitch < before.plc.pitch || s.synthesis == before.synthesis {
 					t.Fatalf("%d Hz, %d subframes, signal %d: prediction history not advanced", rate, subframes, signal)
 				}
 				// Cloned histories generate exactly the same lost frame.
-				before.concealFEC(pcm[:n], rate)
+				before.conceal(pcm[:n], rate)
 				if s != before || !slices.Equal(pcm[:n], concealed[:n]) {
 					t.Fatal("non-deterministic concealment")
 				}
 				// Consecutive losses attenuate the excitation and pitch.
 				for i := 0; i < 10; i++ {
-					s.concealFEC(pcm[:n], rate)
+					s.conceal(pcm[:n], rate)
 				}
 				if s.plc.lost != 11 || s.plc.random >= before.plc.random || signal == silkVoiced && s.plc.harmonic >= before.plc.harmonic {
 					t.Fatal("loss attenuation did not advance")

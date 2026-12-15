@@ -95,9 +95,9 @@ func (p *silkPLC) decoded(pcm []int16, exc []int32, rate, signal int, gains [4]i
 	copy(p.noise[:], exc[max(0, end-128):])
 }
 
-// concealFEC synthesizes one missing 10 or 20 ms internal SILK frame.
+// conceal synthesizes one missing 10 or 20 ms internal SILK frame.
 // Work in the same gain-normalized Q14 domain as normal decoding.
-func (s *silkChannel) concealFEC(dst []int16, rate int) {
+func (s *silkChannel) conceal(dst []int16, rate int) {
 	p, h := &s.plc, &s.synthesis
 	order := 10
 	if rate == 16000 {
@@ -181,4 +181,28 @@ func silkPLCExpand(a []int16, chirp int64) {
 		a[i] = int16((int64(a[i])*factor + 32768) >> 16)
 		factor = (factor*chirp + 32768) >> 16
 	}
+}
+
+// concealSILK advances native SILK prediction, stereo mixing and the 48 kHz
+// resampler. A gap may contain several internal 20 ms frames and a 10 ms tail.
+func (d *Decoder) concealSILK(dst []int16) {
+	s := &d.silk
+	rate, channels := s.rate, s.count
+	for len(dst) != 0 {
+		ms := min(20, len(dst)/(48*channels))
+		n := rate * ms / 1000
+		var mid, side [320]int16
+		var native [640]int16
+		for c, pcm := range [][]int16{mid[:n], side[:n]}[:channels] {
+			if s.channels[c].valid {
+				s.channels[c].conceal(pcm, rate)
+			}
+		}
+		s.stereo.unmix(native[:n*channels], mid[:n], side[:n], s.stereo.weights, rate, channels)
+		for c := 0; c < channels; c++ {
+			d.resampler[c].processRate(dst[c:48*ms*channels], native[c:n*channels], channels, rate)
+		}
+		dst = dst[48*ms*channels:]
+	}
+	d.finalRange = 0
 }
