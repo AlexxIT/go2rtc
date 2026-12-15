@@ -7,7 +7,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
+	"github.com/AlexxIT/go2rtc/pkg/format"
 )
 
 func openPipe(process *exec.Process, query url.Values, deadline time.Time) (core.Producer, error) {
@@ -20,7 +20,7 @@ func openPipe(process *exec.Process, query url.Values, deadline time.Time) (core
 		}
 	}
 
-	prod, err := magic.Open(rd)
+	prod, err := format.Open(rd)
 
 	// Buffered data may let the probe finish after the pipe deadline.
 	if !deadline.IsZero() && !time.Now().Before(deadline) {
