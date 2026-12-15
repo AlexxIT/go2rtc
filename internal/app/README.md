@@ -25,16 +25,56 @@ go2rtc -c log.format=text -c /config/go2rtc.yaml -c rtsp.listen='' -c /usr/local
 
 ## Output
 
-Use `-o` (`--output`) to write a named stream to stdout. The default format is NUT, provided by the exec module. Without media filters, one compatible video and audio track are selected if available.
+Use `-o` (`--output`) to exchange media over stdin and stdout without running a local streaming server. The syntax is `-o 'stream?format=nut&video&audio&speaker'`. NUT is currently the only output format and is provided by the exec module.
+
+- `video` - select a video track for stdout (e.g. `video=h264`)
+- `audio` - select an audio track for stdout (e.g. `audio=aac`)
+- `speaker` - send NUT audio from stdin to a source with two-way audio support
+
+Without media filters, one compatible video and audio track are selected if available. Codec filters select existing tracks; they do not request transcoding.
+
+In output mode, the API, RTSP and WebRTC listeners are disabled by default, but can be enabled explicitly in the config. Keep logs on stderr (the default) to avoid corrupting stdout. Do not combine output with daemon mode (`-d`).
+
+### Playback
+
+Use FFplay to watch or listen to a stream directly from the command line. No separate config file is required:
 
 ```bash
-go2rtc -c camera.yaml -o camera1 | ffplay -i pipe:0
-go2rtc -c camera.yaml -o 'camera1?format=nut&video=h264&audio'
+# Video and audio
+go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o cam | ffplay -i pipe:0
+
+# Video only
+go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?video' | ffplay -i pipe:0
+
+# Audio only
+go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?audio' | ffplay -nodisp -i pipe:0
+
+# Select H.264 and AAC tracks, if available
+go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?video=h264&audio=aac' | ffplay -i pipe:0
 ```
 
-Use `video`, `audio` and `speaker` to select directions. `speaker` accepts NUT audio on stdin and can be used alone or with `video` and `audio`. See [Exec](../exec/README.md#go2rtc-as-a-source) for two-way audio examples.
+### Two-way audio
 
-In output mode, the API, RTSP and WebRTC listeners are disabled by default, but can be enabled explicitly in the config. Keep logs on stderr (the default) to avoid corrupting stdout.
+Use `speaker` to send audio to a camera that supports [two-way audio](../rtsp/README.md#two-way-audio). Replace the RTSP URL with your camera's backchannel-capable source. The audio on stdin must be in NUT format. Choose an audio codec supported by the camera or by go2rtc's native audio transcoder.
+
+```bash
+# Play an audio file on the camera speaker
+ffmpeg -re -i sound.mp3 -map 0:a:0 -c:a pcm_s16le -ar 16000 -ac 1 -f nut pipe:1 | \
+  go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?speaker' > /dev/null
+
+# Talk to the camera using a local microphone (Linux / ALSA)
+ffmpeg -f alsa -i default -c:a pcm_s16le -ar 16000 -ac 1 -f nut pipe:1 | \
+  go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?speaker' > /dev/null
+
+# Watch and listen to the camera while sending audio to its speaker
+ffmpeg -re -i sound.mp3 -map 0:a:0 -c:a pcm_s16le -ar 16000 -ac 1 -f nut pipe:1 | \
+  go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?video&audio&speaker' | \
+  ffplay -i pipe:0
+```
+
+With `speaker` alone, stdout contains only a metadata-only NUT header for backchannel discovery. Redirect it to `/dev/null` when using go2rtc directly. With `video` or `audio`, playback can continue after stdin closes.
+
+See [Go2rtc as a source](../exec/README.md#go2rtc-as-a-source) for using the same pipe transport between two go2rtc processes without FFmpeg.
 
 ## Environment variables
 
