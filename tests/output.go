@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,9 @@ func outputScenarios(root, binary string) []testCase {
 		{"OutputVideo", base, "?video", mediaSpec{video: "h264", width: 160, height: 120}},
 		{"OutputAudio", base, "?audio", mediaSpec{audio: "aac", rate: 48000}},
 		{"OutputFilters", base, "?format=nut&audio=aac&video=h264&unknown", av},
+		{"OutputMP4", base, "?format=mp4", av},
+		{"OutputMP4Video", base, "?format=mp4&video=h264", mediaSpec{video: "h264", width: 160, height: 120}},
+		{"OutputMP4Audio", base, "?format=mp4&audio=aac", mediaSpec{audio: "aac", rate: 48000}},
 		{"OutputHEVC", "ffmpeg:fixture.mp4#video=h265", "?video=h265", mediaSpec{video: "hevc", width: 160, height: 120}},
 		{"OutputMJPEG", "ffmpeg:fixture.mp4#video=mjpeg#width=80#height=60", "?video=mjpeg", mediaSpec{video: "mjpeg", width: 80, height: 60}},
 		{"OutputRAW", "ffmpeg:fixture.mp4#video=raw/yuv420p#width=80#height=60", "?video=raw", mediaSpec{video: "rawvideo", width: 80, height: 60}},
@@ -96,7 +100,7 @@ func startOutputProcess(t *scenario, dir, label, binary string, in, out *os.File
 func outputConfig(t *scenario, dir string, sources any) string {
 	name := filepath.Join(dir, "output.json")
 	b, err := json.MarshalIndent(map[string]any{
-		"app":     map[string]any{"modules": []string{"api", "ws", "rtsp", "webrtc", "exec", "ffmpeg"}},
+		"app":     map[string]any{"modules": []string{"api", "ws", "rtsp", "webrtc", "exec", "ffmpeg", "mp4"}},
 		"ffmpeg":  map[string]string{"file": "-stream_loop -1 -re -i {input}"},
 		"streams": map[string]any{"camera": sources},
 		"log":     map[string]string{"level": "debug", "exec": "trace"},
@@ -130,9 +134,16 @@ func outputCapture(t *scenario, root, binary, source, query string, spec mediaSp
 	t.cleanup(func() { _ = r.Close(); _ = w.Close() })
 	p := startOutputProcess(t, s.dir, "output", binary, nil, w, "-c", config, "-o", "camera"+query)
 	must(t, w.Close())
-	// Force the independent NUT demuxer and map every track. Mapping just the
+	params, err := url.ParseQuery(strings.TrimPrefix(query, "?"))
+	must(t, err)
+	format := params.Get("format")
+	if format == "" {
+		format = "nut"
+	}
+
+	// Force the independent demuxer and map every track. Mapping just the
 	// expected tracks would hide a regression in output track filtering.
-	args := append(append([]string{}, ffmpegArgs...), "-xerror", "-abort_on", "empty_output_stream", "-f", "nut", "-i", "pipe:0", "-map", "0", "-c", "copy", "-t", "3", "-f", "nut", "capture.nut")
+	args := append(append([]string{}, ffmpegArgs...), "-xerror", "-abort_on", "empty_output_stream", "-f", format, "-i", "pipe:0", "-map", "0", "-c", "copy", "-t", "3", "-f", "nut", "capture.nut")
 	startOutputProcess(t, s.dir, "capture-record", "ffmpeg", r, nil, args...).success(t)
 	must(t, r.Close())
 	// Closing the reader may cause SIGPIPE or a reported write error; the
@@ -146,7 +157,8 @@ func outputInvalidQuery(t *scenario, root, binary string) {
 	config := outputConfig(t, s.dir, "exec:sleep 60")
 	for i, tc := range []struct{ target, want string }{
 		{"missing", "stream not found"},
-		{"camera?format=mp4", "unsupported format"},
+		{"camera?format=invalid", "unsupported format"},
+		{"camera?format=mp4&speaker", "mp4: speaker is not supported"},
 		{"camera?audio=%ZZ", "invalid URL escape"},
 	} {
 		label := "invalid-" + strconv.Itoa(i)
