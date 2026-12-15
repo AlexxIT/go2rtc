@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/api/ws"
@@ -176,6 +177,8 @@ func asyncHandler(tr *ws.Transport, msg *ws.Message) (err error) {
 	// protect from blocking on errors
 	defer sendAnswer.Done(nil)
 
+	var timer *time.Timer
+
 	conn := webrtc.NewConn(pc)
 	conn.Mode = mode
 	conn.Protocol = "ws"
@@ -189,6 +192,9 @@ func asyncHandler(tr *ws.Transport, msg *ws.Message) (err error) {
 			switch mode {
 			case core.ModePassiveConsumer:
 				stream.RemoveConsumer(conn)
+				if timer != nil {
+					timer.Stop()
+				}
 			case core.ModePassiveProducer:
 				stream.RemoveProducer(conn)
 			}
@@ -220,6 +226,9 @@ func asyncHandler(tr *ws.Transport, msg *ws.Message) (err error) {
 			log.Debug().Err(err).Msg("[webrtc] add consumer")
 			_ = conn.Close()
 			return err
+		}
+		if timeout := core.ParseDuration(query.Get("duration"), 0); timeout > 0 {
+			timer = time.AfterFunc(timeout, func() { _ = conn.Close() })
 		}
 	case core.ModePassiveProducer:
 		stream.AddProducer(conn)
