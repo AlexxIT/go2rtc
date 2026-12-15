@@ -18,7 +18,7 @@ For PCM conformance, build `opus_compare` from the official [libopus source](htt
 OPUS_TEST_VECTORS="$PWD/opus_newvectors" OPUS_COMPARE=/path/to/opus_compare go test ./pkg/opus -run '^TestOpusConformancePCM$' -count=1 -v
 ```
 
-The PCM test decodes each stream at 48 kHz in mono and stereo, checks the final range of every packet and invokes `opus_compare` on the signed 16-bit little-endian PCM. Either `.dec` or `m.dec` may match, as in the official test runner. `OPUS_COMPARE` defaults to `opus_compare` on PATH. The tool is only required when running the external PCM test; a missing tool is an error when the test vectors are configured. No delay compensation is applied. Lower output rates are not tested here. PLC and FEC recovery are not implemented.
+The PCM test decodes each stream at 48 kHz in mono and stereo, checks the final range of every packet and invokes `opus_compare` on the signed 16-bit little-endian PCM. Either `.dec` or `m.dec` may match, as in the official test runner. `OPUS_COMPARE` defaults to `opus_compare` on PATH. The tool is only required when running the external PCM test; a missing tool is an error when the test vectors are configured. No delay compensation is applied. Lower output rates are not tested here. Concealment is not exercised by these tests; codec-state PLC and FEC recovery are not implemented.
 
 ## Decoder output format
 
@@ -34,3 +34,9 @@ n, err := decoder.Decode(pcm, packet)
 ```
 
 Supported output rates are 8, 12, 16, 24 and 48 kHz, with one or two channels. `n` counts interleaved `int16` samples, and `Reset` retains the configuration. SILK is resampled to 48 kHz before mixing CELT transition audio. Below 48 kHz, an additional streaming low-pass filter adds 1 ms of delay. Channel conversion happens after native channel synthesis; it is not identical to the fixed-output-channel synthesis in libopus. The fixed format alone does not establish PCM conformance.
+
+## Packet loss concealment
+
+When the duration of a lost packet is known, `FixedDecoder.Conceal(pcm, duration)` returns the corresponding number of interleaved samples in the configured format. Durations must be multiples of 2.5 ms, from 2.5 to 120 ms. Concealment extrapolates recent periodic PCM, or mirrors a short tail for unvoiced audio, fading to silence over 60 or 20 ms respectively. The next successfully decoded packet is crossfaded over 2.5 ms. `Reset` clears the concealment history.
+
+This is PCM-level PLC only: SILK/CELT prediction and resampling state are not advanced during loss. It does not reproduce libopus PLC or recover FEC/LBRR data. Callers must explicitly report losses; `Decode` still rejects missing frames, and the native-rate `Decoder` is unchanged.

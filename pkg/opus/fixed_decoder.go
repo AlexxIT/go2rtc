@@ -4,15 +4,18 @@ import (
 	"errors"
 	"io"
 	"math"
+	"time"
 )
 
 // FixedDecoder decodes to a fixed PCM sample rate and channel count.
 // Create it with NewDecoder. Like Decoder, it is not safe for concurrent use.
-// PLC and FEC recovery are not implemented.
+// Conceal provides output PCM concealment for explicitly reported losses.
+// Codec-state PLC and FEC recovery are not implemented.
 type FixedDecoder struct {
 	decoder        Decoder
 	rate, channels int
 	history        [2][96]int16
+	plc            pcmPLC
 }
 
 // NewDecoder creates a decoder with fixed output rate (8, 12, 16, 24 or 48 kHz)
@@ -38,6 +41,7 @@ func (d *FixedDecoder) Reset() {
 
 // Decode returns the total number of interleaved int16 samples written.
 // dst must hold up to 120 ms at the configured output rate and channel count.
+// After Conceal, the first 2.5 ms are crossfaded into the decoded audio.
 // On error the output and decoder history are unchanged.
 func (d *FixedDecoder) Decode(dst []int16, packet []byte) (int, error) {
 	if d.rate == 0 {
@@ -92,6 +96,28 @@ func (d *FixedDecoder) Decode(dst []int16, packet []byte) (int, error) {
 		}
 	}
 	d.decoder = next
+	d.plc.decoded(dst[:samples], d.rate, d.channels)
+	return samples, nil
+}
+
+// Conceal generates PCM for a lost packet of known duration (2.5 to 120 ms,
+// in 2.5 ms increments). The result counts interleaved samples, like Decode.
+// Consecutive losses fade to silence; before the first Decode, output is silent.
+// Only the PCM history advances, not the SILK/CELT prediction state.
+// On error the output and decoder history are unchanged.
+func (d *FixedDecoder) Conceal(dst []int16, duration time.Duration) (int, error) {
+	if d.rate == 0 {
+		return 0, errors.New("opus: uninitialized fixed decoder")
+	}
+	if duration < 2500*time.Microsecond || duration > 120*time.Millisecond || duration%(2500*time.Microsecond) != 0 {
+		return 0, errors.New("opus: invalid loss duration")
+	}
+	samples := int(duration*time.Duration(d.rate)/time.Second) * d.channels
+	if len(dst) < samples {
+		return 0, io.ErrShortBuffer
+	}
+
+	d.plc.conceal(dst[:samples], d.rate, d.channels)
 	return samples, nil
 }
 
