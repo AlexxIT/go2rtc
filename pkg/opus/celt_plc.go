@@ -4,7 +4,7 @@ package opus
 
 // concealNoise advances CELT synthesis with decaying spectral noise. For
 // Hybrid frames, low contains the recovered SILK layer; for CELT-only frames
-// it is nil. Pitch-based CELT concealment is not implemented yet.
+// it is nil.
 func (s *celtDecoder) concealNoise(f celtFrame, dst, low []int16) {
 	decay := int32(1536)
 	if s.lossDuration != 0 {
@@ -42,13 +42,22 @@ func (s *celtDecoder) concealNoise(f celtFrame, dst, low []int16) {
 func (d *Decoder) concealCELT(dst []int16) {
 	s := &d.celt
 	f := celtFrame{start: 0, end: s.end, channels: s.channels}
+	if s.lossDuration == 0 {
+		s.plcPitch = s.findPLCPitch()
+	}
 	for len(dst) != 0 {
 		f.lm = 3
 		for f.samples()*f.channels > len(dst) {
 			f.lm--
 		}
 		n := f.samples() * f.channels
-		s.concealNoise(f, dst[:n], nil)
+		// After 100 ms of loss, use noise rather than repeating stale pitch.
+		if s.plcPitch != 0 && s.lossDuration < 40 {
+			s.concealPitch(f, dst[:n])
+		} else {
+			s.plcPitch = 0
+			s.concealNoise(f, dst[:n], nil)
+		}
 		dst = dst[n:]
 	}
 	d.finalRange = 0

@@ -10,6 +10,8 @@ type celtDecoder struct {
 	seed                 uint32
 	channels, end        int
 	lossDuration         int // consecutive lost short blocks (2.5 ms)
+	plcPitch             int
+	plcLPC               [2][celtPLCOrder]float64
 }
 
 func (s *celtDecoder) decode(d *rangeDecoder, f celtFrame, dst []int16) error {
@@ -86,5 +88,6 @@ func (s *celtDecoder) decodeMix(d *rangeDecoder, f celtFrame, dst, low []int16) 
 		}
 	}
 	s.lossDuration = 0
+	s.plcPitch = 0
 	return nil
 }

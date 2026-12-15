@@ -108,7 +108,7 @@ func (d *FixedDecoder) writePCM(dst, pcm []int16, channels int, next *Decoder) (
 // Conceal generates PCM for a lost packet of known duration (2.5 to 120 ms,
 // in 2.5 ms increments). The result counts interleaved samples, like Decode.
 // SILK and Hybrid losses in 10 ms increments advance codec prediction
-// and resampling state. Nonperiodic CELT losses use spectral noise concealment.
+// and resampling state. CELT losses use pitch or spectral noise concealment.
 // Other losses use PCM extrapolation, fading to silence. Before Decode, output is silent.
 // On error the output and decoder history are unchanged.
 func (d *FixedDecoder) Conceal(dst []int16, duration time.Duration) (int, error) {
@@ -128,14 +128,6 @@ func (d *FixedDecoder) Conceal(dst []int16, duration time.Duration) (int, error)
 	mode := d.decoder.mode
 	native := mode == "celt" || ((mode == "silk" || mode == "hybrid") && duration%(10*time.Millisecond) == 0)
 	if native && !d.decoder.prevRedundancy && d.plc.lost == 0 {
-		// Randomized spectral noise is a poor replacement for periodic audio.
-		// Keep the existing PCM pitch PLC until CELT pitch PLC is implemented.
-		// Select once per gap, not from already concealed audio.
-		if mode == "celt" && d.decoder.celt.lossDuration == 0 && d.plc.pitch(d.rate, d.channels) != 0 {
-			d.plc.conceal(dst[:samples], d.rate, d.channels)
-			return samples, nil
-		}
-
 		next := d.decoder
 		var pcm [11520]int16
 		channels := next.silk.count

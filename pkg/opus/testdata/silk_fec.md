@@ -71,6 +71,10 @@ a loss of one or more packets and the next received packet. `fec` holds
 null-packet PLC output at 48 kHz and `after` the next decoded PCM. The
 first eight fixtures cover all bandwidths, channels and frame lengths
 (2.5/5/10/20 ms); the next two cover weaker noise PLC/recovery cases.
-The last two tone fixtures exercise the PCM pitch fallback. Noise PLC
-is deliberately approximate: libopus may use pitch PLC for these
-same packets, so PCM SNR bounds are not conformance thresholds.
+The last two tone fixtures exercise native pitch PLC. Additional
+`celt_pitch_plc.json.gz` fixtures use the same generator and reference
+calls, covering 5/10 ms speech and tone frames, longer speech history,
+60 ms pitch concealment and a 120 ms pitch-to-noise transition,
+including the least accurate long-loss cases. Noise and pitch PLC
+are approximate: the SNR bounds are regression checks,
+not conformance thresholds.

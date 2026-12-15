@@ -1,6 +1,9 @@
 package opus
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestCELTRecoverEnergy(t *testing.T) {
 	// Use whole log2 units so the prediction can be checked exactly.
@@ -79,8 +82,50 @@ func TestCELTNoisePostfilter(t *testing.T) {
 		t.Fatal("noise PLC applied or changed pitch filter")
 	}
 	for i, x := range s.history[0] {
-		if i < celtPitchHistory-120 && x != 1000 || i >= celtPitchHistory-120 && x != 0 {
+		if i < celtDecodeHistory-120 && x != 1000 || i >= celtDecodeHistory-120 && x != 0 {
 			t.Fatal("noise PLC did not shift history", i, x)
 		}
+	}
+}
+
+func TestCELTPitchAntiphase(t *testing.T) {
+	// The common waveform cancels exactly, but the per-channel pitch
+	// detector must still recognize the periodic excitation.
+	const period = 240
+	var s celtDecoder
+	s.channels, s.end = 2, 21
+	for i := range s.filter.history[0] {
+		x := float32(3000 * math.Sin(2*math.Pi*float64(i)/period))
+		s.filter.history[0][i], s.filter.history[1][i] = x, -x
+	}
+	s.plcPitch = s.findPLCPitch()
+	if s.plcPitch == 0 || s.plcPitch%period > 2 && s.plcPitch%period < period-2 {
+		t.Fatal("wrong pitch", s.plcPitch)
+	}
+	var pcm [1920]int16
+	f := celtFrame{lm: 3, end: 21, channels: 2}
+	s.concealPitch(f, pcm[:])
+	var energy int64
+	for i := 0; i < len(pcm); i += 2 {
+		if int(pcm[i])+int(pcm[i+1]) != 0 {
+			t.Fatal("antiphase channels lost their symmetry")
+		}
+		energy += int64(pcm[i]) * int64(pcm[i])
+	}
+	if energy == 0 || s.lossDuration != 8 || s.mdct.tail[0] == [60]float32{} {
+		t.Fatal("pitch PLC did not synthesize a continuation")
+	}
+	for i, v := range s.mdct.tail[0] {
+		if v != -s.mdct.tail[1][i] {
+			t.Fatal("asymmetric overlap")
+		}
+	}
+}
+
+func TestCELTPitchSilence(t *testing.T) {
+	var s celtDecoder
+	s.channels = 2
+	if s.findPLCPitch() != 0 {
+		t.Fatal("silence has no pitch")
 	}
 }

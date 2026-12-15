@@ -6,6 +6,10 @@ import "math"
 
 const celtPitchHistory = 1024
 
+// Keep 2048 synthesis samples for CELT PLC pitch search, independently
+// of the shorter history required by the encoder pitch filter.
+const celtDecodeHistory = 2048
+
 var celtTapGains = [3][3]float32{
 	{0.306640625, 0.217041015625, 0.129638671875},
 	{0.4638671875, 0.26806640625, 0},
@@ -43,7 +47,7 @@ func celtCombFilter(x []float32, start, end int, old, next celtPitchFilter) {
 }
 
 type celtPostfilterState struct {
-	history      [2][celtPitchHistory]float32
+	history      [2][celtDecodeHistory]float32
 	memory       [2]float32
 	old, current celtPitchFilter
 }
@@ -58,15 +62,15 @@ func (s *celtPostfilterState) process(f celtFrame, h celtHeader, pcm *[2][960]fl
 func (s *celtPostfilterState) processMix(f celtFrame, h celtHeader, pcm *[2][960]float32, dst, low []int16) {
 	n := f.samples()
 	next := celtPitchFilter{h.pitch, h.gain, h.tapset}
-	var work [celtPitchHistory + 960]float32
+	var work [celtDecodeHistory + 960]float32
 	for c := 0; c < f.channels; c++ {
-		copy(work[:celtPitchHistory], s.history[c][:])
-		copy(work[celtPitchHistory:], pcm[c][:n])
-		celtCombFilter(work[:], celtPitchHistory, celtPitchHistory+120, s.old, s.current)
+		copy(work[:celtDecodeHistory], s.history[c][:])
+		copy(work[celtDecodeHistory:], pcm[c][:n])
+		celtCombFilter(work[:], celtDecodeHistory, celtDecodeHistory+120, s.old, s.current)
 		if f.lm != 0 {
-			celtCombFilter(work[:], celtPitchHistory+120, celtPitchHistory+n, s.current, next)
+			celtCombFilter(work[:], celtDecodeHistory+120, celtDecodeHistory+n, s.current, next)
 		}
-		s.writeChannel(work[:n+celtPitchHistory], c, f.channels, dst, low)
+		s.writeChannel(work[:n+celtDecodeHistory], c, f.channels, dst, low)
 	}
 
 	// The current parameters take effect one short block later. For a
@@ -81,18 +85,18 @@ func (s *celtPostfilterState) processMix(f celtFrame, h celtHeader, pcm *[2][960
 // advances the history used by the next decoded frame and the de-emphasis.
 func (s *celtPostfilterState) processNoise(f celtFrame, pcm *[2][960]float32, dst []int16) {
 	n := f.samples()
-	var work [celtPitchHistory + 960]float32
+	var work [celtDecodeHistory + 960]float32
 	for c := 0; c < f.channels; c++ {
-		copy(work[:celtPitchHistory], s.history[c][:])
-		copy(work[celtPitchHistory:], pcm[c][:n])
-		s.writeChannel(work[:n+celtPitchHistory], c, f.channels, dst, nil)
+		copy(work[:celtDecodeHistory], s.history[c][:])
+		copy(work[celtDecodeHistory:], pcm[c][:n])
+		s.writeChannel(work[:n+celtDecodeHistory], c, f.channels, dst, nil)
 	}
 }
 
 func (s *celtPostfilterState) writeChannel(work []float32, c, channels int, dst, low []int16) {
-	copy(s.history[c][:], work[len(work)-celtPitchHistory:])
+	copy(s.history[c][:], work[len(work)-celtDecodeHistory:])
 	m := s.memory[c]
-	for i, v := range work[celtPitchHistory:] {
+	for i, v := range work[celtDecodeHistory:] {
 		v += m
 		m = .85 * v
 		if low != nil {
