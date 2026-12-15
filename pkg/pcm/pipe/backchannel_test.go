@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
 // A write can return both a byte count and an error. Count the bytes that
@@ -72,7 +73,7 @@ func TestBackchannelTranscode(t *testing.T) {
 				t.Fatal("concrete PCM format did not opt in")
 			}
 			p.Header = func(codec *core.Codec) []byte {
-				if codec != dst {
+				if !transcode.SameFormat(codec, dst) {
 					t.Fatal("header must describe the output format")
 				}
 				return []byte("head")
@@ -81,7 +82,7 @@ func TestBackchannelTranscode(t *testing.T) {
 			if err := p.AddTrack(media, dst, track); err != nil {
 				t.Fatal(err)
 			}
-			if p.Senders[0].Codec != dst {
+			if !transcode.SameFormat(p.Senders[0].Codec, dst) {
 				t.Fatal("sender must advertise the output format")
 			}
 			track.WriteRTP(&core.Packet{Payload: tt.payload})
@@ -93,6 +94,85 @@ func TestBackchannelTranscode(t *testing.T) {
 				t.Fatalf("wrong output: got %d bytes, want %d", wr.Len(), len(want))
 			}
 		})
+	}
+}
+
+// A codec-only request preserves the input rate and channels for both copy
+// and conversion. Check the actual output bytes, not just the negotiated codec.
+func TestBackchannelAutoFormat(t *testing.T) {
+	for _, name := range []string{core.CodecPCML, core.CodecPCMU} {
+		t.Run(name, func(t *testing.T) {
+			wr := &bufferPipeWriter{}
+			p, err := NewBackchannel(wr, "s16le")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = p.Stop() })
+
+			src := &core.Codec{Name: name, ClockRate: 22050, Channels: 2}
+			input := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{src}}
+			media := p.GetMedias()[0]
+			dst, matched := transcode.MatchMedia(media, input)
+			if dst != media.Codecs[0] || matched != src || transcode.MatchCodec(media, src) != dst {
+				t.Fatalf("unexpected match: %v -> %v", matched, dst)
+			}
+
+			track := core.NewReceiver(input, src)
+			if err = p.AddTrack(media, dst, track); err != nil {
+				t.Fatal(err)
+			}
+			out := p.Senders[0].Codec
+			if out.Name != core.CodecPCML || out.ClockRate != src.ClockRate || out.Channels != src.Channels {
+				t.Fatalf("unexpected output codec: %v", out)
+			}
+			if name == core.CodecPCML && out != src {
+				t.Fatal("expected passthrough")
+			}
+
+			payload, want := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{1, 2, 3, 4, 5, 6, 7, 8}
+			if name == core.CodecPCMU {
+				payload, want = bytes.Repeat([]byte{0xff}, 4), make([]byte, 8)
+			}
+			track.WriteRTP(&core.Packet{Payload: payload})
+			if err = p.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(wr.Bytes(), want) {
+				t.Fatalf("unexpected payload: %x, want %x", wr.Bytes(), want)
+			}
+		})
+	}
+}
+
+// An explicit mono request can copy mono even outside the
+// transcoder's supported sample rates.
+func TestBackchannelAutoMono(t *testing.T) {
+	p, err := NewBackchannel(&bufferPipeWriter{}, "s16le//1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Stop() })
+
+	src := &core.Codec{Name: core.CodecPCML, ClockRate: 192000, Channels: 1}
+	input := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{src}}
+	media := p.GetMedias()[0]
+	dst := media.Codecs[0]
+
+	if a, b := transcode.MatchMedia(media, input); a != dst || b != src {
+		t.Fatalf("unexpected backchannel match: %v -> %v", b, a)
+	}
+	if a, b := transcode.MatchMedia(input, media); a != src || b != dst {
+		t.Fatalf("unexpected forward match: %v -> %v", a, b)
+	}
+	if transcode.MatchCodec(media, src) != dst {
+		t.Fatal("unexpected reconnect match")
+	}
+
+	if err = p.AddTrack(media, dst, core.NewReceiver(input, src)); err != nil {
+		t.Fatal(err)
+	}
+	if p.Senders[0].Codec != src {
+		t.Fatal("expected passthrough")
 	}
 }
 

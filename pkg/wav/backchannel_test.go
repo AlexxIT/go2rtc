@@ -12,7 +12,7 @@ func TestBackchannelInvalidAudioNumbers(t *testing.T) {
 	for _, audio := range []string{
 		"s16le/-1", "alaw/-1", "alaw/4294967296", "alaw/abc",
 		"s16le/48000/-1", "s16le/48000/256", "s16le/48000/abc",
-		"s16le/0", "s16le/4294967295",
+		"s16le/4294967295", "opus", "s16be",
 	} {
 		_, err := NewBackchannel(nil, audio)
 		if err == nil {
@@ -21,8 +21,8 @@ func TestBackchannelInvalidAudioNumbers(t *testing.T) {
 	}
 }
 
-// The destination advertises codec names only; the actual input determines
-// the WAV header in either direction and after reconnect.
+// Native WAV codecs are copied even outside the transcoder limits.
+// The header describes the input format in either direction and after reconnect.
 func TestBackchannelMatch(t *testing.T) {
 	for _, tt := range []struct {
 		src   *core.Codec
@@ -31,6 +31,7 @@ func TestBackchannelMatch(t *testing.T) {
 		{&core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, 0},
 		{&core.Codec{Name: core.CodecPCMU, ClockRate: 11025, Channels: 1}, 1},
 		{&core.Codec{Name: core.CodecPCML, ClockRate: 22050, Channels: 2}, 2},
+		{&core.Codec{Name: core.CodecPCML, ClockRate: 192000, Channels: 2}, 2},
 		{&core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}, -1},
 	} {
 		src := tt.src
@@ -43,8 +44,8 @@ func TestBackchannelMatch(t *testing.T) {
 			t.Cleanup(func() { _ = p.Stop() })
 
 			dst := p.GetMedias()[0]
-			if len(dst.Codecs) != 3 || dst.AllowTranscode {
-				t.Fatal("expected three copy-only codecs")
+			if len(dst.Codecs) != 3 || !dst.AllowTranscode {
+				t.Fatal("expected three automatic codecs")
 			}
 			for _, codec := range dst.Codecs {
 				if codec.ClockRate != 0 || codec.Channels != 0 {
@@ -136,6 +137,52 @@ func TestBackchannelTranscode(t *testing.T) {
 	}
 	if payload := wr.Bytes()[wr.Len()-r.Len():]; !bytes.Equal(payload, make([]byte, 640)) {
 		t.Fatalf("unexpected payload: %d bytes", len(payload))
+	}
+}
+
+// Automatic WAV conversion uses the input sample rate and channel count,
+// unless the channel count is explicitly requested.
+func TestBackchannelAutoFormat(t *testing.T) {
+	for _, tt := range []struct {
+		audio    string
+		src      *core.Codec
+		rate     uint32
+		channels uint8
+	}{
+		{"", &core.Codec{Name: core.CodecG722, ClockRate: 8000}, 16000, 1},
+		{"s16le", &core.Codec{Name: core.CodecPCMU, ClockRate: 11025, Channels: 2}, 11025, 2},
+		{"s16le/0", &core.Codec{Name: core.CodecPCMU, ClockRate: 11025, Channels: 2}, 11025, 2},
+		{"s16le//1", &core.Codec{Name: core.CodecPCML, ClockRate: 48000, Channels: 2}, 48000, 1},
+	} {
+		t.Run(tt.audio+"/"+tt.src.String(), func(t *testing.T) {
+			wr := &backchannelWriter{}
+			p, err := NewBackchannel(wr, tt.audio)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = p.Stop() })
+
+			media := p.GetMedias()[0]
+			input := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
+			dst, src := transcode.MatchMedia(media, input)
+			if dst == nil || dst.Name != core.CodecPCML || src != tt.src || transcode.MatchCodec(media, src) != dst {
+				t.Fatalf("unexpected match: %v -> %v", src, dst)
+			}
+			if a, b := transcode.MatchMedia(input, media); a != src || b != dst {
+				t.Fatalf("unexpected forward match: %v -> %v", a, b)
+			}
+
+			if err = p.AddTrack(media, dst, core.NewReceiver(input, src)); err != nil {
+				t.Fatal(err)
+			}
+			out, err := ReadHeader(bytes.NewReader(wr.Bytes()))
+			if err != nil || out.Name != core.CodecPCML || out.ClockRate != tt.rate || out.Channels != tt.channels {
+				t.Fatalf("unexpected WAV header: %v, %v", out, err)
+			}
+			if dst.ClockRate != 0 {
+				t.Fatal("advertised codec was modified")
+			}
+		})
 	}
 }
 

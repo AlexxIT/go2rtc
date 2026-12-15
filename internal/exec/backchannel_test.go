@@ -125,8 +125,8 @@ func TestExecBackchannelInvalidFormat(t *testing.T) {
 	for _, query := range []url.Values{
 		{"format": {"invalid"}},
 		{"format": {"wav"}, "audio": {"opus/48000"}},
-		{"format": {"wav"}, "audio": {"s16le"}},
-		{"format": {"wav"}, "audio": {"s16le/24000/2"}},
+		{"format": {"wav"}, "audio": {"s16be/24000"}},
+		{"format": {"wav"}, "audio": {"s16le/24000/256"}},
 	} {
 		_, err := openTestBackchannel("exec:test", command, query)
 		if err == nil || !strings.Contains(err.Error(), "unsupported") {

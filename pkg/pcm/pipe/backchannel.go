@@ -41,12 +41,10 @@ func NewBackchannel(wr io.WriteCloser, audio string) (*Backchannel, error) {
 			FormatName: "pcm",
 			Protocol:   "pipe",
 			Medias: []*core.Media{{
-				Kind:      core.KindAudio,
-				Direction: core.DirectionSendonly,
-				Codecs:    []*core.Codec{codec},
-
-				// Only concrete formats supported by the PCM converter.
-				AllowTranscode: transcode.CanTranscode(codec, codec),
+				Kind:           core.KindAudio,
+				Direction:      core.DirectionSendonly,
+				Codecs:         []*core.Codec{codec},
+				AllowTranscode: true,
 			}},
 		},
 		Writer: wr,
@@ -71,20 +69,15 @@ func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 		}
 	}
 
-	// Copy-only consumers use the original track format because
-	// the negotiated codec may contain wildcard parameters.
+	// Keep the input format for copy-only and automatic passthrough.
 	dst := track.Codec
 
-	if media.AllowTranscode {
-		dst = codec
-
-		// Codec negotiation has already checked conversion support.
-		// Avoid converting identical formats.
-		if !transcode.SameFormat(dst, track.Codec) {
-			handler = transcode.Handler(dst, track.Codec, handler)
-			if handler == nil {
-				return fmt.Errorf("%s: unsupported audio transcoding", p.FormatName)
-			}
+	// Resolve the output format only when transcoding is required.
+	if media.AllowTranscode && !transcode.CanCopy(codec, dst) {
+		dst = transcode.OutputCodec(codec, track.Codec)
+		handler = transcode.Handler(dst, track.Codec, handler)
+		if handler == nil {
+			return fmt.Errorf("%s: unsupported audio transcoding", p.FormatName)
 		}
 	}
 
