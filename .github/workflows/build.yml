@@ -208,7 +208,7 @@ jobs:
         run: |
           revision=$(git rev-parse HEAD)
           revision=${revision:0:7}
-          docker run --rm go2rtc:ci go2rtc -version | grep -F "($revision)"
+          docker run --rm go2rtc:ci go2rtc -version 2>&1 | grep -F "($revision)"
 
           container=$(docker run -d -p 127.0.0.1::1984 go2rtc:ci)
           trap 'docker logs "$container" || true; docker rm -fv "$container" >/dev/null || true' EXIT
