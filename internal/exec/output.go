@@ -4,12 +4,14 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"os"
 
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/format"
 	"github.com/AlexxIT/go2rtc/pkg/nut"
 	"github.com/AlexxIT/go2rtc/pkg/wav"
+	"github.com/mattn/go-isatty"
 )
 
 // outputNUT writes a stream as NUT until the output fails or is stopped.
@@ -18,14 +20,18 @@ func outputNUT(stream *streams.Stream, query url.Values, r io.ReadCloser, w io.W
 	speaker := query.Has("speaker")
 
 	if speaker && len(medias) == 0 {
-		// A metadata-only NUT header ends at stdout EOF. The parent can
-		// discover the speaker before either side waits for reverse audio.
 		defer r.Close()
-		err := nut.WriteSpeakerHeader(w, "")
-		if err = errors.Join(err, w.Close()); err != nil {
-			return err
+
+		// A metadata-only NUT header followed by EOF allows the parent to
+		// discover the speaker. Skip binary output on interactive terminals.
+		if f, ok := w.(*os.File); !ok || !isatty.IsTerminal(f.Fd()) {
+			err := nut.WriteSpeakerHeader(w, "")
+			if err = errors.Join(err, w.Close()); err != nil {
+				return err
+			}
 		}
-		err = outputSpeaker(stream, r)
+
+		err := outputSpeaker(stream, r)
 		if errors.Is(err, io.EOF) {
 			return nil
 		}

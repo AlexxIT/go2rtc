@@ -78,13 +78,13 @@ Use `speaker` to send audio to a camera that supports [two-way audio](../rtsp/RE
 
 ```bash
 # Play an audio file on the camera speaker
-ffmpeg -re -i sound.mp3 -f wav - | go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?speaker' > /dev/null
+ffmpeg -re -i sound.mp3 -f wav - | go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?speaker'
 
 # Two-way audio using a local microphone (Linux / ALSA)
 ffmpeg -f alsa -i default -f wav - | go2rtc -c streams.cam=rtsp://192.168.1.123/stream -o 'cam?video&audio&speaker' | ffplay -i pipe:0
 ```
 
-With `speaker` alone, stdout contains only a metadata-only NUT header for backchannel discovery. Redirect it to `/dev/null` when using go2rtc directly. With `video` or `audio`, playback can continue after stdin closes.
+With `speaker` alone, a metadata-only NUT header is written to stdout for backchannel discovery, unless stdout is a terminal. With `video` or `audio`, playback can continue after stdin closes.
 
 See [Go2rtc as a source](../exec/README.md#go2rtc-as-a-source) for using the same pipe transport between two go2rtc processes without FFmpeg.
 
