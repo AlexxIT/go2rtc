@@ -599,6 +599,19 @@ func TestPipeNUTSpeakerHelper(t *testing.T) {
 		os.Exit(0)
 	}
 
+	if mode == "broken-speaker" {
+		// Simulate a duplex child that failed to attach its camera speaker.
+		if err := os.Stdin.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeNUTAudio(os.Stdout, true); err != nil {
+			t.Fatal(err)
+		}
+		// Keep stdout open until the parent stops the process.
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+
 	if mode == "metadata-timeout" {
 		// Valid container headers, but no metadata or first frame yet.
 		if _, err := nut.NewMuxer(os.Stdout, []nut.Stream{{
@@ -637,6 +650,43 @@ func TestPipeNUTSpeakerHelper(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func TestPipeNUTBrokenSpeaker(t *testing.T) {
+	command := fmt.Sprintf(`"%s" -test.run=^TestPipeNUTSpeakerHelper$ -- broken-speaker`, os.Args[0])
+	prod, err := Open("test", command, url.Values{"starttimeout": {"5s"}, "timeout": {"5s"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prod.Stop()
+
+	p, ok := prod.(*duplexProducer)
+	if !ok {
+		t.Fatalf("missing speaker: %T", prod)
+	}
+	sink := p.connection.(*nut.Backchannel)
+	media := sink.Medias[len(sink.Medias)-1]
+	codec := media.Codecs[0]
+	track := core.NewReceiver(media, codec)
+	if err = p.AddTrack(media, codec, track); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for the sender to attempt the write to the closed stdin.
+	track.WriteRTP(&core.Packet{Payload: []byte{1, 2, 3}})
+	sink.Senders[0].Close()
+	sink.Senders[0].Wait()
+
+	// The old error path closes both process pipes synchronously.
+	// Stdout must still be open after the reverse write fails.
+	if err = p.process.SetReadDeadline(time.Time{}); err != nil {
+		t.Fatalf("speaker error closed stdout: %v", err)
+	}
+	select {
+	case <-p.process.Done():
+		t.Fatal("speaker error stopped the child")
+	default:
+	}
 }
 
 func TestPipeNUTMetadataStartupTimeout(t *testing.T) {
