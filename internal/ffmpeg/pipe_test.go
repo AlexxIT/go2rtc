@@ -9,6 +9,8 @@ import (
 
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 	"github.com/pion/rtp"
 )
 
@@ -22,6 +24,10 @@ func TestPipe(t *testing.T) {
 	if os.Getenv("GO2RTC_TEST_FFMPEG") != "1" {
 		t.Skip("set GO2RTC_TEST_FFMPEG=1 to run FFmpeg tests")
 	}
+
+	format.Register(nut.Signature, func(rd core.PeekReader) (core.Producer, error) {
+		return nut.Open(rd)
+	})
 
 	const name = "test-nut-pipe-audio"
 	stream, err := streams.New(name)

@@ -1,4 +1,4 @@
-package bitstream
+package mpeg
 
 import (
 	"encoding/hex"

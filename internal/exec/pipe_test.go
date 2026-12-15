@@ -14,7 +14,17 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 )
+
+// The exec module does not register media formats itself.
+func TestMain(m *testing.M) {
+	format.Register("\xff\xd8", func(rd core.PeekReader) (core.Producer, error) {
+		return mjpeg.Open(rd)
+	})
+	os.Exit(m.Run())
+}
 
 func openTestPipe(source string) (core.Producer, error) {
 	source, query, _ := strings.Cut(source, "#")

@@ -1,4 +1,4 @@
-package magic
+package keyframe
 
 import (
 	"bytes"
@@ -15,7 +15,7 @@ func TestRawHEVCKeyframe(t *testing.T) {
 	ps := h264.JoinNALU([]byte{0x40, 1, 0x80}, []byte{0x42, 1, 0x80}, []byte{0x44, 1, 0x80})
 	codec := h265.AVCCToCodec(ps)
 	frame := h264.JoinNALU([]byte{0x26, 1, 0x80})
-	c := NewKeyframe()
+	c := New()
 	defer c.Stop()
 	if err := c.AddTrack(c.Medias[0], codec, core.NewReceiver(nil, codec)); err != nil {
 		t.Fatal(err)

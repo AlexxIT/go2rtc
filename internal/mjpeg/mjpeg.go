@@ -18,7 +18,8 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/ascii"
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/keyframe"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
@@ -27,6 +28,16 @@ import (
 )
 
 func Init() {
+	format.Register("\xff\xd8", func(rd core.PeekReader) (core.Producer, error) {
+		return mjpeg.Open(rd)
+	})
+	format.Register("--", func(rd core.PeekReader) (core.Producer, error) {
+		return mpjpeg.Open(rd)
+	})
+	format.Register(y4m.FourCC, func(rd core.PeekReader) (core.Producer, error) {
+		return y4m.Open(rd)
+	})
+
 	api.HandleFunc("api/frame.jpeg", handlerKeyframe)
 	api.HandleFunc("api/stream.mjpeg", handlerStream)
 	api.HandleFunc("api/stream.ascii", handlerStream)
@@ -81,7 +92,7 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cons := magic.NewKeyframe()
+	cons := keyframe.New()
 	cons.WithRequest(r)
 
 	if err := stream.AddConsumer(cons); err != nil {
