@@ -28,7 +28,7 @@ import "math"
 
 // silkPLC retains the parameters of the last coded SILK frame. Unlike
 // output PCM extrapolation, concealment advances the actual LPC/LTP history.
-// Based on libopus silk/PLC.c; comfort noise estimation is not implemented.
+// Based on libopus silk/PLC.c.
 type silkPLC struct {
 	noise    [128]int32 // Q14 excitation from the lower-energy tail
 	lpc      [16]int16  // Q12, bandwidth expanded on each lost frame
@@ -163,6 +163,8 @@ func (s *silkChannel) conceal(dst []int16, rate int) {
 	n = min(len(dst), len(h.output))
 	copy(h.output[:], h.output[n:])
 	copy(h.output[len(h.output)-n:], dst[len(dst)-n:])
+	// Add comfort noise only to the output, not to the speech history.
+	s.cng.conceal(dst, order, p.random, h.gain)
 	p.lost++
 	p.energy = silkPLCEnergy(dst)
 }

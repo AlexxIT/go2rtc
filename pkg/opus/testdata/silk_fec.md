@@ -78,3 +78,15 @@ calls, covering 5/10 ms speech and tone frames, longer speech history,
 including the least accurate long-loss cases. Noise and pitch PLC
 are approximate: the SNR bounds are regression checks,
 not conformance thresholds.
+
+## SILK comfort noise
+
+`silk_cng.json.gz` contains libopus 1.5.2 SILK packets encoded from
+deterministic uniform noise (Python Random seed 70, amplitudes 30, 100
+or 300 PCM units), using VOIP, voice signal, forced bandwidth and
+channels, 24 kbit/s per channel VBR, and DTX disabled. The six cases
+cover NB/MB/WB, mono/stereo and 10/20/40/60 ms packet durations. Each
+contains 30 received packets, five consecutive 120 ms PLC calls and
+the next received packet. `fec` contains the last 120 ms of concealment
+at 48 kHz. The CNG test compares RMS, not individual noise samples;
+`after` and `nextRng` describe the subsequent normally decoded packet.

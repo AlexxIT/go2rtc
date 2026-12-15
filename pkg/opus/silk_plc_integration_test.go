@@ -125,6 +125,10 @@ func TestSILKPLCLongLoss(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// Isolate excitation attenuation; CNG has its own long-loss test.
+		for c := range d.decoder.silk.channels {
+			d.decoder.silk.channels[c].cng = silkCNG{}
+		}
 		for i := 0; i < 20; i++ {
 			if n, err := d.Conceal(pcm[:], 120*time.Millisecond); n != 5760*channels || err != nil {
 				t.Fatal(n, err)

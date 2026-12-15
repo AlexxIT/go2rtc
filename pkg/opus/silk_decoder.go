@@ -7,6 +7,7 @@ type silkChannel struct {
 	valid             bool
 	synthesis         silkSynthesis
 	plc               silkPLC
+	cng               silkCNG
 }
 
 // decode reads a regular or LBRR frame. A nil dst consumes redundancy
@@ -52,6 +53,7 @@ func (s *silkChannel) decode(d *rangeDecoder, dst []int16, rate, subframes int, 
 		}
 	}
 	s.synthesis.synthesize(dst, excitation[:n], rate, gains, a, b, ltp, s.valid && indices.interp < 4)
+	s.cng.decoded(lsf[:order], excitation[:n], rate, signal, gains)
 	s.plc.decoded(dst, excitation[:n], rate, signal, gains, b, ltp)
 	s.lsf, s.valid = lsf, true
 }
