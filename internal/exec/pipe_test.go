@@ -18,12 +18,16 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/format"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/nut"
+	"github.com/AlexxIT/go2rtc/pkg/wav"
 )
 
 // Register media formats for tests without running module Init.
 func TestMain(m *testing.M) {
 	format.Register(nut.Signature, func(rd core.PeekReader) (core.Producer, error) {
 		return nut.Open(rd)
+	})
+	format.Register(wav.FourCC, func(rd core.PeekReader) (core.Producer, error) {
+		return wav.Open(rd)
 	})
 	format.Register("\xff\xd8", func(rd core.PeekReader) (core.Producer, error) {
 		return mjpeg.Open(rd)

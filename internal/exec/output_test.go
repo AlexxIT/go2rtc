@@ -11,6 +11,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/nut"
+	"github.com/AlexxIT/go2rtc/pkg/wav"
 )
 
 type outputTestProducer struct {
@@ -261,6 +262,64 @@ func TestOutputSpeakerOnly(t *testing.T) {
 
 	select {
 	case err = <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("speaker-only output did not stop")
+	}
+}
+
+func TestOutputSpeakerWAV(t *testing.T) {
+	codec := &core.Codec{Name: core.CodecPCML, ClockRate: 16000, Channels: 1}
+	p := &outputSpeakerTestProducer{
+		outputTestProducer: outputTestProducer{done: make(chan struct{})},
+		added:              make(chan struct{}), audio: make(chan []byte, 1),
+	}
+	p.Medias = []*core.Media{{
+		Kind: core.KindAudio, Direction: core.DirectionSendonly,
+		Codecs: []*core.Codec{codec},
+	}}
+	streams.HandleFunc("outputtestwav", func(string) (core.Producer, error) { return p, nil })
+	stream := streams.NewStream("outputtestwav:camera")
+
+	r, w := io.Pipe()
+	stdin, mic := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	defer stdin.Close()
+	defer mic.Close()
+
+	done := make(chan error, 1)
+	go func() { done <- outputNUT(stream, url.Values{"speaker": {""}}, stdin, w) }()
+
+	timer := time.AfterFunc(5*time.Second, func() {
+		_ = r.Close()
+		_ = stdin.Close()
+	})
+	defer timer.Stop()
+
+	// The stdout announcement is still NUT, regardless of the input format.
+	if _, err := io.ReadAll(r); err != nil {
+		t.Fatal(err)
+	}
+
+	data := bytes.Repeat([]byte{1, 2, 3, 4}, 80)
+	if _, err := mic.Write(append(wav.Header(codec), data...)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-p.audio:
+		if !bytes.Equal(got, data) {
+			t.Fatalf("speaker audio: %x", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no speaker audio")
+	}
+
+	_ = mic.Close()
+	select {
+	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}

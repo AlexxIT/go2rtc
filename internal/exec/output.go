@@ -7,6 +7,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/format"
 	"github.com/AlexxIT/go2rtc/pkg/nut"
 )
 
@@ -71,7 +72,8 @@ func (c *outputSpeakerConsumer) AddTrack(*core.Media, *core.Codec, *core.Receive
 func outputSpeaker(stream *streams.Stream, r io.ReadCloser) error {
 	defer r.Close()
 
-	prod, err := nut.Open(r)
+	// Accept both NUT from another go2rtc instance and WAV from FFmpeg.
+	prod, err := format.Open(core.NewBufferedReaderSize(r, core.BufferSize))
 	if err != nil {
 		return err
 	}
