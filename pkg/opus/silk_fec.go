@@ -6,8 +6,9 @@ import (
 )
 
 // DecodeFEC recovers one lost packet from the following packet's SILK LBRR.
-// SILK or Hybrid frames with unchanged bandwidth and matching
-// duration are supported. A zero count and nil error means no usable FEC;
+// Only the first frame of the following packet carries usable LBRR for
+// the loss. Earlier missing frames are concealed using native PLC.
+// A zero count and nil error means no usable FEC;
 // the caller should use Conceal instead. On either failure state is unchanged.
 // After recovery, pass the same packet to Decode to decode its regular audio.
 func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Duration) (int, error) {
@@ -28,9 +29,9 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 		rate = 16000
 	}
 	// Do not attempt recovery across a mode, bandwidth or channel change.
-	// Multi-frame Opus packets are not supported.
-	if mode == "celt" || len(frames) != 1 ||
-		len(frames[0]) <= 1 || duration != parseFrameSize(config) ||
+	frameDuration := parseFrameSize(config)
+	if mode == "celt" || len(frames[0]) <= 1 ||
+		duration < frameDuration || duration > 120*time.Millisecond || duration%(10*time.Millisecond) != 0 ||
 		d.decoder.mode != mode || d.decoder.silk.rate != rate ||
 		d.decoder.silk.count != channels || d.decoder.prevRedundancy {
 		return 0, nil
@@ -40,7 +41,7 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 		return 0, nil
 	}
 
-	ms := int(duration / time.Millisecond)
+	ms := int(frameDuration / time.Millisecond)
 	count, subframes := max(1, ms/20), min(ms, 20)/5
 	r := newRangeDecoder(frames[0])
 	h := decodeSILKHeader(&r, count, channels)
@@ -54,6 +55,17 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 	// synthesis history. Conditional coding applies only across adjacent
 	// LBRR frames, not across missing internal SILK frames.
 	next := d.decoder
+	// LBRR covers the last missing frame only, regardless of packetization.
+	// Keep all synthesis and PCM output transactional until FEC succeeds.
+	var pcm [11520]int16
+	out := pcm[:int(duration*48000/time.Second)*channels]
+	prefix := len(out) - 48*ms*channels
+	if prefix != 0 {
+		if d.plc.lost != 0 {
+			return 0, nil
+		}
+		next.concealSILK(out[:prefix])
+	}
 	var native [1920]int16
 	n := rate / 200 * subframes
 	for i := 0; i < count; i++ {
@@ -87,13 +99,12 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 	}
 
 	// Advance the resampler and SILK prediction state for the recovered frame.
-	var pcm [5760]int16
-	out := pcm[:48*ms*channels]
+	tail := out[prefix:]
 	for c := 0; c < channels; c++ {
-		next.resampler[c].processRate(out[c:], native[c:n*count*channels], channels, rate)
+		next.resampler[c].processRate(tail[c:], native[c:n*count*channels], channels, rate)
 	}
 	if hybrid {
-		next.celt.concealNoise(f, out, out)
+		next.celt.concealNoise(f, tail, tail)
 	} else {
 		next.celt = celtDecoder{}
 	}

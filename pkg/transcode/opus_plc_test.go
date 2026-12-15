@@ -275,6 +275,10 @@ func TestOpusRTPSideFEC(t *testing.T) {
 	testOpusRTPFEC(t, "side_fec")
 }
 
+func TestOpusRTPMultiFrameFEC(t *testing.T) {
+	testOpusRTPFEC(t, "multi_fec")
+}
+
 func testOpusRTPFEC(t *testing.T, name string) {
 	t.Helper()
 	f, err := os.Open("../opus/testdata/" + name + ".json.gz")

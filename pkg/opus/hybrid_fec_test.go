@@ -28,11 +28,11 @@ func TestHybridFECFormats(t *testing.T) {
 				}
 
 				// These changes are rejected before consuming entropy symbols.
-				for _, toc := range []byte{packet[0] ^ 16, packet[0] | 4, packet[0] ^ 8} {
+				for _, toc := range []byte{packet[0] ^ 16, packet[0] | 4} {
 					p := append([]byte(nil), packet...)
 					p[0] = toc
 					if got, err := d.DecodeFEC(pcm[:], p, duration); got != 0 || err != nil || *d != before || pcm != output {
-						t.Fatal("bandwidth, channel or duration mismatch changed state")
+						t.Fatal("bandwidth or channel mismatch changed state")
 					}
 				}
 				if got, err := d.DecodeFEC(pcm[:], packet, duration); got != n || err != nil || d.decoder.finalRange != v.Rng {

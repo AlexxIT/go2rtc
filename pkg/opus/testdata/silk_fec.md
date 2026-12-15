@@ -57,6 +57,18 @@ lost mid frames use native SILK PLC and the previous stereo predictor.
 Reference PCM and entropy ranges are from
 libopus 1.5.2. Tests also compare both frames against whole-packet PLC.
 
+## Multi-frame FEC
+
+`multi_fec.json.gz` contains libopus 1.5.2 SILK and Hybrid encodes
+using the speech inputs above, VOIP, forced bandwidth and channels,
+24 kbit/s per channel for SILK and 32 kbit/s per channel for Hybrid,
+VBR, FEC and 30 percent packet loss. The libopus repacketizer combines
+2, 3 or 6 consecutive compressed frames into each packet (up to 120 ms).
+The reference uses `decode_fec=1` for the entire lost packet duration,
+then normal decoding. Ten cases have first-frame LBRR; one has LBRR
+only in a later frame and must return unavailable. The PLC prefix is
+approximate, so the SNR threshold includes difficult recovery cases.
+
 ## SILK PLC
 
 `silk_plc.json.gz` uses the same encoder inputs and settings as the mono
