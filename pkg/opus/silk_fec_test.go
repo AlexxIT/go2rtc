@@ -70,14 +70,15 @@ func testFECVectors(t *testing.T, vectors []silkFECVector, fecFloor, nextFloor f
 	t.Helper()
 	for i, v := range vectors {
 		t.Run(fmt.Sprintf("%d/%d/%d", v.Rate, v.Ms, i), func(t *testing.T) {
-			d, _ := NewDecoder(48000, 1)
-			pcm := make([]int16, 5760)
+			p := fecPacket(t, v.Next)
+			channels := int(parseChannels(p[0] >> 2 & 1))
+			d, _ := NewDecoder(48000, channels)
+			pcm := make([]int16, 5760*channels)
 			for _, p := range v.Packets {
 				if _, err := d.Decode(pcm, fecPacket(t, p)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			p := fecPacket(t, v.Next)
 			duration := time.Duration(v.Ms) * time.Millisecond
 			before := *d
 			n, err := d.DecodeFEC(pcm, p, duration)

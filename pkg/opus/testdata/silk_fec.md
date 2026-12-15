@@ -15,3 +15,16 @@ packet duration and then with `decode_fec=0` for the same received packet.
 implementation deliberately uses PLC. These fixtures need no external
 library at test time. SNR against libopus is a decoder regression metric,
 not a perceptual audio quality metric.
+
+## Stereo FEC
+
+`stereo_fec.json.gz` uses the same fixture format but with 48 kHz stereo
+reference PCM. The encoder inputs combine the original speech and a copy
+shifted by 1600 samples (70/20 and 20/70 percent for left/right). Settings:
+VOIP application, voice signal, forced stereo and bandwidth, VBR, FEC
+and 25 percent packet loss. SILK uses 32 or 48 kbit/s at 8, 12 or 16 kHz;
+Hybrid uses 48 or 64 kbit/s at 48 kHz, with SWB or FB bandwidth and a
+low-amplitude opposite-phase 9700 Hz tone added to the speech. SILK uses
+10/20/40/60 ms frames; Hybrid uses 10/20 ms frames. The fixtures cover all
+16 bandwidth/duration pairs with complete mid and side LBRR and include
+five unavailable/incomplete LBRR cases.
