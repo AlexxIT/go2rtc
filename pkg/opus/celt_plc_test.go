@@ -45,7 +45,7 @@ func TestCELTConcealDecay(t *testing.T) {
 	// the background envelope bounds the decay.
 	for i, want := range []int32{-1536, -2048, -2560, -3072} {
 		clear(pcm[:])
-		s.concealHighBand(f, pcm[:])
+		s.concealNoise(f, pcm[:], pcm[:])
 		for c := range s.energy {
 			if s.energy[c][17] != max(-2048, want) || s.energy[c][18] != want {
 				t.Fatal("wrong spectral energy decay", i, s.energy[c])
@@ -56,9 +56,31 @@ func TestCELTConcealDecay(t *testing.T) {
 		}
 	}
 	s.lossDuration = 9998
-	s.concealHighBand(f, pcm[:])
-	s.concealHighBand(f, pcm[:])
+	s.concealNoise(f, pcm[:], pcm[:])
+	s.concealNoise(f, pcm[:], pcm[:])
 	if s.lossDuration != 10000 {
 		t.Fatal("loss duration did not saturate", s.lossDuration)
+	}
+}
+
+func TestCELTNoisePostfilter(t *testing.T) {
+	f := celtFrame{lm: 0, end: 21, channels: 1}
+	var s celtPostfilterState
+	s.old = celtPitchFilter{pitch: 60, gain: 4, tapset: 0}
+	s.current = celtPitchFilter{pitch: 80, gain: 5, tapset: 1}
+	for i := range s.history[0] {
+		s.history[0][i] = 1000
+	}
+	before := s
+	var pcm [2][960]float32
+	var out [120]int16
+	s.processNoise(f, &pcm, out[:])
+	if out != [120]int16{} || s.old != before.old || s.current != before.current {
+		t.Fatal("noise PLC applied or changed pitch filter")
+	}
+	for i, x := range s.history[0] {
+		if i < celtPitchHistory-120 && x != 1000 || i >= celtPitchHistory-120 && x != 0 {
+			t.Fatal("noise PLC did not shift history", i, x)
+		}
 	}
 }

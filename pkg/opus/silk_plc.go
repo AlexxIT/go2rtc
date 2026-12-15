@@ -209,7 +209,7 @@ func (d *Decoder) concealSILK(dst []int16) {
 			if ms == 20 {
 				f.lm = 3
 			}
-			d.celt.concealHighBand(f, out)
+			d.celt.concealNoise(f, out, out)
 		}
 		dst = dst[len(out):]
 	}

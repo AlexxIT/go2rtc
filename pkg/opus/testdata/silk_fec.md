@@ -58,3 +58,19 @@ eight fixtures cover SWB/FB, 10/20 ms and mono/stereo combinations. The
 last four include difficult concealment and recovery cases, including
 one where the next frame is less accurate than with PCM extrapolation.
 Reference PCM and final ranges are from libopus 1.5.2 at 48 kHz.
+
+## CELT PLC
+
+`celt_plc.json.gz` uses libopus 1.5.2 restricted-low-delay encoding at
+48 kHz, forced NB/WB/SWB/FB bandwidth and mono/stereo, CBR at
+24/32/48/64 kbit/s per channel respectively. The inputs are deterministic
+uniform noise (Python Random seed 42, samples from -10000 to 10000),
+the speech fixture upsampled by sample repetition, and a 200/250 Hz tone
+with a 1200 Hz harmonic. Each fixture includes seven received packets,
+a loss of one or more packets and the next received packet. `fec` holds
+null-packet PLC output at 48 kHz and `after` the next decoded PCM. The
+first eight fixtures cover all bandwidths, channels and frame lengths
+(2.5/5/10/20 ms); the next two cover weaker noise PLC/recovery cases.
+The last two tone fixtures exercise the PCM pitch fallback. Noise PLC
+is deliberately approximate: libopus may use pitch PLC for these
+same packets, so PCM SNR bounds are not conformance thresholds.

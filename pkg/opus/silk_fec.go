@@ -93,7 +93,7 @@ func (d *FixedDecoder) DecodeFEC(dst []int16, packet []byte, duration time.Durat
 		next.resampler[c].processRate(out[c:], native[c:n*count*channels], channels, rate)
 	}
 	if hybrid {
-		next.celt.concealHighBand(f, out)
+		next.celt.concealNoise(f, out, out)
 	} else {
 		next.celt = celtDecoder{}
 	}

@@ -9,7 +9,7 @@ import (
 
 // FixedDecoder decodes to a fixed PCM sample rate and channel count.
 // Create it with NewDecoder. Like Decoder, it is not safe for concurrent use.
-// Conceal recovers explicitly reported losses using SILK, Hybrid or PCM concealment.
+// Conceal recovers explicitly reported losses using SILK, CELT, Hybrid or PCM concealment.
 // DecodeFEC can recover complete or supported partial SILK and Hybrid LBRR.
 type FixedDecoder struct {
 	decoder        Decoder
@@ -108,7 +108,7 @@ func (d *FixedDecoder) writePCM(dst, pcm []int16, channels int, next *Decoder) (
 // Conceal generates PCM for a lost packet of known duration (2.5 to 120 ms,
 // in 2.5 ms increments). The result counts interleaved samples, like Decode.
 // SILK and Hybrid losses in 10 ms increments advance codec prediction
-// and resampling state.
+// and resampling state. Nonperiodic CELT losses use spectral noise concealment.
 // Other losses use PCM extrapolation, fading to silence. Before Decode, output is silent.
 // On error the output and decoder history are unchanged.
 func (d *FixedDecoder) Conceal(dst []int16, duration time.Duration) (int, error) {
@@ -125,13 +125,29 @@ func (d *FixedDecoder) Conceal(dst []int16, duration time.Duration) (int, error)
 
 	// Do not resume native prediction partway through a gap after PCM
 	// concealment, or while a CELT transition is pending.
-	if (d.decoder.mode == "silk" || d.decoder.mode == "hybrid") && !d.decoder.prevRedundancy &&
-		d.plc.lost == 0 && duration%(10*time.Millisecond) == 0 {
+	mode := d.decoder.mode
+	native := mode == "celt" || ((mode == "silk" || mode == "hybrid") && duration%(10*time.Millisecond) == 0)
+	if native && !d.decoder.prevRedundancy && d.plc.lost == 0 {
+		// Randomized spectral noise is a poor replacement for periodic audio.
+		// Keep the existing PCM pitch PLC until CELT pitch PLC is implemented.
+		// Select once per gap, not from already concealed audio.
+		if mode == "celt" && d.decoder.celt.lossDuration == 0 && d.plc.pitch(d.rate, d.channels) != 0 {
+			d.plc.conceal(dst[:samples], d.rate, d.channels)
+			return samples, nil
+		}
+
 		next := d.decoder
 		var pcm [11520]int16
 		channels := next.silk.count
-		out := pcm[:int(duration/time.Millisecond)*48*channels]
-		next.concealSILK(out)
+		if mode == "celt" {
+			channels = next.celt.channels
+		}
+		out := pcm[:int(duration*48000/time.Second)*channels]
+		if mode == "celt" {
+			next.concealCELT(out)
+		} else {
+			next.concealSILK(out)
+		}
 		return d.writePCM(dst, out, channels, &next)
 	}
 

@@ -74,10 +74,15 @@ func plcPitch(src []int16, rate, channels int) int {
 	return period
 }
 
+func (p *pcmPLC) pitch(rate, channels int) int {
+	end := rate * 30 / 1000 * channels
+	return plcPitch(p.history[end-p.valid*channels:end], rate, channels)
+}
+
 func (p *pcmPLC) conceal(dst []int16, rate, channels int) {
 	history := p.history[:rate*30/1000*channels]
 	if p.lost == 0 {
-		p.period = plcPitch(history[len(history)-p.valid*channels:], rate, channels)
+		p.period = p.pitch(rate, channels)
 		p.voiced = p.period != 0
 		if p.voiced {
 			p.fade = rate * 60 / 1000

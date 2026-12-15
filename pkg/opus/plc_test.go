@@ -206,16 +206,8 @@ func TestPCMPLCRecovery(t *testing.T) {
 							}
 							samples := PacketSamples(packet) * rate / 48000 * channels
 							if i%4 == 1 {
-								// Exercise the PCM fallback even for losses that
-								// the public API can now recover with native SILK or Hybrid PLC.
-								if d.decoder.mode == "silk" || d.decoder.mode == "hybrid" {
-									d.plc.conceal(pcm[:samples], rate, channels)
-								} else {
-									duration := time.Duration(PacketSamples(packet)) * time.Second / 48000
-									if n, err := d.Conceal(pcm[:], duration); err != nil || n != samples {
-										t.Fatal(n, err)
-									}
-								}
+								// Exercise the PCM fallback independently of native PLC.
+								d.plc.conceal(pcm[:samples], rate, channels)
 								before, output := *d, pcm
 								if _, err := d.Decode(pcm[:], packet[:1]); err == nil || *d != before || pcm != output {
 									t.Fatal("failed decode consumed PLC history")

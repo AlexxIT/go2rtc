@@ -2,11 +2,10 @@ package opus
 
 // See celt_energy_tables.go for the libopus copyright and license notice.
 
-// concealHighBand synthesizes the missing CELT layer of a Hybrid frame.
-// Use decaying spectral noise and advance the MDCT overlap, de-emphasis
-// and energy prediction history, whether SILK was concealed or recovered
-// from LBRR. This is not the pitch-based PLC path for CELT-only packets.
-func (s *celtDecoder) concealHighBand(f celtFrame, low []int16) {
+// concealNoise advances CELT synthesis with decaying spectral noise. For
+// Hybrid frames, low contains the recovered SILK layer; for CELT-only frames
+// it is nil. Pitch-based CELT concealment is not implemented yet.
+func (s *celtDecoder) concealNoise(f celtFrame, dst, low []int16) {
 	decay := int32(1536)
 	if s.lossDuration != 0 {
 		decay = 512
@@ -29,7 +28,30 @@ func (s *celtDecoder) concealHighBand(f celtFrame, low []int16) {
 
 	var pcm [2][960]float32
 	s.mdct.synthesize(f, celtHeader{}, &spectrum, &s.energy, &pcm)
-	s.filter.processMix(f, celtHeader{}, &pcm, low, low)
+	if low != nil {
+		s.filter.processMix(f, celtHeader{}, &pcm, dst, low)
+	} else {
+		// Noise PLC advances synthesis history without changing pitch filter
+		// parameters or applying the comb filter to randomized excitation.
+		s.filter.processNoise(f, &pcm, dst)
+	}
+}
+
+// concealCELT splits a gap into the largest supported CELT frames that fit.
+// This also handles non-power-of-two durations such as 7.5 or 15 ms.
+func (d *Decoder) concealCELT(dst []int16) {
+	s := &d.celt
+	f := celtFrame{start: 0, end: s.end, channels: s.channels}
+	for len(dst) != 0 {
+		f.lm = 3
+		for f.samples()*f.channels > len(dst) {
+			f.lm--
+		}
+		n := f.samples() * f.channels
+		s.concealNoise(f, dst[:n], nil)
+		dst = dst[n:]
+	}
+	d.finalRange = 0
 }
 
 // recoverEnergy limits the inter prediction after a lost CELT layer.

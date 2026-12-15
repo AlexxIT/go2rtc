@@ -66,18 +66,7 @@ func (s *celtPostfilterState) processMix(f celtFrame, h celtHeader, pcm *[2][960
 		if f.lm != 0 {
 			celtCombFilter(work[:], celtPitchHistory+120, celtPitchHistory+n, s.current, next)
 		}
-		copy(s.history[c][:], work[n:n+celtPitchHistory])
-
-		m := s.memory[c]
-		for i, v := range work[celtPitchHistory : celtPitchHistory+n] {
-			v += m
-			m = .85 * v
-			if low != nil {
-				v += float32(low[i*f.channels+c])
-			}
-			dst[i*f.channels+c] = int16(max(-32768, min(32767, math.RoundToEven(float64(v)))))
-		}
-		s.memory[c] = m
+		s.writeChannel(work[:n+celtPitchHistory], c, f.channels, dst, low)
 	}
 
 	// The current parameters take effect one short block later. For a
@@ -86,4 +75,30 @@ func (s *celtPostfilterState) processMix(f celtFrame, h celtHeader, pcm *[2][960
 	if f.lm != 0 {
 		s.old = next
 	}
+}
+
+// Noise concealment does not apply or update the pitch postfilter. It still
+// advances the history used by the next decoded frame and the de-emphasis.
+func (s *celtPostfilterState) processNoise(f celtFrame, pcm *[2][960]float32, dst []int16) {
+	n := f.samples()
+	var work [celtPitchHistory + 960]float32
+	for c := 0; c < f.channels; c++ {
+		copy(work[:celtPitchHistory], s.history[c][:])
+		copy(work[celtPitchHistory:], pcm[c][:n])
+		s.writeChannel(work[:n+celtPitchHistory], c, f.channels, dst, nil)
+	}
+}
+
+func (s *celtPostfilterState) writeChannel(work []float32, c, channels int, dst, low []int16) {
+	copy(s.history[c][:], work[len(work)-celtPitchHistory:])
+	m := s.memory[c]
+	for i, v := range work[celtPitchHistory:] {
+		v += m
+		m = .85 * v
+		if low != nil {
+			v += float32(low[i*channels+c])
+		}
+		dst[i*channels+c] = int16(max(-32768, min(32767, math.RoundToEven(float64(v)))))
+	}
+	s.memory[c] = m
 }
