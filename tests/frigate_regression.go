@@ -124,8 +124,8 @@ type frigateMSECase struct {
 const frigateMSEHEVC = "hvc1.1.6.L153.B0"
 
 func frigateMSEScenarios(root, binary string) []testCase {
-	// FLAC is negotiated from G.711/PCM by the MP4 consumer; it is not a
-	// native FLAC passthrough source. The offered list is the browser's list.
+	// The MP4 consumer can encode G.711/PCM to FLAC or AAC depending on
+	// the browser's offered codecs. Native Opus to AAC is not supported.
 	const avc = "avc1.640029"
 	const aac = "mp4a.40.2"
 	cases := []frigateMSECase{
@@ -136,7 +136,8 @@ func frigateMSEScenarios(root, binary string) []testCase {
 		{"pcmu", "#video=copy#audio=pcmu", avc + ",flac", "h264", "flac", "flac", 8000},
 		{"hevc-aac", "#video=h265#audio=copy", frigateMSEHEVC + "," + aac, "hevc", "aac", aac, 48000},
 		{"hevc-flac", "#video=h265#audio=pcma", frigateMSEHEVC + ",flac", "hevc", "flac", "flac", 8000},
-		{"unsupported-audio", "#video=copy#audio=pcma", avc + "," + aac, "h264", "", "", 0},
+		{"pcma-aac", "#video=copy#audio=pcma", avc + "," + aac, "h264", "aac", aac, 8000},
+		{"unsupported-audio", "#video=copy#audio=opus", avc + "," + aac, "h264", "", "", 0},
 	}
 	var scenarios []testCase
 	for _, tc := range cases {

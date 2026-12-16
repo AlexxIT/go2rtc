@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
@@ -19,7 +20,7 @@ func TestConsumerFLAC(t *testing.T) {
 		{"HTTP FLAC", ParseQuery(map[string][]string{"mp4": {"flac"}}), core.CodecFLAC, true},
 		{"explicit FLAC", ParseQuery(map[string][]string{"audio": {"flac"}}), core.CodecFLAC, true},
 		{"legacy PCM filter", ParseQuery(map[string][]string{"audio": {"pcml"}}), core.CodecPCML, false},
-		{"legacy MP4", ParseQuery(map[string][]string{"mp4": {""}}), "", false},
+		{"Opus only", ParseCodecs(MimeOpus, true), "", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := NewConsumer(tt.medias)
@@ -92,5 +93,90 @@ func TestConsumerG722(t *testing.T) {
 	}
 	if _, err := c.muxer.GetInit(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConsumerAAC(t *testing.T) {
+	for _, want := range []string{core.CodecFLAC, core.CodecAAC} {
+		t.Run(want, func(t *testing.T) {
+			dst := &core.Media{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{{Name: core.CodecFLAC}}}
+			if want == core.CodecAAC {
+				dst.Codecs = append(dst.Codecs, &core.Codec{Name: core.CodecAAC})
+			}
+			c := NewConsumer([]*core.Media{dst})
+			defer c.Stop()
+			codec := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 48000, 2, false))
+			src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}}
+			a, b := transcode.MatchMedia(src, dst)
+			if a != codec || b == nil || b.Name != want {
+				t.Fatalf("unexpected match: %v -> %v", a, b)
+			}
+			if err := c.AddTrack(dst, b, core.NewReceiver(src, a)); err != nil {
+				t.Fatal(err)
+			}
+			defer c.Senders[0].Wait()
+			defer c.Senders[0].Close()
+			out := c.Senders[0].Codec
+			if out.Name != want || out.ClockRate != 48000 || out.Channels != 2 || out.IsRTP() ||
+				c.muxer.codecs[0] != out || codec.Name != core.CodecAAC {
+				t.Fatalf("unexpected output codec %v", out)
+			}
+			if _, err := c.muxer.GetInit(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestConsumerAACEncode(t *testing.T) {
+	rtpCodec := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 48000, 2, false))
+	rtpCodec.PayloadType = 97
+	rtpMedia := &core.Media{
+		Kind:           core.KindAudio,
+		Direction:      core.DirectionSendonly,
+		Codecs:         []*core.Codec{rtpCodec},
+		AllowTranscode: true,
+	}
+
+	for _, medias := range [][]*core.Media{
+		nil,
+		ParseCodecs(MimeAAC, true),
+		ParseQuery(map[string][]string{"mp4": {""}}),
+		{rtpMedia},
+	} {
+		c := NewConsumer(medias)
+		defer c.Stop()
+		codec := &core.Codec{Name: core.CodecPCML, ClockRate: 48000, Channels: 2, PayloadType: core.PayloadTypeRAW}
+		src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}}
+		var dst *core.Media
+		for _, media := range c.Medias {
+			if media.Kind == core.KindAudio {
+				dst = media
+				break
+			}
+		}
+		if dst == nil || !dst.AllowTranscode {
+			t.Fatal("missing AAC encoding capability")
+		}
+		a, b := transcode.MatchMedia(src, dst)
+		if a != codec || b == nil || b.Name != core.CodecAAC {
+			t.Fatalf("unexpected AAC match: %v -> %v", a, b)
+		}
+		if err := c.AddTrack(dst, b, core.NewReceiver(src, a)); err != nil {
+			t.Fatal(err)
+		}
+		defer c.Senders[0].Wait()
+		defer c.Senders[0].Close()
+		out := c.Senders[0].Codec
+		if out.Name != core.CodecAAC || out.ClockRate != 48000 || out.Channels != 2 || out.IsRTP() ||
+			c.muxer.codecs[0] != out || aac.LCConfig(out) == nil || codec.Name != core.CodecPCML || MimeCodecs(c.Codecs()) != MimeAAC {
+			t.Fatalf("unexpected output codec: %v", out)
+		}
+		if init, err := c.muxer.GetInit(); err != nil || !bytes.Contains(init, []byte("esds")) {
+			t.Fatalf("missing AAC sample entry: %v", err)
+		}
+	}
+	if rtpCodec.PayloadType != 97 {
+		t.Fatal("negotiated AAC codec modified")
 	}
 }

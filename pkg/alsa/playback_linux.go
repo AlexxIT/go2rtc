@@ -5,7 +5,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/alsa/device"
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -56,7 +56,7 @@ func (p *Playback) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 		}
 	}
 
-	if sender.Handler = pcm.TranscodeHandler(dst, src, sender.Handler); sender.Handler == nil {
+	if sender.Handler = transcode.Handler(dst, src, sender.Handler); sender.Handler == nil {
 		return fmt.Errorf("alsa: can't convert %s to %s", src, dst)
 	}
 

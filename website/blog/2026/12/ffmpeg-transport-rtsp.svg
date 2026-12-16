@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="305" viewBox="0 0 900 305" role="img" aria-labelledby="title description">
+  <title id="title">FFmpeg transport via RTSP</title>
+  <desc id="description">go2rtc controls FFmpeg via exec and exchanges media via RTSP. Either process can connect to the camera.</desc>
+  <defs>
+    <marker id="arrow0" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#235b3d"/>
+    </marker>
+    <marker id="arrow1" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#44697c"/>
+    </marker>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#667b72"/>
+    </marker>
+    <style>
+      text { fill: #21352b; font-family: 'Segoe UI', Arial, sans-serif; text-anchor: middle; font-weight: 600; }
+      .node { fill: #edf7f0; stroke: #6bab80; stroke-width: 1.5; }
+      .main { fill: #235b3d; stroke: #235b3d; }
+      .white { fill: #fff; }
+      .edge { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+      .media { stroke: #235b3d; marker-end: url(#arrow0); }
+      .network { stroke: #44697c; marker-end: url(#arrow1); }
+      .control { stroke: #667b72; stroke-dasharray: 6; }
+      .label { font-size: 18px; font-weight: 400; }
+      .name { font-size: 24px; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="898" height="303" rx="16" fill="#fbfdfc" stroke="#dce8df" stroke-width="2"/>
+  <path class="edge control" d="M202 52H698"/>
+  <path class="edge network" d="M698 99H202"/>
+  <path class="edge network" d="M202 146H698"/>
+  <path class="edge network" d="M115 166V236Q115 252 131 252H362"/>
+  <path class="edge network" d="M785 166V236Q785 252 769 252H538"/>
+  <rect class="node main" x="28" y="22" width="174" height="144" rx="10"/>
+  <rect class="node" x="698" y="22" width="174" height="144" rx="10"/>
+  <rect class="node" x="362" y="221" width="176" height="62" rx="10"/>
+  <text class="name white" x="115" y="103">go2rtc</text>
+  <text class="name" x="785" y="103">FFmpeg</text>
+  <text class="name" x="450" y="261">Camera</text>
+  <text class="label" x="450" y="41">Process control via exec</text>
+  <text class="label" x="450" y="88">RTSP input</text>
+  <text class="label" x="450" y="135">RTSP output</text>
+  <text x="255" y="128" font-size="16" style="font-weight:400">TCP 8554</text>
+  <text x="450" y="204" font-size="18">Alternative camera connections</text>
+  <text class="label" x="245" y="241">RTSP</text>
+  <text class="label" x="655" y="241">RTSP</text>
+</svg>

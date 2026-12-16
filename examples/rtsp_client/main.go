@@ -35,5 +35,5 @@ func main() {
 		log.Panic(err)
 	}
 
-	shell.RunUntilSignal()
+	shell.WaitForSignal()
 }

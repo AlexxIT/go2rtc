@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/pion/sdp/v3"
@@ -129,19 +130,40 @@ func TestUnmarshalCodecMalformedRtpmap(t *testing.T) {
 }
 
 func TestG722Codec(t *testing.T) {
-	codec := ParseCodecString("g722")
-	if want := (Codec{Name: CodecG722, ClockRate: 8000}); codec == nil || *codec != want {
-		t.Fatalf("ParseCodecString(g722) = %#v, want %#v", codec, want)
+	for _, name := range []string{"g722", "adpcm_g722"} {
+		codec := ParseCodecString(name)
+		if want := (Codec{Name: CodecG722, ClockRate: 8000}); codec == nil || *codec != want {
+			t.Fatalf("ParseCodecString(%s) = %#v, want %#v", name, codec, want)
+		}
 	}
+
+	codec := ParseCodecString("g722")
 	if got := codec.SampleRate(); got != 16000 {
 		t.Fatalf("SampleRate() = %d, want 16000", got)
 	}
+}
 
-	b, err := codec.MarshalJSON()
-	if err != nil {
-		t.Fatal(err)
+func TestCodecMarshalJSON(t *testing.T) {
+	// The callback is a startup option, not a setting to change concurrently.
+	prev := CodecJSON
+	t.Cleanup(func() { CodecJSON = prev })
+
+	c := &Codec{Name: CodecG722, ClockRate: 8000}
+	b, err := json.Marshal(c)
+	if want := `"G722/8000"`; err != nil || string(b) != want {
+		t.Fatalf("default JSON = %s, error = %v, want %s", b, err, want)
 	}
-	if want := `{"codec_name":"g722","codec_type":"audio","sample_rate":16000}`; string(b) != want {
-		t.Fatalf("MarshalJSON() = %s, want %s", b, want)
+
+	CodecJSON = func(c *Codec) ([]byte, error) {
+		return json.Marshal(c.Name)
+	}
+	b, err = json.Marshal(c)
+	if err != nil || string(b) != `"G722"` {
+		t.Fatalf("custom JSON = %s, error = %v", b, err)
+	}
+
+	b, err = json.Marshal((*Codec)(nil))
+	if err != nil || string(b) != "null" {
+		t.Fatalf("nil codec JSON = %s, error = %v", b, err)
 	}
 }

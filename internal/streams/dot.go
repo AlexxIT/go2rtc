@@ -67,7 +67,11 @@ type node struct {
 	//Drops   uint32         `json:"drops"`
 }
 
-var codecKeys = []string{"codec_name", "sample_rate", "channels", "profile", "level"}
+var codecKeys = []string{
+	"codec_name", "profile", "level",
+	"width", "height", "pix_fmt",
+	"sample_rate", "channels",
+}
 
 func (n *node) name() string {
 	if name, ok := n.Codec["codec_name"].(string); ok {

@@ -9,6 +9,8 @@ func scenarios(root, binary string) []testCase {
 	var cases []testCase
 	add := func(name string, fn func(*scenario)) { cases = append(cases, testCase{name: name, run: fn}) }
 	add("MediaValidators", func(t *scenario) { mediaValidators(t, root) })
+	add("AACDecoderReference", func(t *scenario) { aacDecoderReference(t, root) })
+	add("AACEncoderReference", func(t *scenario) { aacEncoderReference(t, root) })
 	av := mediaSpec{video: "h264", audio: "aac", width: 160, height: 120, rate: 48000}
 	tests := []struct {
 		name  string
@@ -34,6 +36,8 @@ func scenarios(root, binary string) []testCase {
 		{"AACPipe", func(s *server) []string { return s.httpInput("stream.aac", "aac") }, mediaSpec{audio: "aac", rate: 16000}},
 		{"WAVPipe", func(s *server) []string { return s.rtspInput("pcma") }, mediaSpec{audio: "pcm_alaw", rate: 8000}},
 		{"PCMToFLAC", func(s *server) []string { return s.httpInput("stream.mp4", "pcma", "mp4", "flac") }, mediaSpec{audio: "flac", rate: 8000}},
+		{"PCMToAAC", func(s *server) []string { return s.httpInput("stream.mp4", "pcma", "audio", "aac") }, mediaSpec{audio: "aac", rate: 8000}},
+		{"AACToFLAC", func(s *server) []string { return s.httpInput("stream.mp4", "aac", "audio", "flac") }, mediaSpec{audio: "flac", rate: 16000}},
 		{"RTMPPull", func(s *server) []string { return []string{"-i", s.rtmp + "/base/live"} }, av},
 		{"ExecFallback", func(s *server) []string { return s.rtspInput("fallback") }, av},
 	}
@@ -46,6 +50,17 @@ func scenarios(root, binary string) []testCase {
 		// Allow a full GOP plus 2.5 seconds of media if the first keyframe is missed.
 		s.check(t, "capture", s.rtspInput("resized"), mediaSpec{"h264", "aac", 80, 60, 48000}, 7.5)
 	})
+	for _, input := range []string{"nut", "rtsp"} {
+		for _, output := range []string{"nut", "rtsp"} {
+			add("FFmpeg"+strings.ToUpper(input)+"To"+strings.ToUpper(output), func(t *scenario) {
+				s := newConfiguredServer(t, root, binary, serverOptions{configure: func(_ *server, c map[string]any) {
+					streamsConfig(c)["converted"] = "ffmpeg:base#video=copy#audio=pcmu#input=" + input + "#output=" + output
+				}})
+				s.check(t, "capture", s.rtspInput("converted"), mediaSpec{"h264", "pcm_mulaw", 160, 120, 8000}, 2.5)
+			})
+		}
+	}
+
 	add("Snapshot", func(t *scenario) { s := newServer(t, root, binary); s.snapshot(t) })
 	add("ExecBackchannel", func(t *scenario) { s := newServer(t, root, binary); s.backchannel(t) })
 	for _, name := range []string{"rtsp_push", "rtmp_push", "http_push"} {
@@ -106,6 +121,7 @@ func scenarios(root, binary string) []testCase {
 	cases = append(cases, webRTCConfigScenarios(root, binary)...)
 	cases = append(cases, webRTCMediaScenarios(root, binary)...)
 	cases = append(cases, webRTCLiveScenarios(root, binary)...)
+	cases = append(cases, outputScenarios(root, binary)...)
 	return append(append(cases, additionalScenarios(root, binary)...), execScenarios(root, binary)...)
 }
 

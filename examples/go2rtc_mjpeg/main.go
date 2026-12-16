@@ -22,5 +22,5 @@ func main() {
 	mjpeg.Init()
 	v4l2.Init()
 
-	shell.RunUntilSignal()
+	shell.WaitForSignal()
 }

@@ -138,20 +138,20 @@ func audioStreamCodec(s Stream) *core.Codec {
 }
 
 // validAACConfig checks the initial AudioSpecificConfig fields against
-// the stream header. Only AAC-LC with standard sampling rates and matching
-// channel configuration is accepted by this reader.
+// the stream header. AAC-LC and AAC-ELD use the same NUT codec tag.
 func validAACConfig(s Stream) bool {
-	// Audio object type occupies the first five bits; 2 means AAC-LC.
-	if len(s.Extra) < 2 || s.Extra[0]>>3 != 2 {
+	if len(s.Extra) < 2 {
 		return false
 	}
 
-	rates := [...]uint32{96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350}
-	// The four-bit sampling frequency index spans the first two bytes.
-	// Index 15 (explicit frequency) is not supported.
-	idx := (s.Extra[0]&7)<<1 | s.Extra[1]>>7
+	// AAC-ELD uses an escaped audio object type and a longer configuration.
+	if s.Extra[0]>>3 == aac.TypeESCAPE && len(s.Extra) < 4 {
+		return false
+	}
 
-	return idx < uint8(len(rates)) && rates[idx] == s.SampleRate && (s.Extra[1]>>3)&15 == s.Channels
+	objType, idx, channels, rate := aac.DecodeConfig(s.Extra)
+	return (objType == aac.TypeAACLC || objType == aac.TypeAACELD) &&
+		idx < 13 && rate == s.SampleRate && channels == s.Channels
 }
 
 // rawSize calculates the exact payload size of a supported planar 8-bit

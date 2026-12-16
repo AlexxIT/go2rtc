@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
@@ -262,5 +263,26 @@ func TestBackchannelWriterTranscode(t *testing.T) {
 		if len(packet.Payload) != 640 || packet.Timestamp != 0 {
 			t.Fatal("input packet was modified")
 		}
+	}
+}
+
+func TestBackchannelAACFormat(t *testing.T) {
+	dst := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 24000, 1, false))
+	dst.PayloadType = 97
+	dst.Channels = 0
+	mono := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 24000, 1, false))
+	stereo := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 24000, 2, false))
+	eld := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACELD, 24000, 1, false))
+
+	if backchannelNeedsTranscode(dst, mono) {
+		t.Fatal("compatible AAC must be copied")
+	}
+
+	c := &Conn{}
+	if !backchannelNeedsTranscode(dst, stereo) || c.backchannelWriter(dst, stereo, 2) == nil {
+		t.Fatal("AAC stereo to mono conversion missing")
+	}
+	if !backchannelNeedsTranscode(dst, eld) || c.backchannelWriter(dst, eld, 2) != nil {
+		t.Fatal("incompatible AAC profile accepted")
 	}
 }

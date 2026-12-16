@@ -1,13 +1,14 @@
 package ffmpeg
 
 import (
+	"errors"
 	"maps"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/ffmpeg"
 )
@@ -215,9 +216,7 @@ func TestParseArgsAudio(t *testing.T) {
 }
 
 func TestParseArgsStreamName(t *testing.T) {
-	oldPort := rtsp.Port
-	t.Cleanup(func() { rtsp.Port = oldPort })
-	rtsp.Port = "8554"
+	mockRTSPLocation(t)
 
 	// Home Assistant Nest creates names like "nest_enterprises%2Fproject%2Fdevices%2Fcamera"
 	for _, name := range []string{"test%2Fcamera", "test/camera"} {
@@ -226,7 +225,7 @@ func TestParseArgsStreamName(t *testing.T) {
 		}
 		t.Cleanup(func() { streams.Delete(name) })
 
-		args := parseArgs(name + "#audio=opus")
+		args := parseArgs(name + "#audio=opus#input=rtsp")
 		i := strings.Index(args.Input, "rtsp://")
 		if i <= 0 {
 			t.Fatalf("RTSP input not found: %s", args.Input)
@@ -235,6 +234,12 @@ func TestParseArgsStreamName(t *testing.T) {
 		u, err := url.Parse(strings.Fields(args.Input[i:])[0])
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got, want := u.Host, "127.0.0.1:18554"; got != want {
+			t.Fatalf("host = %q, want %q", got, want)
+		}
+		if got, want := u.Query().Get("source"), "ffmpeg:"+name+"#audio=opus#input=rtsp"; got != want {
+			t.Fatalf("source = %q, want %q", got, want)
 		}
 		if got, want := u.Path, "/"+name; got != want {
 			t.Fatalf("path = %q, want %q", got, want)
@@ -505,6 +510,7 @@ func TestParseArgsOutput(t *testing.T) {
 	}{
 		{"default", "", "-f nut -write_index 0 -"},
 		{"empty", "#output=", "-f nut -write_index 0 -"},
+		{"NUT", "#output=nut", "-f nut -write_index 0 -"},
 		{"RTSP", "#output=rtsp", "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}"},
 		{"MJPEG", "#video=mjpeg#output=mjpeg", "-f mjpeg -"},
 		{"RAW", "#video=raw/yuv420p#output=raw", "-f yuv4mpegpipe -"},
@@ -532,4 +538,213 @@ func TestParseArgsOutput(t *testing.T) {
 	if got, want := parseArgs("/media/bbb.mp4#video=mjpeg#output=mjpeg").Output, "-f mjpeg -"; got != want {
 		t.Fatalf("output = %q, want %q", got, want)
 	}
+}
+
+func TestParseArgsNUT(t *testing.T) {
+	mockFFmpegVersion(t)
+	mockRTSPLocation(t)
+
+	const name = "test-nut-pipe-camera"
+	stream, err := streams.New(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete(name) })
+
+	original := defaults
+	defaults = maps.Clone(defaults)
+	t.Cleanup(func() { defaults = original })
+	defaults["input/custom"] = "-i {input}"
+	defaults["output/custom"] = "-f rtsp {output}"
+
+	for _, tt := range []struct {
+		params string
+		pipe   bool
+	}{
+		{"", true},
+		{"#audio=opus", true},
+		{"#video=h264", true},
+		{"#video=h264#hardware=cuda", true},
+		{"#async", true},
+		{"#audio=auto", true},
+		{"#input=nut", true},
+		{"#input=rtsp", false},
+		{"#input=rtsp/udp", false},
+		{"#input=custom", false},
+		{"#input=-i {input}", false},
+		{"#input=rtsp#query=video", false},
+		{"#output=rtsp", true},
+		{"#output=custom", true},
+		{"#output=mjpeg", true},
+		{"#input=nut#output=nut", true},
+		{"#input=rtsp#output=nut", false},
+		{"#input=rtsp#output=rtsp", false},
+		{"#input=nut#output=rtsp", true},
+	} {
+		t.Run(tt.params, func(t *testing.T) {
+			source := name + tt.params
+			args := parseArgs(source)
+			if got := strings.Contains(args.Input, "-f nut -i pipe:0"); got != tt.pipe {
+				t.Fatalf("input = %q, want NUT pipe = %v", args.Input, tt.pipe)
+			}
+			if !tt.pipe && !strings.Contains(args.Input, "rtsp://") {
+				t.Fatalf("RTSP input not found: %s", args.Input)
+			}
+			if got := args.stream == stream; got != tt.pipe {
+				t.Fatalf("local pipe = %v, want %v", got, tt.pipe)
+			}
+		})
+	}
+
+	for _, params := range []string{"#query=video", "#input=nut#query=video"} {
+		if prod, err := newProducer("ffmpeg:" + name + params); prod != nil || err == nil {
+			t.Fatalf("%s: producer = %v, error = %v", params, prod, err)
+		}
+	}
+
+	defaults["output"] = "-f rtsp {output}"
+	if args := parseArgs(name); args.stream != stream || args.Output != defaults["output"] {
+		t.Fatal("configured RTSP output must not change NUT input")
+	}
+	if args := parseArgs(name + "#output=nut"); args.Output != defaults["output/nut"] {
+		t.Fatal("explicit NUT output must override configured RTSP output")
+	}
+
+	defaults["input"] = "-f nut -probesize 32 -i {input}"
+	defaults["nut"] = defaults["input"]
+	for _, params := range []string{"", "#input=nut"} {
+		if args := parseArgs(name + params); args.Input != "-f nut -probesize 32 -i pipe:0" {
+			t.Fatalf("NUT input template: %s", args.Input)
+		}
+	}
+}
+
+func TestProducerAutoInput(t *testing.T) {
+	mockFFmpegVersion(t)
+	mockRTSPLocation(t)
+
+	const name = "test-nut-auto-camera"
+	stream, err := streams.New(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete(name) })
+
+	for _, input := range []string{"", "nut", "rtsp"} {
+		source := "ffmpeg:" + name + "#audio=auto"
+		if input != "" {
+			source += "#input=" + input
+		}
+
+		prod, err := newProducer(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, ok := prod.(*Producer)
+		if !ok {
+			t.Fatalf("producer = %T, want auto producer", prod)
+		}
+
+		media := p.Medias[0]
+		if _, err = p.GetTrack(media, media.Codecs[0]); err != nil {
+			t.Fatal(err)
+		}
+
+		if got, want := parseArgs(p.newURL()[7:]).stream == stream, input != "rtsp"; got != want {
+			t.Fatalf("%s: NUT input = %v, want %v", p.newURL(), got, want)
+		}
+	}
+}
+
+func TestLoopSources(t *testing.T) {
+	streams.HandleFunc("ffmpeg", newProducer)
+
+	for _, tt := range []struct {
+		name    string
+		sources []string
+	}{
+		{"loop-base", nil},
+		{"loop-middle", []string{"ffmpeg:loop-base#audio=pcma"}},
+		{"loop-end", []string{"ffmpeg:loop-middle#audio=pcmu"}},
+		{"loop-a", []string{"ffmpeg:loop-b"}},
+		{"loop-b", []string{
+			"ffmpeg:loop-c",
+			"ffmpeg:loop-middle",
+			"ffmpeg:loop-b",
+			"ffmpeg:loop-alias",
+			"ffmpeg:rtsp://camera/stream",
+		}},
+		{"loop-c", []string{"ffmpeg:loop-a"}},
+	} {
+		if _, err := streams.New(tt.name, tt.sources...); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { streams.Delete(tt.name) })
+	}
+	if _, err := streams.Patch("loop-alias", "loop-b"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete("loop-alias") })
+
+	if got := loopSources(streams.Get("loop-end")); len(got) != 0 {
+		t.Fatalf("acyclic chain excluded: %v", got)
+	}
+	want := []string{"ffmpeg:loop-c", "ffmpeg:loop-b", "ffmpeg:loop-alias"}
+	if got := loopSources(streams.Get("loop-b")); !slices.Equal(got, want) {
+		t.Fatalf("loop sources = %v, want %v", got, want)
+	}
+}
+
+func TestParseArgsRTSPUnavailable(t *testing.T) {
+	mockFFmpegVersion(t)
+
+	const name = "test-rtsp-unavailable"
+	if _, err := streams.New(name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete(name) })
+
+	// Without a local RTSP server, pipe and remote URL inputs still work.
+	if parseArgs(name) == nil || parseArgs("rtsp://example.com/stream") == nil {
+		t.Fatal("unexpected input error")
+	}
+
+	source := name + "#input=rtsp"
+	if _, err := newProducer("ffmpeg:" + source); err == nil {
+		t.Fatal("expected an error without a local RTSP server")
+	}
+
+	streams.RedirectFunc("rtsp", func(string) (string, error) {
+		return "", errors.New("test redirect error")
+	})
+	t.Cleanup(resetRTSPLocation)
+
+	if _, err := newProducer("ffmpeg:" + source); err == nil {
+		t.Fatal("expected a redirect error")
+	}
+}
+
+func mockRTSPLocation(t *testing.T) {
+	t.Helper()
+
+	streams.RedirectFunc("rtsp", func(source string) (string, error) {
+		if strings.HasPrefix(source, "rtsp://") {
+			return "", nil
+		}
+		return "rtsp://127.0.0.1:18554/" + url.PathEscape(source[5:]), nil
+	})
+	t.Cleanup(resetRTSPLocation)
+}
+
+func resetRTSPLocation() {
+	streams.RedirectFunc("rtsp", func(string) (string, error) { return "", nil })
+}
+
+// These tests exercise source selection without requiring an FFmpeg binary.
+func mockFFmpegVersion(t *testing.T) {
+	t.Helper()
+
+	oldFF, oldErr := verFF, verErr
+	verFF, verErr = "test", nil
+	t.Cleanup(func() { verFF, verErr = oldFF, oldErr })
 }

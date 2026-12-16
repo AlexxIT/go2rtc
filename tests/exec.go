@@ -23,6 +23,7 @@ func execScenarios(root, binary string) []testCase {
 		{"ExecBackchannelWAVPCMA", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 6, 8000, "") }},
 		{"ExecBackchannelWAVPCMU", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 7, 8000, "") }},
 		{"ExecBackchannelWAV22050", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 1, 22050, "s16le/22050") }},
+		{"ExecBackchannelWAVAutoRate", func(t *scenario) { execBackchannelBytes(t, root, binary, true, 1, 22050, "s16le") }},
 		{"ExecBackchannelPCMPCMA", func(t *scenario) { execBackchannelBytes(t, root, binary, false, 6, 8000, "alaw/8000") }},
 		{"ExecBackchannelPCMPCMU", func(t *scenario) { execBackchannelBytes(t, root, binary, false, 7, 8000, "mulaw/8000") }},
 		{"ExecBackchannelStop", func(t *scenario) { execBackchannelStop(t, root, binary) }},
@@ -176,6 +177,7 @@ func execBackchannelBytes(t *scenario, root, binary string, wav bool, tag uint16
 	want := payload
 	query := "backchannel=1#timeout=2"
 	if wav {
+		query += "#format=wav"
 		want = append(fixtureAudioHeader(0xffffffff, tag, rate), payload...)
 	} else {
 		query += "#format=pcm"
@@ -198,7 +200,7 @@ func execBackchannelBytes(t *scenario, root, binary string, wav bool, tag uint16
 }
 func execBackchannelFFmpegWAV(t *scenario, root, binary string) {
 	s := newConfiguredServer(t, root, binary, serverOptions{configure: func(_ *server, c map[string]any) {
-		streamsConfig(c)["speaker_wav"] = "exec:ffmpeg -hide_banner -loglevel error -f wav -probesize 32 -analyzeduration 1 -i pipe:0 -t 0.2 -c:a pcm_s16le -f s16le -y decoded.pcm#backchannel=1#timeout=2"
+		streamsConfig(c)["speaker_wav"] = "exec:ffmpeg -hide_banner -loglevel error -f wav -probesize 32 -analyzeduration 1 -i pipe:0 -t 0.2 -c:a pcm_s16le -f s16le -y decoded.pcm#backchannel=1#format=wav#timeout=2"
 	}})
 	payload := bytes.Repeat(fixtureBlock(), 512)
 	h := waveSource(t, payload, 10*time.Millisecond)
@@ -321,7 +323,7 @@ func execSourceValidation(t *scenario, root, binary string) {
 	tests := []struct{ name, query, want string }{
 		{"bad_format", "format=bad", "unsupported backchannel format"},
 		{"bad_wav_codec", "format=wav#audio=opus/48000", "unsupported audio format"},
-		{"missing_wav_rate", "format=wav#audio=s16le", "unsupported audio format"},
+		{"bad_wav_rate", "format=wav#audio=s16le/-1", "unsupported audio format"},
 		{"bad_pcm_codec", "format=pcm#audio=bad", "unsupported audio format"},
 	}
 	s := newConfiguredServer(t, root, binary, serverOptions{configure: func(s *server, c map[string]any) {

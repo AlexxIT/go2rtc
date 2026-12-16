@@ -61,7 +61,7 @@ func (m *Media) MatchMedia(remote *Media) (codec, remoteCodec *Codec) {
 
 	for _, codec = range m.Codecs {
 		for _, remoteCodec = range remote.Codecs {
-			if codec.Match(remoteCodec) {
+			if m.matchCodec(codec, remoteCodec) {
 				return
 			}
 		}
@@ -72,11 +72,19 @@ func (m *Media) MatchMedia(remote *Media) (codec, remoteCodec *Codec) {
 
 func (m *Media) MatchCodec(remote *Codec) *Codec {
 	for _, codec := range m.Codecs {
-		if codec.Match(remote) {
+		if m.matchCodec(codec, remote) {
 			return codec
 		}
 	}
 	return nil
+}
+
+// An audio destination with an unspecified rate accepts the input format.
+// Preserve the original match for concrete formats and capability probes.
+func (m *Media) matchCodec(codec, remote *Codec) bool {
+	return codec.Match(remote) ||
+		m.Kind == KindAudio && m.Direction == DirectionSendonly &&
+			codec.ClockRate == 0 && remote.Match(codec)
 }
 
 func (m *Media) MatchAll() bool {

@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="570" viewBox="0 0 1200 570"
+     role="img" aria-labelledby="title description">
+  <title id="title">go2rtc v1.11.0 development workflow</title>
+  <desc id="description">Work on PCM led to audio transcoding, G.722 and AAC-LC. The exec rewrite led to NUT, CLI output, xnet and integration tests. Other changes involved Pinggy, Docker, the website and media format detection.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="10" markerHeight="10"
+            markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#667b72"/>
+    </marker>
+    <style>
+      .edge { fill: none; stroke: #667b72; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+      .directed { marker-end: url(#arrow); }
+      .node { fill: #edf7f0; stroke: #6bab80; stroke-width: 1.5; }
+      .label { fill: #21352b; font: 600 18px 'Segoe UI', Arial, sans-serif; text-anchor: middle; }
+      .version { font-weight: 700; font-size: 18px; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="568" rx="16" fill="#fbfdfc" stroke="#dce8df" stroke-width="2"/>
+
+  <g class="edge">
+    <!-- Branches from v1.10.0 -->
+    <path d="M156 139V510"/>
+    <path class="directed" d="M156 139q0-12 12-12h17"/>
+    <path class="directed" d="M156 206h29"/>
+    <path class="directed" d="M128 285h57"/>
+    <path class="directed" d="M156 364h29"/>
+    <path class="directed" d="M156 443h29"/>
+    <path class="directed" d="M156 510q0 12 12 12h17"/>
+
+    <!-- Audio transcoding -->
+    <path class="directed" d="M297 127h58"/>
+    <path class="directed" d="M487 127h58"/>
+    <path class="directed" d="M691 127h9q16 0 16-16V64q0-16 16-16h18"/>
+
+    <!-- External processes and transport -->
+    <path class="directed" d="M297 206h58"/>
+    <path class="directed" d="M487 206h58"/>
+    <path class="directed" d="M487 206h11q18 0 18 18v43q0 18 18 18h11"/>
+    <path class="directed" d="M691 206h12q16 0 16-16v-47q0-16 16-16h15"/>
+    <path class="directed" d="M691 206h59"/>
+    <path d="M691 285h16q18 0 18-18v-43q0-18 18-18"/>
+    <path class="directed" d="M691 285h59"/>
+
+    <!-- Integration tests -->
+    <path class="directed" d="M297 206h11q18 0 18 18v122q0 18 18 18h11"/>
+    <path class="directed" d="M487 364h58"/>
+    <path class="directed" d="M487 364h11q18 0 18 18v43q0 18 18 18h11"/>
+    <path class="directed" d="M691 364h59"/>
+
+    <!-- Changes that converge at v1.11.0 -->
+    <path d="M894 48h23q12 0 12 12v371q0 12-12 12H691"/>
+    <path d="M894 127h35m-35 79h35m-35 158h35"/>
+    <path class="directed" d="M894 285h75"/>
+    <path class="directed" d="M1081 285h28"/>
+  </g>
+
+  <g class="node">
+    <rect x="20" y="257" width="108" height="56" rx="10" fill="#235b3d" stroke="#235b3d"/>
+
+    <rect x="185" y="99" width="112" height="56" rx="10"/>
+    <rect x="185" y="178" width="112" height="56" rx="10"/>
+    <rect x="185" y="257" width="112" height="56" rx="10"/>
+    <rect x="185" y="336" width="112" height="56" rx="10"/>
+    <rect x="185" y="415" width="112" height="56" rx="10"/>
+    <rect x="185" y="494" width="112" height="56" rx="10"/>
+
+    <rect x="355" y="99" width="132" height="56" rx="10"/>
+    <rect x="355" y="178" width="132" height="56" rx="10"/>
+    <rect x="355" y="336" width="132" height="56" rx="10"/>
+
+    <rect x="545" y="99" width="146" height="56" rx="10"/>
+    <rect x="545" y="178" width="146" height="56" rx="10"/>
+    <rect x="545" y="257" width="146" height="56" rx="10"/>
+    <rect x="545" y="336" width="146" height="56" rx="10"/>
+    <rect x="545" y="415" width="146" height="56" rx="10"/>
+
+    <rect x="750" y="20" width="144" height="56" rx="10"/>
+    <rect x="750" y="99" width="144" height="56" rx="10"/>
+    <rect x="750" y="178" width="144" height="56" rx="10"/>
+    <rect x="750" y="257" width="144" height="56" rx="10"/>
+    <rect x="750" y="336" width="144" height="56" rx="10"/>
+
+    <rect x="969" y="257" width="112" height="56" rx="10" fill="#235b3d" stroke="#235b3d"/>
+    <rect x="1109" y="257" width="69" height="56" rx="10" fill="#fff" stroke="#6bab80"/>
+  </g>
+
+  <g class="label">
+    <text class="version" x="74" y="292" style="fill:#fff">v1.10.0</text>
+
+    <text x="241" y="134">PCM</text>
+    <text x="241" y="213">exec</text>
+    <text x="241" y="292">Pinggy</text>
+    <text x="241" y="371">Docker slim</text>
+    <text x="241" y="450">Website</text>
+    <text x="241" y="529">format</text>
+
+    <text x="421" y="122">Audio<tspan x="421" dy="20">transcoding</tspan></text>
+    <text x="421" y="201">Timeout<tspan x="421" dy="20">reader</tspan></text>
+    <text x="421" y="371">App tests</text>
+
+    <text x="618" y="134">G.722</text>
+    <text x="618" y="213">NUT</text>
+    <text x="618" y="292">xnet</text>
+    <text x="618" y="359">Compatibility<tspan x="618" dy="20">tests</tspan></text>
+    <text x="618" y="450">Test cleanup</text>
+
+    <text x="822" y="55">AAC-LC</text>
+    <text x="822" y="134">output</text>
+    <text x="822" y="213">Read buffer</text>
+    <text x="822" y="292">WebSocket</text>
+    <text x="822" y="359">RTSP<tspan x="822" dy="20">backchannel</tspan></text>
+
+    <text class="version" x="1025" y="292" style="fill:#fff">v1.11.0</text>
+    <text x="1143.5" y="292">Blog</text>
+  </g>
+</svg>
