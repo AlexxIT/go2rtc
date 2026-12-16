@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="166" viewBox="0 0 900 166" role="img" aria-labelledby="title description">
+  <title id="title">CLI output camera</title>
+  <desc id="description">Main go2rtc launches a custom go2rtc via exec. The custom process connects to a Reolink camera and returns media in NUT via stdout.</desc>
+  <defs>
+    <marker id="arrow0" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#235b3d"/>
+    </marker>
+    <marker id="arrow1" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#44697c"/>
+    </marker>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#667b72"/>
+    </marker>
+    <style>
+      text { fill: #21352b; font-family: 'Segoe UI', Arial, sans-serif; text-anchor: middle; font-weight: 600; }
+      .node { fill: #edf7f0; stroke: #6bab80; stroke-width: 1.5; }
+      .main { fill: #235b3d; stroke: #235b3d; }
+      .white { fill: #fff; }
+      .edge { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+      .media { stroke: #235b3d; marker-end: url(#arrow0); }
+      .network { stroke: #44697c; marker-end: url(#arrow1); }
+      .control { stroke: #667b72; stroke-dasharray: 6; }
+      .label { font-size: 18px; font-weight: 400; }
+      .name { font-size: 24px; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="898" height="164" rx="16" fill="#fbfdfc" stroke="#dce8df" stroke-width="2"/>
+  <path class="edge control" d="M180 57H351"/>
+  <path class="edge network" d="M549 57H720"/>
+  <path class="edge media" d="M351 110H180"/>
+  <path class="edge media" d="M720 110H549"/>
+  <rect class="node main" x="24" y="22" width="156" height="122" rx="10"/>
+  <rect class="node" x="351" y="22" width="198" height="122" rx="10"/>
+  <rect class="node" x="720" y="22" width="156" height="122" rx="10"/>
+  <text class="white" x="102" y="76" font-size="18">Main</text>
+  <text class="white" x="102" y="101" font-size="24">go2rtc</text>
+  <text x="450" y="64" font-size="18">Custom</text>
+  <text x="450" y="89" font-size="24">go2rtc</text>
+  <text x="450" y="112" font-size="16" style="font-weight:400">-o cam</text>
+  <text x="798" y="91" font-size="24">Reolink</text>
+  <text class="label" x="265.5" y="46">Launch via exec</text>
+  <text class="label" x="634.5" y="46">reolink://...</text>
+  <text class="label" x="265.5" y="99">NUT via stdout</text>
+  <text class="label" x="634.5" y="99">Camera stream</text>
+</svg>

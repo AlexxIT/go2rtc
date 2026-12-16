@@ -57,6 +57,7 @@ export default defineConfig({
     themeConfig: {
         nav: [
             {text: 'Home', link: '/'},
+            {text: 'Blog', link: '/blog/'},
             {text: 'API', link: '/api/'},
         ],
         sidebar: [
@@ -190,6 +191,7 @@ export default defineConfig({
 
     rewrites(id) {
         if (id === 'website/api.md') return 'api/index.md';
+        if (id.startsWith('website/blog/')) return id.replace(/^website\//, '');
         // change file names
         return id.replace('README.md', 'index.md');
     },
