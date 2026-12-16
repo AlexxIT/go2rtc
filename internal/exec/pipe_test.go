@@ -23,6 +23,11 @@ import (
 
 // Register media formats for tests without running module Init.
 func TestMain(m *testing.M) {
+	// Skip the race detector's exit delay in helper processes.
+	if err := os.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0"); err != nil {
+		panic(err)
+	}
+
 	format.Register(nut.Signature, func(rd core.PeekReader) (core.Producer, error) {
 		return nut.Open(rd)
 	})
