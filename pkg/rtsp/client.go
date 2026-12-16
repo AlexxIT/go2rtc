@@ -40,6 +40,9 @@ func (c *Conn) Dial() (err error) {
 	if c.URL, err = url.Parse(c.uri); err != nil {
 		return
 	}
+	if c.TLSConfig != nil && (c.URL.Scheme != "rtsps" || (c.Transport != "" && c.Transport != "tcp" && c.Transport != "udp")) {
+		return errors.New("rtsp: certificate verification requires direct rtsps")
+	}
 
 	var conn net.Conn
 
@@ -51,7 +54,7 @@ func (c *Conn) Dial() (err error) {
 		} else if timeout < 0 {
 			timeout = 0
 		}
-		conn, err = xnet.Dial(c.URL, timeout)
+		conn, err = xnet.DialWithTLSConfig(c.URL, timeout, c.TLSConfig)
 
 		// The insecure scheme controls TLS verification, not the RTSP request URI.
 		if err == nil && c.URL.Scheme == "rtspx" {
@@ -138,16 +141,18 @@ func (c *Conn) Do(req *tcp.Request) (*tcp.Response, error) {
 			return nil, err
 		}
 
-		if u.User == nil {
-			origin, err := url.Parse(c.uri)
-			if err != nil {
-				return nil, err
-			}
+		origin, err := url.Parse(c.uri)
+		if err != nil {
+			return nil, err
+		}
+		if c.TLSConfig != nil && (u.Scheme != origin.Scheme || u.Host != origin.Host) {
+			_ = c.conn.Close()
+			return nil, errors.New("rtsp: refusing cross-origin RTSPS redirect")
+		}
 
-			// Restore credentials only for the same origin.
-			if u.Host == origin.Host && strings.HasPrefix(u.Scheme, origin.Scheme) {
-				u.User = c.auth.UserInfo()
-			}
+		// Restore credentials only for the same origin.
+		if u.User == nil && u.Host == origin.Host && strings.HasPrefix(u.Scheme, origin.Scheme) {
+			u.User = c.auth.UserInfo()
 		}
 
 		req.Header.Del("Authorization")

@@ -44,6 +44,24 @@ Format: `rtsp...#{param1}#{param2}#{param3}`
 - Ignore two-way audio API `#backchannel=0` - important for some glitchy cameras
 - Use WebSocket transport `#transport=ws...`
 
+### RTSPS certificate verification
+
+By default, `rtsps://` verifies DNS names but skips verification for IP addresses.
+`rtspx://` always skips verification. For direct `rtsps://` sources, choose one of:
+
+- `#verify=1` checks the certificate against the system roots and the URL host, including IP addresses.
+- `#fingerprint=<64 hex digits>` checks the SHA-256 hash of the leaf certificate (DER) and its validity dates instead of checking the chain and host. This works with self-signed certificates.
+
+Get the fingerprint from a trusted copy of the camera's RTSPS certificate. For a PEM file, use
+`openssl x509 -in camera.pem -outform DER | openssl dgst -sha256` and copy just the hex digits.
+Update the fingerprint when replacing the certificate. Both options reject redirects to a different scheme, host or port.
+
+```yaml
+streams:
+  managed: rtsps://192.168.1.123:322/live#verify=1
+  pinned: rtsps://192.168.1.124:322/live#fingerprint=272a0c2a93ba8db29c6d840786d99210b0743dfce680a225abc389f615ee8829
+```
+
 ### Keyframes
 
 An advanced setting that allows you to request an extra keyframe from the camera. This is useful when connecting new consumer or when the current consumer (such as WebRTC) is dropping frames.
