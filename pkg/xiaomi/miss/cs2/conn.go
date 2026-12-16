@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -185,7 +186,7 @@ func (c *Conn) worker() {
 				c.cmdAck()
 			}
 		default:
-			fmt.Printf("%s: unknown msg: %x\n", "cs2", buf[:n])
+			fmt.Fprintf(os.Stderr, "%s: unknown msg: %x\n", "cs2", buf[:n])
 		}
 	}
 }

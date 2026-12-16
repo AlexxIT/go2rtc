@@ -2,6 +2,19 @@ name: App tests
 
 on:
   workflow_dispatch:
+    inputs:
+      run:
+        description: Regular expression selecting scenarios
+        type: string
+        default: '.'
+      parallel:
+        description: Maximum number of concurrent scenarios
+        type: number
+        default: 2
+      failfast:
+        description: Stop starting scenarios after the first failure
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,14 +48,22 @@ jobs:
 
       - name: Run app tests
         timeout-minutes: 12
+        env:
+          TEST_RUN: ${{ inputs.run }}
         run: |
-          "$RUNNER_TEMP/go2rtc-test" -bin "$RUNNER_TEMP/go2rtc" -artifacts "$RUNNER_TEMP/reports" -parallel 2
+          "$RUNNER_TEMP/go2rtc-test" \
+            -bin "$RUNNER_TEMP/go2rtc" \
+            -artifacts "$RUNNER_TEMP/reports" \
+            -run "$TEST_RUN" \
+            -parallel ${{ inputs.parallel }} \
+            -failfast=${{ inputs.failfast }}
 
       - name: Upload reports and recordings
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: reports
           path: ${{ runner.temp }}/reports
           if-no-files-found: ignore
           retention-days: 7
+          compression-level: 1

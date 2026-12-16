@@ -101,6 +101,11 @@ const (
 	StatePlay
 )
 
+// SetTimeout configures the streaming read timeout before Start.
+func (c *Conn) SetTimeout(timeout time.Duration) {
+	c.Timeout = timeout
+}
+
 func (c *Conn) Handle() (err error) {
 	c.stateMu.Lock()
 	conn := c.conn

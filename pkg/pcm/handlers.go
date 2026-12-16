@@ -59,30 +59,9 @@ func LittleToBig(handler core.HandlerFunc) core.HandlerFunc {
 	}
 }
 
-func TranscodeHandler(dst, src *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
-	var ts uint32
-	frameSize := BytesPerRTPTick(dst)
-	f := Transcode(dst, src)
-
-	if frameSize == 0 || f == nil {
-		return nil
-	}
-
-	return func(packet *rtp.Packet) {
-		payload := f(packet.Payload)
-		if len(payload) == 0 {
-			return
-		}
-
-		clone := *packet
-		clone.Payload = payload
-		clone.Timestamp = ts
-
-		// Advance by the actual number of output audio frames.
-		ts += uint32(len(payload) / frameSize)
-
-		handler(&clone)
-	}
+// Is reports whether the codec is linear PCM or G.711.
+func Is(codec *core.Codec) bool {
+	return BytesPerSample(codec) != 0
 }
 
 func BytesPerSample(codec *core.Codec) int {

@@ -39,9 +39,11 @@ func probe(t *scenario, dir, label, target string) []track {
 // A zero duration records until finishRecording is called. The process
 // timeout still bounds the recording if a scenario fails.
 func (s *server) capture(t *scenario, label string, input []string, spec mediaSpec, duration float64) *process {
-	args := append(append([]string{}, ffmpegArgs...), "-probesize", "500000", "-analyzeduration", "2000000")
+	// Preserve warnings in the recording log and fail if any mapped stream
+	// receives no packets, even if FFmpeg would otherwise exit successfully.
+	args := append(append([]string{}, ffmpegArgs...), "-loglevel", "warning", "-abort_on", "empty_output_stream", "-probesize", "500000", "-analyzeduration", "2000000")
 	if duration == 0 {
-		args = append(args, "-stdin")
+		args = append(args, "-stdin", "-progress", label+".progress")
 	}
 	args = append(args, input...)
 	if spec.video != "" {
@@ -53,6 +55,10 @@ func (s *server) capture(t *scenario, label string, input []string, spec mediaSp
 	args = append(args, "-c", "copy")
 	if duration > 0 {
 		args = append(args, "-t", strconv.FormatFloat(duration, 'f', -1, 64))
+	} else {
+		// Live recording checks observe file growth before the trailer is written.
+		// Low-bitrate audio alone may not fill FFmpeg's AVIO buffer in time.
+		args = append(args, "-flush_packets", "1")
 	}
 	args = append(args, "-f", "nut", label+".nut")
 	return startProcess(t, s.dir, label+"-record", "ffmpeg", 45*time.Second, duration == 0, args...)

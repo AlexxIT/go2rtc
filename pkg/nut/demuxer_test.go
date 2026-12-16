@@ -252,7 +252,8 @@ func BenchmarkNUTFrame(b *testing.B) {
 	d := Demuxer{rd: bufio.NewReader(r), maxDistance: 1024, Streams: []Stream{{maxPTSDistance: 1000}}, prefixes: [][]byte{nil}}
 	d.codes[1] = frameCode{size: 160, ptsDelta: 1}
 	b.ReportAllocs()
-	for b.Loop() {
+	b.ResetTimer()
+	for range b.N {
 		r.Reset(data)
 		d.rd.Reset(r)
 		if _, err := d.readFrame(1); err != nil {
@@ -260,6 +261,8 @@ func BenchmarkNUTFrame(b *testing.B) {
 		}
 	}
 }
+
+var benchmarkTimestamp uint32
 
 // BenchmarkNUTTimestamp compares the integer, power-of-two denominator
 // and general fractional timestamp paths. Ratio setup is outside the timer.
@@ -275,11 +278,13 @@ func BenchmarkNUTTimestamp(b *testing.B) {
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			scale := c.tb.timestampScale(c.rate)
-			var i int64
-			for b.Loop() {
-				scale.timestamp(i * 1024)
-				i++
+			var sum uint32
+			b.ResetTimer()
+			for i := range b.N {
+				sum += scale.timestamp(int64(i) * 1024)
 			}
+			b.StopTimer()
+			benchmarkTimestamp = sum
 		})
 	}
 }

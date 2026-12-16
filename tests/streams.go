@@ -177,7 +177,8 @@ func ffmpegRotate(t *scenario, root, binary string) {
 		streamsConfig(c)["rotate"] = "ffmpeg:fixture.mp4#video=h264#rotate=90"
 		c["ffmpeg"].(map[string]string)["bin"] = "ffmpeg"
 	}})
-	s.check(t, "rotated", s.rtspInput("rotate"), mediaSpec{video: "h264", width: 120, height: 160}, 2.5)
+	// Allow a full 50-frame GOP at 10 fps plus 2.5 seconds of video.
+	s.check(t, "rotated", s.rtspInput("rotate"), mediaSpec{video: "h264", width: 120, height: 160}, 7.5)
 }
 func preload(t *scenario, root, binary string) {
 	s := newConfiguredServer(t, root, binary, serverOptions{beforeConfig: []string{"-c", "preload.yaml"}, configure: func(s *server, c map[string]any) {

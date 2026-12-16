@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="460" viewBox="0 0 900 460"
+     role="img" aria-labelledby="title description">
+  <title id="title">Audio codec negotiation between browser and camera</title>
+  <desc id="description">Four examples. For WebRTC, go2rtc converts AAC-LC camera audio to G.722 and G.722 microphone audio to AAC-LC for the camera speaker. For MSE, go2rtc converts PCMA to FLAC or passes through AAC-LC when the browser accepts it.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="10" markerHeight="10"
+            markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#235b3d"/>
+    </marker>
+    <style>
+      text { fill: #21352b; font-family: 'Segoe UI', Arial, sans-serif; }
+      .heading { font-size: 24px; font-weight: 700; text-anchor: middle; }
+      .caption { fill: #21352b; font-size: 18px; font-weight: 600; }
+      .label { font-size: 18px; font-weight: 600; text-anchor: middle; }
+      .row { fill: #fff; stroke: #dce8df; }
+      .codec { fill: #edf7f0; }
+      .edge { fill: none; stroke: #235b3d; stroke-width: 2.25; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="898" height="458" rx="16" fill="#fbfdfc" stroke="#dce8df" stroke-width="2"/>
+  <g fill="#edf7f0" stroke="#6bab80" stroke-width="1.5">
+    <rect x="24" y="22" width="248" height="50" rx="10"/>
+    <rect x="326" y="22" width="248" height="50" rx="10" fill="#235b3d" stroke="#235b3d"/>
+    <rect x="628" y="22" width="248" height="50" rx="10"/>
+  </g>
+  <g class="heading">
+    <text x="148" y="55">Browser</text>
+    <text x="450" y="55" style="fill:#fff">go2rtc</text>
+    <text x="752" y="55">Camera</text>
+  </g>
+
+  <g transform="translate(0 89)">
+    <rect class="row" x="24" width="852" height="77" rx="10"/>
+    <text class="caption" x="42" y="25">WebRTC · Camera audio</text>
+    <path class="edge" d="M345 52H241"/>
+    <path class="edge" d="M659 52H555"/>
+    <rect class="codec" x="55" y="34" width="186" height="36" rx="10"/>
+    <rect class="codec" x="659" y="34" width="186" height="36" rx="10"/>
+    <text class="label" x="148" y="59">G.722 · 16 kHz</text>
+    <text class="label" x="450" y="59">Transcode</text>
+    <text class="label" x="752" y="59">AAC-LC · 16 kHz</text>
+  </g>
+
+  <g transform="translate(0 179)">
+    <rect class="row" x="24" width="852" height="77" rx="10"/>
+    <text class="caption" x="42" y="25">WebRTC · Browser mic to camera speaker</text>
+    <path class="edge" d="M241 52H345"/>
+    <path class="edge" d="M555 52H659"/>
+    <rect class="codec" x="55" y="34" width="186" height="36" rx="10"/>
+    <rect class="codec" x="659" y="34" width="186" height="36" rx="10"/>
+    <text class="label" x="148" y="59">G.722 · 16 kHz</text>
+    <text class="label" x="450" y="59">Transcode</text>
+    <text class="label" x="752" y="59">AAC-LC · 16 kHz</text>
+  </g>
+
+  <g transform="translate(0 269)">
+    <rect class="row" x="24" width="852" height="77" rx="10"/>
+    <text class="caption" x="42" y="25">MSE · Browser requests FLAC</text>
+    <path class="edge" d="M345 52H241"/>
+    <path class="edge" d="M659 52H555"/>
+    <rect class="codec" x="55" y="34" width="186" height="36" rx="10"/>
+    <rect class="codec" x="659" y="34" width="186" height="36" rx="10"/>
+    <text class="label" x="148" y="59">FLAC · 8 kHz</text>
+    <text class="label" x="450" y="59">Transcode</text>
+    <text class="label" x="752" y="59">PCMA · 8 kHz</text>
+  </g>
+
+  <g transform="translate(0 359)">
+    <rect class="row" x="24" width="852" height="77" rx="10"/>
+    <text class="caption" x="42" y="25">MSE · Browser accepts AAC-LC</text>
+    <path class="edge" d="M345 52H241"/>
+    <path class="edge" d="M659 52H555"/>
+    <rect class="codec" x="55" y="34" width="186" height="36" rx="10"/>
+    <rect class="codec" x="659" y="34" width="186" height="36" rx="10"/>
+    <text class="label" x="148" y="59">AAC-LC · 16 kHz</text>
+    <text class="label" x="450" y="59">Pass through</text>
+    <text class="label" x="752" y="59">AAC-LC · 16 kHz</text>
+  </g>
+</svg>

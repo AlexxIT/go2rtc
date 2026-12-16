@@ -18,7 +18,8 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/ascii"
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/keyframe"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
@@ -27,12 +28,24 @@ import (
 )
 
 func Init() {
+	format.Register("\xff\xd8", func(rd core.PeekReader) (core.Producer, error) {
+		return mjpeg.Open(rd)
+	})
+	format.Register("--", func(rd core.PeekReader) (core.Producer, error) {
+		return mpjpeg.Open(rd)
+	})
+	format.Register(y4m.FourCC, func(rd core.PeekReader) (core.Producer, error) {
+		return y4m.Open(rd)
+	})
+
 	api.HandleFunc("api/frame.jpeg", handlerKeyframe)
 	api.HandleFunc("api/stream.mjpeg", handlerStream)
 	api.HandleFunc("api/stream.ascii", handlerStream)
 	api.HandleFunc("api/stream.y4m", apiStreamY4M)
 
 	ws.HandleFunc("mjpeg", handlerWS)
+
+	streams.HandleOutputFunc("mjpeg", outputMJPEG)
 
 	log = app.GetLogger("mjpeg")
 }
@@ -81,7 +94,7 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cons := magic.NewKeyframe()
+	cons := keyframe.New()
 	cons.WithRequest(r)
 
 	if err := stream.AddConsumer(cons); err != nil {
@@ -269,4 +282,18 @@ func apiStreamY4M(w http.ResponseWriter, r *http.Request) {
 	_, _ = cons.WriteTo(w)
 
 	stream.RemoveConsumer(cons)
+}
+
+func outputMJPEG(stream *streams.Stream, _ url.Values, _ io.ReadCloser, w io.WriteCloser) error {
+	cons := mjpeg.NewConsumer()
+	cons.Protocol = "pipe"
+	if err := stream.AddConsumer(cons); err != nil {
+		_ = cons.Stop()
+		return err
+	}
+	defer stream.RemoveConsumer(cons)
+
+	// Write JPEG frames directly, without HTTP multipart framing.
+	_, err := cons.WriteTo(w)
+	return err
 }

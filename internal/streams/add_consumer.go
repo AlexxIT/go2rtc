@@ -2,6 +2,7 @@ package streams
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -10,21 +11,39 @@ import (
 )
 
 func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
-	return s.addConsumer(cons, cons.GetMedias(), true)
+	defer s.stopProducers()
+	return s.addConsumer(cons, cons.GetMedias(), true, nil)
 }
 
 // AddConsumerMedias - match new medias of already added consumer.
 // For example, after WebRTC renegotiation (enable two-way audio).
 func (s *Stream) AddConsumerMedias(cons core.Consumer, medias []*core.Media) (err error) {
-	return s.addConsumer(cons, medias, false)
+	defer s.stopProducers()
+	return s.addConsumer(cons, medias, false, nil)
 }
 
-func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew bool) (err error) {
+// AddConsumerForProducer attaches an input for a producer that is being
+// opened. Its producer lock may already be held by the caller, so unused
+// producer cleanup must not run synchronously. skip lists recursive sources.
+func (s *Stream) AddConsumerForProducer(cons core.Consumer, skip []string) error {
+	err := s.addConsumer(cons, cons.GetMedias(), true, skip)
+	go s.stopProducers()
+	return err
+}
+
+func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew bool, skip []string) (err error) {
 	// support for multiple simultaneous pending from different consumers
 	consN := s.pending.Add(1) - 1
+	defer s.pending.Add(-1)
 
 	// producers can be added or removed while we are matching medias
 	prods := s.getProducers()
+
+	// Include the consumer's own source in the exclusions without modifying
+	// the caller's slice.
+	if info, ok := cons.(core.Info); ok {
+		skip = append(slices.Clone(skip), info.GetSource())
+	}
 
 	var prodErrors = make([]error, len(prods))
 	var prodMedias []*core.Media
@@ -36,13 +55,8 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
 
 	producers:
 		for prodN, prod := range prods {
-			// check for loop request, ex. `camera1: ffmpeg:camera1`
-			if info, ok := cons.(core.Info); ok && prod.source() == info.GetSource() {
-				log.Trace().Msgf("[streams] skip cons=%d prod=%d", consN, prodN)
-				continue
-			}
-
-			if prodErrors[prodN] != nil {
+			// Skip failed and recursive sources.
+			if prodErrors[prodN] != nil || slices.Contains(skip, prod.source()) {
 				log.Trace().Msgf("[streams] skip cons=%d prod=%d", consN, prodN)
 				continue
 			}
@@ -119,11 +133,6 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
 				}
 			}
 		}
-	}
-
-	// stop producers if they don't have readers
-	if s.pending.Add(-1) == 0 {
-		s.stopProducers()
 	}
 
 	if len(prodStarts) == 0 {
