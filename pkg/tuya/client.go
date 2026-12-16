@@ -470,9 +470,6 @@ func reclockPCM(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 }
 
 func (c *Client) Start() error {
-	// Without receivers the client is used only for talk (video and audio come
-	// from another source). It must keep running: a returned error makes the
-	// stream reconnect, dial a second camera session and drop the first.
 	var video, audio *core.Receiver
 	for _, receiver := range c.conn.Receivers {
 		if receiver.Codec.IsVideo() {
@@ -494,6 +491,8 @@ func (c *Client) Start() error {
 		c.setHandler(*c.audioSSRC, reclockPCM(audio.Codec, audio.WriteRTP))
 	}
 
+	// Run until the connection closes, also without receivers (a talk-only
+	// source): returning early makes the stream redial the camera.
 	return c.conn.Start()
 }
 
