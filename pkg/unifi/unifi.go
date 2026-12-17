@@ -29,7 +29,7 @@ type Client struct {
 	// OnSession is called (if non-nil) when a Protect talkback session opens.
 	OnSession func(session *Session) `json:"-"`
 
-	url      *url.URL
+	host     string
 	cameraID string
 	apiKey   string
 
@@ -91,31 +91,10 @@ func Dial(rawURL string) (*Client, error) {
 		return nil, err
 	}
 
-	if u.Scheme != "unifi" {
-		return nil, errors.New("unifi: unsupported scheme: " + u.Scheme)
-	}
-	if u.Host == "" {
-		return nil, errors.New("unifi: host required")
-	}
-	if u.User != nil {
-		return nil, errors.New("unifi: userinfo not supported")
-	}
-
 	cameraID := strings.TrimPrefix(u.Path, "/")
-	if cameraID == "" || strings.Contains(cameraID, "/") {
-		return nil, errors.New("unifi: camera_id required")
-	}
 	apiKey := u.Query().Get("api_key")
-	if apiKey == "" {
-		return nil, errors.New("unifi: api_key required")
-	}
 
 	creds.AddSecret(apiKey)
-
-	u.Scheme = "https"
-	u.Path = ""
-	u.RawQuery = ""
-	u.Fragment = ""
 
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Client{
@@ -126,7 +105,7 @@ func Dial(rawURL string) (*Client, error) {
 			RemoteAddr: u.Host,
 			URL:        rawURL,
 		},
-		url:      u,
+		host:     u.Host,
 		cameraID: cameraID,
 		apiKey:   apiKey,
 		ctx:      ctx,
@@ -342,8 +321,11 @@ func (c *Client) cameraRequest(method, path string, v any) error {
 	ctx, cancel := context.WithTimeout(c.ctx, timeout)
 	defer cancel()
 
-	u := *c.url
-	u.Path = "/proxy/protect/integration/v1/cameras/" + url.PathEscape(c.cameraID) + path
+	u := url.URL{
+		Scheme: "https",
+		Host:   c.host,
+		Path:   "/proxy/protect/integration/v1/cameras/" + url.PathEscape(c.cameraID) + path,
+	}
 
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {

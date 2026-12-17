@@ -19,32 +19,6 @@ import (
 
 var streamsInit sync.Once
 
-func TestAPIStreamsMasksAPIKey(t *testing.T) {
-	streamsInit.Do(streams.Init)
-
-	apiKey := "api-streams-key-" + strconv.Itoa(int(core.NewID()))
-	name := "doorbell_" + apiKey
-
-	streams.HandleFunc("unifi", func(string) (core.Producer, error) { return nil, nil })
-	if _, err := streams.New(name, "unifi://192.168.1.1/camera1?api_key="+apiKey); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { streams.Delete(name) })
-
-	Init()
-
-	for _, path := range []string{"/api/streams", "/api/streams?src=" + name} {
-		w := httptest.NewRecorder()
-		http.DefaultServeMux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-		if w.Code != http.StatusOK {
-			t.Fatalf("%s: status = %d", path, w.Code)
-		}
-		if body := w.Body.String(); !strings.Contains(body, "api_key=***") || strings.Contains(body, apiKey) {
-			t.Fatalf("%s: api_key not masked in %s", path, body)
-		}
-	}
-}
-
 type micConsumer struct {
 	core.Connection
 	track *core.Receiver

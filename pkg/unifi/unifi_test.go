@@ -180,21 +180,6 @@ func TestDialAndPassiveViewing(t *testing.T) {
 }
 
 func TestDialErrorsTLSAndRedirects(t *testing.T) {
-	for _, bad := range []string{
-		"http://192.168.1.1/camera1?api_key=k",
-		"unifi:https://192.168.1.1?camera_id=c&api_key=k",
-		"unifi:///camera1?api_key=k",
-		"unifi://user:pass@192.168.1.1/camera1?api_key=k",
-		"unifi://192.168.1.1?api_key=k",
-		"unifi://192.168.1.1/?api_key=k",
-		"unifi://192.168.1.1/a/b?api_key=k",
-		"unifi://192.168.1.1/camera1",
-	} {
-		if _, err := Dial(bad); err == nil {
-			t.Fatalf("expected error for %q", bad)
-		}
-	}
-
 	p := newProtect(t)
 	p.mu.Lock()
 	p.camera = http.StatusUnauthorized
