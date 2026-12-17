@@ -82,6 +82,10 @@ type DTLSConn struct {
 	wg      sync.WaitGroup
 	mu      sync.RWMutex
 	stateMu sync.Mutex
+	ackMu   sync.Mutex // orders ACK build and send across worker, ticker and control path
+	writeMu sync.Mutex // client and server DTLS channels share c.seq; keep wire order
+
+	reliable reliableMedia
 
 	// recvDeadline limits AVRecvFrameData, in Unix nanoseconds; zero means none.
 	recvDeadline atomic.Int64
@@ -174,10 +178,18 @@ func DialDTLS(host string, port int, uid, authKey, enr string, verbose bool) (*D
 	return c, nil
 }
 
+// EnableResend turns on TUTK AV retransmission for the next AVClientStart.
+// HL_BC keyframes span hundreds of fragments; without resend one lost
+// fragment drops the frame until the next keyframe.
+func (c *DTLSConn) EnableResend() {
+	c.reliable.enable()
+}
+
 func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
+	resend := c.reliable.isEnabled()
 	randomID := tutk.GenSessionID()
-	pkt1 := c.msgAVLogin(magicAVLogin1, 570, 0x0001, randomID)
-	pkt2 := c.msgAVLogin(magicAVLogin2, 572, 0x0000, randomID)
+	pkt1 := c.msgAVLogin(magicAVLogin1, 570, 0x0001, randomID, resend)
+	pkt2 := c.msgAVLogin(magicAVLogin2, 572, 0x0000, randomID, resend)
 	pkt2[20]++ // pkt2 has randomID incremented by 1
 
 	conn := c.getClientConn()
@@ -209,14 +221,21 @@ func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
 				c.hasTwoWayStreaming = data[31] == 1
 				c.mu.Unlock()
 
-				ack := c.msgACK()
-				conn.Write(ack)
+				if err := c.sendACK(conn); err != nil {
+					return err
+				}
 
 				// Start ACK sender for continuous streaming
+				ackInterval := 100 * time.Millisecond
+				if resend {
+					// 100 ms recovers fragments, but the camera still skips
+					// frame groups under send-buffer pressure.
+					ackInterval = 20 * time.Millisecond
+				}
 				c.wg.Add(1)
 				go func() {
 					defer c.wg.Done()
-					ackTicker := time.NewTicker(100 * time.Millisecond)
+					ackTicker := time.NewTicker(ackInterval)
 					defer ackTicker.Stop()
 
 					for {
@@ -224,9 +243,13 @@ func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
 						case <-c.ctx.Done():
 							return
 						case <-ackTicker.C:
-							if conn := c.getClientConn(); conn != nil {
-								ack := c.msgACK()
-								conn.Write(ack)
+							conn := c.getClientConn()
+							if conn == nil {
+								return
+							}
+							if err := c.sendACK(conn); err != nil {
+								c.fail(err)
+								return
 							}
 						}
 					}
@@ -386,6 +409,9 @@ func (c *DTLSConn) Write(data []byte) error {
 }
 
 func (c *DTLSConn) WriteDTLS(payload []byte, channel byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
 	var frame []byte
 	if c.isCC51 {
 		frame = c.msgTxDataCC51(payload, channel)
@@ -467,9 +493,12 @@ func (c *DTLSConn) WriteAndWaitIOCtrl(payload []byte, match func([]byte) bool, t
 				return nil, io.EOF
 			}
 
-			if conn := c.getClientConn(); conn != nil {
-				ack := c.msgACK()
-				conn.Write(ack)
+			conn := c.getClientConn()
+			if conn == nil {
+				return nil, net.ErrClosed
+			}
+			if err := c.sendACK(conn); err != nil {
+				return nil, err
 			}
 
 			if match(data) {
@@ -666,10 +695,7 @@ func (c *DTLSConn) worker() {
 
 		n, err := conn.Read(buf)
 		if err != nil {
-			c.mu.Lock()
-			c.err = err
-			c.mu.Unlock()
-			c.cancel()
+			c.fail(err)
 			return
 		}
 
@@ -678,6 +704,32 @@ func (c *DTLSConn) worker() {
 		}
 
 		data := buf[:n]
+
+		packets, stats, handled, err := c.reliable.handle(data, time.Now())
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		if stats != nil {
+			if _, err = conn.Write(stats); err != nil {
+				c.fail(err)
+				return
+			}
+		}
+		for _, packet := range packets {
+			c.frames.Handle(packet)
+		}
+		if handled {
+			// ACK at once on retransmit requests and frame ends.
+			if data[0] == 0x0c && data[1]&5 != 0 {
+				if err = c.sendACK(conn); err != nil {
+					c.fail(err)
+					return
+				}
+			}
+			continue
+		}
+
 		magic := binary.LittleEndian.Uint16(data)
 
 		if c.verbose {
@@ -879,7 +931,7 @@ func (c *DTLSConn) msgSession() []byte {
 	return b
 }
 
-func (c *DTLSConn) msgAVLogin(magic uint16, size int, flags uint16, randomID []byte) []byte {
+func (c *DTLSConn) msgAVLogin(magic uint16, size int, flags uint16, randomID []byte, resend bool) []byte {
 	b := make([]byte, size)
 	binary.LittleEndian.PutUint16(b, magic)
 	binary.LittleEndian.PutUint16(b[2:], protoVersion)
@@ -890,6 +942,9 @@ func (c *DTLSConn) msgAVLogin(magic uint16, size int, flags uint16, randomID []b
 	copy(b[280:], c.enr)                                // password/ENR
 	binary.LittleEndian.PutUint32(b[540:], 4)           // security_mode ?
 	binary.LittleEndian.PutUint32(b[552:], defaultCaps) // capabilities
+	if resend {
+		b[538] = 1 // resend flag, after the two 257-byte credential fields
+	}
 	return b
 }
 
@@ -993,6 +1048,37 @@ func (c *DTLSConn) msgTxDataCC51(payload []byte, channel byte) []byte {
 	h.Write(b[:headerSizeCC51])
 	copy(b[headerSizeCC51+len(payload):], h.Sum(nil))
 	return b
+}
+
+// sendACK sends a selective ACK when retransmission is on, else the plain ACK.
+func (c *DTLSConn) sendACK(conn *dtls.Conn) error {
+	c.ackMu.Lock()
+	defer c.ackMu.Unlock()
+
+	ack, err := c.reliable.ack(time.Now())
+	if err != nil {
+		return err
+	}
+	if ack == nil {
+		ack = c.msgACK()
+	} else {
+		c.stateMu.Lock()
+		binary.LittleEndian.PutUint32(ack[4:], c.avSeq)
+		c.avSeq++
+		c.stateMu.Unlock()
+	}
+	_, err = conn.Write(ack)
+	return err
+}
+
+// fail records the first error and stops the background goroutines.
+func (c *DTLSConn) fail(err error) {
+	c.mu.Lock()
+	if c.err == nil {
+		c.err = err
+	}
+	c.mu.Unlock()
+	c.cancel()
 }
 
 func (c *DTLSConn) msgACK() []byte {

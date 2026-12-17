@@ -374,6 +374,11 @@ func (c *Client) doAVLogin() error {
 		fmt.Fprintf(os.Stderr, "[Wyze] Sending AV Login\n")
 	}
 
+	// HL_BC keyframes span hundreds of fragments and need retransmission.
+	if r, ok := c.conn.(interface{ EnableResend() }); ok && c.model == "HL_BC" {
+		r.EnableResend()
+	}
+
 	if err := c.conn.AVClientStart(5 * time.Second); err != nil {
 		return fmt.Errorf("wyze: av login failed: %w", err)
 	}
