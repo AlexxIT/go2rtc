@@ -18,6 +18,16 @@ func Dial(u *url.URL, timeout time.Duration) (net.Conn, error) {
 // DialContext supports HTTP, RTSP and RTMP, including their secure and
 // insecure TLS variants. The timeout covers both TCP connect and TLS handshake.
 func DialContext(ctx context.Context, u *url.URL, timeout time.Duration) (net.Conn, error) {
+	return dialContext(ctx, u, timeout, nil)
+}
+
+// DialWithTLSConfig overrides the default TLS policy, including for IP addresses.
+// A nil config keeps the same behavior as Dial.
+func DialWithTLSConfig(u *url.URL, timeout time.Duration, config *tls.Config) (net.Conn, error) {
+	return dialContext(context.Background(), u, timeout, config)
+}
+
+func dialContext(ctx context.Context, u *url.URL, timeout time.Duration, config *tls.Config) (net.Conn, error) {
 	if u == nil || u.Hostname() == "" {
 		return nil, errors.New("xnet: missing host")
 	}
@@ -33,6 +43,9 @@ func DialContext(ctx context.Context, u *url.URL, timeout time.Duration) (net.Co
 
 	switch u.Scheme {
 	case "http", "rtsp", "rtmp":
+		if config != nil {
+			return nil, errors.New("xnet: TLS requires a secure scheme")
+		}
 		return dialer.DialContext(ctx, "tcp", address)
 
 	case "https", "httpx", "rtsps", "rtspx", "rtmps", "rtmpx":
@@ -40,8 +53,13 @@ func DialContext(ctx context.Context, u *url.URL, timeout time.Duration) (net.Co
 		serverName, _, _ := strings.Cut(host, "%")
 		conf := &tls.Config{ServerName: serverName}
 
-		// Preserve the existing policy for cameras with self-signed certificates.
-		if strings.HasSuffix(u.Scheme, "x") || net.ParseIP(serverName) != nil {
+		if config != nil {
+			conf = config.Clone()
+			if conf.ServerName == "" {
+				conf.ServerName = serverName
+			}
+		} else if strings.HasSuffix(u.Scheme, "x") || net.ParseIP(serverName) != nil {
+			// Preserve the existing policy for cameras with self-signed certificates.
 			conf.InsecureSkipVerify = true
 
 			// Older HTTP cameras require RSA key-exchange cipher suites.
