@@ -104,6 +104,10 @@ The WebSocket API (`/api/ws?src=camera1`) supports renegotiation of an establish
 
 This allows, for example, starting with receive-only audio and enabling two-way audio later (change the audio transceiver direction from `recvonly` to `sendrecv`, or add a microphone track) without restarting the video. Existing media keeps working; only new media is matched with the stream sources.
 
+### Duration
+
+The WebSocket API accepts a `duration` param in seconds (ex. `/api/ws?src=camera1&duration=1800`), like the MP4 API. go2rtc closes the consumer's `RTCPeerConnection` when it runs out, even if the WebSocket is already closed.
+
 ### Configuration suggestions
 
 - by default, WebRTC uses both TCP and UDP on port 8555 for connections
