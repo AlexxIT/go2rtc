@@ -41,6 +41,7 @@
         "http://username:password@192.168.1.123/cgi-bin/snapshot.cgi?channel=1",
         "ffmpeg:media.mp4#video=h264#hardware#width=1920#height=1080#rotate=180#audio=copy",
         "ffmpeg:virtual?video=testsrc&size=4K#video=h264#hardware#bitrate=50M",
+        "ffmpeg:media.mp4#video=copy#audio=copy#output=rtsp",
         "exec:ffmpeg -re -i media.mp4 -c copy -rtsp_transport tcp -f rtsp {output}",
         "onvif://username:password@192.168.1.123:80?subtype=0",
         "tapo://password@192.168.1.123:8800?channel=0&subtype=0"
@@ -182,7 +183,6 @@
               "yandex",
               "debug",
               "ngrok",
-              "pinggy",
               "srtp"
             ]
           }
@@ -236,6 +236,31 @@
         "global": {
           "type": "string",
           "default": "-hide_banner"
+        },
+        "output": {
+          "description": "Default FFmpeg output template (override per source with #output=...)",
+          "type": "string",
+          "default": "-f nut -write_index 0 -"
+        },
+        "output/rtsp": {
+          "type": "string",
+          "default": "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}"
+        },
+        "output/mjpeg": {
+          "type": "string",
+          "default": "-f mjpeg -"
+        },
+        "output/raw": {
+          "type": "string",
+          "default": "-f yuv4mpegpipe -"
+        },
+        "output/aac": {
+          "type": "string",
+          "default": "-f adts -"
+        },
+        "output/wav": {
+          "type": "string",
+          "default": "-f wav -"
         },
         "file": {
           "type": "string",
@@ -404,14 +429,14 @@
           "$ref": "#/definitions/log_level"
         },
         "exec": {
-          "description": "Value `exec: debug` will print stderr",
+          "description": "Use `debug` for command arguments and startup time, `trace` to also log stderr",
           "$ref": "#/definitions/log_level"
         },
         "expr": {
           "$ref": "#/definitions/log_level"
         },
         "ffmpeg": {
-          "description": "Will only be displayed with `exec: debug` setting",
+          "description": "FFmpeg process log level (-v) for ffmpeg: sources. Use `exec: trace` to see live stderr output",
           "default": "error",
           "$ref": "#/definitions/log_level"
         },
@@ -464,19 +489,6 @@
           "examples": [
             "ngrok tcp 8555 --authtoken xxx",
             "ngrok start --all --config ngrok.yaml"
-          ]
-        }
-      }
-    },
-    "pinggy": {
-      "type": "object",
-      "properties": {
-        "tunnel": {
-          "description": "Expose local address via Pinggy",
-          "type": "string",
-          "examples": [
-            "http://127.0.0.1:1984",
-            "tcp://192.168.1.123:554"
           ]
         }
       }

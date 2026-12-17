@@ -4,10 +4,14 @@
 go2rtc.yaml
 go2rtc.json
 
+go2rtc_darwin*
 go2rtc_freebsd*
 go2rtc_linux*
 go2rtc_mac*
 go2rtc_win*
+
+*.tar.gz
+*.zip
 
 /go2rtc
 /go2rtc.exe
@@ -16,9 +20,12 @@ go2rtc_win*
 
 .DS_Store
 
-website/.vitepress/cache
-website/.vitepress/dist
+/website/cache/
+/website/dist/
+
+*.patch
 
 node_modules
 package-lock.json
+AGENTS.md
 CLAUDE.md

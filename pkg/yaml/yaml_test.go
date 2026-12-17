@@ -2,8 +2,6 @@ package yaml
 
 import (
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestPatch(t *testing.T) {
@@ -102,8 +100,12 @@ func TestPatch(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			b, err := Patch([]byte(tt.src), tt.path, tt.value)
-			require.NoError(t, err)
-			require.Equal(t, tt.expect, string(b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want, got := tt.expect, string(b); got != want {
+				t.Fatalf("string(b) = %q, want %q", got, want)
+			}
 		})
 	}
 }

@@ -76,7 +76,7 @@ func (c *Consumer) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 		}
 
 		if track.Codec.IsRTP() {
-			sender.Handler = aac.RTPDepay(sender.Handler)
+			sender.Handler = aac.RTPDepay(track.Codec, sender.Handler)
 		}
 	}
 

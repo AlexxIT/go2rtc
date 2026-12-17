@@ -28,6 +28,7 @@ func (d *Demuxer) Probe(init []byte) (medias []*core.Media) {
 		switch atom := atom.(type) {
 		case *iso.AtomTkhd:
 			trackID = atom.TrackID
+			timeScale = 0
 		case *iso.AtomMdhd:
 			timeScale = atom.TimeScale
 		case *iso.AtomVideo:
@@ -42,7 +43,7 @@ func (d *Demuxer) Probe(init []byte) (medias []*core.Media) {
 			}
 		}
 
-		if codec != nil {
+		if codec != nil && timeScale != 0 {
 			d.codecs[trackID] = codec
 			d.timeScales[trackID] = float32(codec.ClockRate) / float32(timeScale)
 
@@ -90,16 +91,23 @@ func (d *Demuxer) Demux(data2 []byte) (trackID uint32, packets []*core.Packet) {
 	}
 
 	timeScale := d.timeScales[trackID]
-	if timeScale == 0 {
+	if timeScale == 0 || trun == nil || data == nil {
 		return 0, nil
 	}
 
 	n := len(trun.SamplesDuration)
+	if len(trun.SamplesSize) != n {
+		return 0, nil
+	}
 	packets = make([]*core.Packet, n)
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		duration := trun.SamplesDuration[i]
 		size := trun.SamplesSize[i]
+
+		if size > uint32(len(data)) {
+			return 0, nil
+		}
 
 		// can be SPS, PPS and IFrame in one packet
 		timestamp := uint32(float32(ts) * timeScale)

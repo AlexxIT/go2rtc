@@ -124,7 +124,7 @@ func (c *Cloud) Login(username, password string) error {
 	c.ssecurity = v2.Ssecurity
 	c.passToken = v2.PassToken
 
-	return c.finishAuth(v2.Location)
+	return c.finishAuth(v2.Location, true)
 }
 
 func (c *Cloud) LoginWithCaptcha(captcha string) error {
@@ -150,7 +150,7 @@ func (c *Cloud) LoginWithVerify(ticket string) error {
 	req := Request{
 		Method:     "POST",
 		URL:        "https://account.xiaomi.com/identity/auth/verify" + c.verifyName(),
-		RawParams:  "_flag" + c.auth["flag"] + "&ticket=" + ticket + "&trust=false&_json=true",
+		RawParams:  "_flag=" + c.auth["flag"] + "&ticket=" + url.QueryEscape(ticket) + "&trust=false&_json=true",
 		RawCookies: "identity_session=" + c.auth["identity_session"],
 	}.Encode()
 
@@ -170,7 +170,15 @@ func (c *Cloud) LoginWithVerify(ticket string) error {
 		return fmt.Errorf("xiaomi: %s", body)
 	}
 
-	return c.finishAuth(v1.Location)
+	err = c.finishAuth(v1.Location, true)
+
+	// Verification may return a pass token without a service token.
+	// Repeat the login using the obtained pass token.
+	if errors.Is(err, errMissingServiceToken) {
+		return c.LoginWithToken(c.userID, c.passToken)
+	}
+
+	return err
 }
 
 func (c *Cloud) getCaptcha(captchaURL string) error {
@@ -205,6 +213,11 @@ func (c *Cloud) authStart(notificationURL string) error {
 	}
 	if _, err = readLoginResponse(res.Body, &v1); err != nil {
 		return err
+	}
+
+	// Only phone and email verification are supported.
+	if v1.Flag != 4 && v1.Flag != 8 {
+		return fmt.Errorf("xiaomi: unsupported verify flag: %d", v1.Flag)
 	}
 
 	c.auth["flag"] = strconv.Itoa(v1.Flag)
@@ -313,12 +326,20 @@ func (l *LoginError) Error() string {
 	return ""
 }
 
-func (c *Cloud) finishAuth(location string) error {
+var errMissingServiceToken = errors.New("xiaomi: missing serviceToken")
+
+func (c *Cloud) finishAuth(location string, followSkip bool) error {
 	res, err := c.client.Get(location)
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("xiaomi: %s", res.Status)
+	}
+
+	final := res.Request.URL
 
 	// LoginWithVerify
 	//   - userId, cUserId, serviceToken from cookies
@@ -355,7 +376,31 @@ func (c *Cloud) finishAuth(location string) error {
 		res = res.Request.Response
 	}
 
+	// Xiaomi may stop on a confirmation page containing skipUrl.
+	// Follow it once, after collecting the credentials from redirects.
+	if skipURL := final.Query().Get("skipUrl"); followSkip && skipURL != "" {
+		u, err := final.Parse(skipURL)
+		if err != nil {
+			return err
+		}
+		return c.finishAuth(u.String(), false)
+	}
+
+	// Do not report successful login without valid credentials.
+	if c.userID == "" || c.passToken == "" {
+		return errors.New("xiaomi: missing userId or passToken")
+	}
+
+	if serviceToken == "" {
+		return errMissingServiceToken
+	}
+
+	if len(c.ssecurity) == 0 {
+		return errors.New("xiaomi: missing ssecurity")
+	}
+
 	c.cookies = fmt.Sprintf("userId=%s; cUserId=%s; serviceToken=%s", c.userID, cUserId, serviceToken)
+	c.auth = nil
 
 	return nil
 }
@@ -378,14 +423,25 @@ func (c *Cloud) LoginWithToken(userID, passToken string) error {
 		PassToken string `json:"passToken"`
 		Location  string `json:"location"`
 	}
-	if _, err = readLoginResponse(res.Body, &v1); err != nil {
+	body, err := readLoginResponse(res.Body, &v1)
+	if err != nil {
 		return err
 	}
 
-	c.ssecurity = v1.Ssecurity
-	c.passToken = v1.PassToken
+	if v1.Location == "" {
+		return fmt.Errorf("xiaomi: %s", body)
+	}
 
-	return c.finishAuth(v1.Location)
+	c.userID = userID
+	c.ssecurity = v1.Ssecurity
+	c.passToken = passToken
+
+	// Xiaomi may not return a new pass token.
+	if v1.PassToken != "" {
+		c.passToken = v1.PassToken
+	}
+
+	return c.finishAuth(v1.Location, true)
 }
 
 func (c *Cloud) UserToken() (string, string) {

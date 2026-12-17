@@ -1,28 +1,22 @@
 package exec
 
 import (
-	"bufio"
-	"crypto/md5"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/app"
-	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
-	pkg "github.com/AlexxIT/go2rtc/pkg/rtsp"
+	"github.com/AlexxIT/go2rtc/pkg/exec"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 	"github.com/AlexxIT/go2rtc/pkg/shell"
+	"github.com/AlexxIT/go2rtc/pkg/wav"
 	"github.com/rs/zerolog"
 )
 
@@ -37,239 +31,255 @@ func Init() {
 
 	allowPaths = cfg.Mod.AllowPaths
 
-	rtsp.HandleFunc(func(conn *pkg.Conn) bool {
-		waitersMu.Lock()
-		waiter := waiters[conn.URL.Path]
-		waitersMu.Unlock()
-
-		if waiter == nil {
-			return false
-		}
-
-		// unblocking write to channel
-		select {
-		case waiter <- conn:
-			return true
-		default:
-			return false
-		}
+	// Adding this to `exec` because the backchannel depends on it anyway.
+	format.Register(nut.Signature, func(rd core.PeekReader) (core.Producer, error) {
+		return nut.Open(rd)
+	})
+	format.Register(wav.FourCC, func(rd core.PeekReader) (core.Producer, error) {
+		return wav.Open(rd)
 	})
 
-	streams.HandleFunc("exec", execHandle)
+	streams.HandleFunc("exec", func(rawURL string) (core.Producer, error) {
+		rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
+		return Open(rawURL, rawURL[5:], streams.ParseQuery(rawQuery), nil)
+	})
+	streams.HandleOutputFunc("nut", outputNUT)
+	streams.HandleOutputFunc("wav", outputWAV)
 	streams.MarkInsecure("exec")
 
 	log = app.GetLogger("exec")
 }
 
 var allowPaths []string
+var log zerolog.Logger
 
-func execHandle(rawURL string) (prod core.Producer, err error) {
-	rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
-	query := streams.ParseQuery(rawQuery)
+// Input attaches stdin before the output is opened. The returned cleanup
+// is called asynchronously after the process exits, even on startup failure.
+// Closing the supplied writer sends EOF to stdin without stopping the child.
+// Return nil cleanup if there are no attached resources to release.
+type Input func(io.WriteCloser) (func(), error)
 
-	var path string
-
-	// RTSP flow should have `{output}` inside URL
-	// pipe flow may have `#{params}` inside URL
-	if i := strings.Index(rawURL, "{output}"); i > 0 {
-		if rtsp.Port == "" {
-			return nil, errors.New("exec: rtsp module disabled")
-		}
-
-		sum := md5.Sum([]byte(rawURL))
-		path = "/" + hex.EncodeToString(sum[:])
-		rawURL = rawURL[:i] + "rtsp://127.0.0.1:" + rtsp.Port + path + rawURL[i+8:]
-	}
-
-	cmd := shell.NewCommand(rawURL[5:]) // remove `exec:`
-	cmd.Stderr = &logWriter{
-		buf:   make([]byte, 512),
-		debug: log.Debug().Enabled(),
-	}
-
-	if allowPaths != nil && !slices.Contains(allowPaths, cmd.Args[0]) {
-		_ = cmd.Close()
-		return nil, errors.New("exec: bin not in allow_paths: " + cmd.Args[0])
-	}
-
-	if s := query.Get("killsignal"); s != "" {
-		sig := syscall.Signal(core.Atoi(s))
-		cmd.Cancel = func() error {
-			log.Debug().Msgf("[exec] kill with signal=%d", sig)
-			return cmd.Process.Signal(sig)
-		}
-	}
-
-	if s := query.Get("killtimeout"); s != "" {
-		cmd.WaitDelay = time.Duration(core.Atoi(s)) * time.Second
-	}
-
-	if query.Get("backchannel") == "1" {
-		return pcm.NewBackchannel(cmd, query.Get("audio"))
-	}
-
-	var timeout time.Duration
-	if s := query.Get("starttimeout"); s != "" {
-		timeout = time.Duration(core.Atoi(s)) * time.Second
-	} else {
-		timeout = 30 * time.Second
-	}
-
-	if path == "" {
-		prod, err = handlePipe(rawURL, cmd)
-	} else {
-		prod, err = handleRTSP(rawURL, cmd, path, timeout)
-	}
-
-	if err != nil {
-		_ = cmd.Close()
-	}
-
-	return
+type backchannelProducer interface {
+	WithBackchannel(io.WriteCloser, string) (core.Producer, error)
 }
 
-func handlePipe(source string, cmd *shell.Command) (core.Producer, error) {
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
+// Open starts an external media source with optional input from a stream.
+// The input callback and the output transport are independent: a child can
+// receive media over stdin and publish it over stdout or a local server.
+func Open(source, command string, query url.Values, input Input) (_ core.Producer, err error) {
+	transport := "pipe"
+	var process *exec.Process
 
-	rd := struct {
-		io.Reader
-		io.Closer
-	}{
-		// add buffer for pipe reader to reduce syscall
-		bufio.NewReaderSize(stdout, core.BufferSize),
-		// stop cmd on close pipe call
-		cmd,
-	}
-
-	log.Debug().Strs("args", cmd.Args).Msg("[exec] run pipe")
-
-	ts := time.Now()
-
-	if err = cmd.Start(); err != nil {
-		return nil, err
-	}
-
-	prod, err := magic.Open(rd)
-	if err != nil {
-		return nil, fmt.Errorf("exec/pipe: %w\n%s", err, cmd.Stderr)
-	}
-
-	if info, ok := prod.(core.Info); ok {
-		info.SetProtocol("pipe")
-		setRemoteInfo(info, source, cmd.Args)
-	}
-
-	log.Debug().Stringer("launch", time.Since(ts)).Msg("[exec] run pipe")
-
-	return prod, nil
-}
-
-func handleRTSP(source string, cmd *shell.Command, path string, timeout time.Duration) (core.Producer, error) {
-	if log.Trace().Enabled() {
-		cmd.Stdout = os.Stdout
-	}
-
-	waiter := make(chan *pkg.Conn, 1)
-
-	waitersMu.Lock()
-	waiters[path] = waiter
-	waitersMu.Unlock()
-
+	// On failure, reap the child after releasing any reserved endpoint.
 	defer func() {
-		waitersMu.Lock()
-		delete(waiters, path)
-		waitersMu.Unlock()
+		if err != nil && process != nil {
+			err = finishStartup(process, err, transport)
+			log.Error().Err(err).Str("source", source).Send()
+		}
 	}()
 
-	log.Debug().Strs("args", cmd.Args).Msg("[exec] run rtsp")
+	var open func(*exec.Process) (connection, error)
+	var deadline time.Time
 
-	ts := time.Now()
+	opt := processOptions(query)
+	opt.Stdin = input != nil
 
-	if err := cmd.Start(); err != nil {
-		log.Error().Err(err).Str("source", source).Msg("[exec]")
+	isRTSP := strings.Contains(command, "{output}")
+	timeout := ioTimeout(query)
+
+	// Select the pipes and media endpoint before starting the process.
+	// The actual process launch is shared by all three cases.
+	switch {
+	case query.Get("backchannel") == "1":
+		// Legacy audio sinks use stdin exclusively and announce no stdout media.
+		if opt.Stdin {
+			return nil, errors.New("exec: backchannel owns stdin")
+		}
+		if isRTSP {
+			return nil, errors.New("exec: backchannel cannot publish RTSP")
+		}
+
+		// Validate the backchannel before launch and bind its writer afterwards.
+		writer := core.NewTimeoutWriter(nil, timeout)
+		backchannel, err := prepareBackchannel(query, writer)
+		if err != nil {
+			return nil, err
+		}
+
+		opt.Stdin = true
+		open = func(p *exec.Process) (connection, error) {
+			// Unlike pipeInput, closing this writer stops the child.
+			// Otherwise a write-only source could wait forever after a write error.
+			writer.DeadlineWriter = p
+			return backchannel, nil
+		}
+
+	case isRTSP:
+		// The legacy placeholder selects a local RTSP publisher. Reserve
+		// its URL before launch so even an immediate connection can be accepted.
+		publisher, err := streams.NewPublisher("rtsp")
+		if err != nil {
+			return nil, err
+		}
+
+		// Release the reservation on every return, not the claimed connection.
+		defer publisher.Close()
+
+		command = strings.Replace(command, "{output}", publisher.URL, 1)
+		transport = "rtsp"
+		open = func(p *exec.Process) (connection, error) {
+			return waitPublisher(p, publisher.Ready, deadline)
+		}
+
+	default:
+		// Reserve stdin before launch: a pipe cannot be added once the child
+		// is running. An explicit input always needs it; otherwise reserve it
+		// for reverse audio discovery unless backchannel=0 is set.
+		opt.Stdin = input != nil || query.Get("backchannel") != "0"
+		opt.Stdout = true
+		open = func(p *exec.Process) (connection, error) {
+			// Use a single buffered reader for probing and subsequent media reads.
+			// All startup reads share one absolute deadline, including metadata.
+			// Keep the per-read timeout disabled until discovery is complete.
+			rd := core.NewTimeoutReaderSize(p, 0, core.BufferSize)
+			if err := rd.SetReadDeadline(deadline); err != nil {
+				return nil, err
+			}
+
+			// Detect the media format and read its headers without consuming
+			// any buffered media packets needed by the producer.
+			prod, err := format.Open(rd)
+			if err != nil {
+				return nil, err
+			}
+
+			// Input has already attached its writer before this callback runs.
+			// Never discover or close a reverse channel on an occupied stdin.
+			if input == nil && opt.Stdin {
+				// Only formats supporting backchannels need to inspect their
+				// metadata. They may return a producer with an audio sink.
+				if bc, ok := prod.(backchannelProducer); ok {
+					// A duplex source may keep streaming even if its speaker
+					// fails. Close only stdin on write errors in that case.
+					// A speaker-only source must stop the child on failure.
+					var writer core.DeadlineWriter = p
+					if len(prod.GetMedias()) != 0 {
+						writer = pipeInput{p}
+					}
+					// The parent selects the reverse audio format.
+					audio := query.Get("audio")
+					if audio == "" {
+						audio = "PCML/16000"
+					}
+					prod, err = bc.WithBackchannel(core.NewTimeoutWriter(writer, timeout), audio)
+					if err != nil {
+						return nil, err
+					}
+				}
+
+				// Without a reverse channel, close only stdin. The child sees
+				// EOF while stdout remains available for streaming.
+				if _, ok := prod.(core.Consumer); !ok {
+					_ = p.CloseStdin()
+				}
+			}
+
+			// A metadata-only producer needs a reverse transport to be usable.
+			if len(prod.GetMedias()) == 0 {
+				return nil, errors.New("exec: no media")
+			}
+
+			// Discovery is complete. Clear the absolute startup deadline even
+			// if the streaming timeout is disabled, then allow each transport
+			// read to use a fresh deadline. Buffered reads need no new deadline.
+			_ = rd.SetReadDeadline(time.Time{})
+			rd.Timeout = timeout
+			return prod, nil
+		}
+	}
+
+	// Validate the final executable name after substituting placeholders.
+	args := shell.QuoteSplit(command)
+	if len(args) == 0 || args[0] == "" {
+		return nil, errors.New("exec: empty command")
+	}
+	if allowPaths != nil && !slices.Contains(allowPaths, args[0]) {
+		return nil, errors.New("exec: bin not in allow_paths: " + args[0])
+	}
+
+	log.Debug().Strs("args", args).Msg("[exec] run " + transport)
+	started := time.Now()
+	if timeout := startTimeout(query); timeout > 0 {
+		deadline = started.Add(timeout)
+	}
+
+	process, err = exec.Start(args, opt)
+	if err != nil {
+		log.Error().Err(err).Str("source", source).Send()
 		return nil, err
 	}
 
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		// haven't received data from app in timeout
-		log.Error().Str("source", source).Msg("[exec] timeout")
-		return nil, errors.New("exec: timeout")
-	case <-cmd.Done():
-		// app fail before we receive any data
-		return nil, fmt.Errorf("exec/rtsp\n%s", cmd.Stderr)
-	case prod := <-waiter:
-		// app started successfully
-		log.Debug().Stringer("launch", time.Since(ts)).Msg("[exec] run rtsp")
-		setRemoteInfo(prod, source, cmd.Args)
-		prod.OnClose = cmd.Close
-		return prod, nil
-	}
-}
-
-// internal
-
-var (
-	log       zerolog.Logger
-	waiters   = make(map[string]chan *pkg.Conn)
-	waitersMu sync.Mutex
-)
-
-type logWriter struct {
-	buf   []byte
-	debug bool
-	n     int
-}
-
-func (l *logWriter) String() string {
-	if l.n == len(l.buf) {
-		return string(l.buf) + "..."
-	}
-	return string(l.buf[:l.n])
-}
-
-func (l *logWriter) Write(p []byte) (n int, err error) {
-	if l.n < cap(l.buf) {
-		l.n += copy(l.buf[l.n:], p)
-	}
-	n = len(p)
-	if l.debug {
-		if p = trimSpace(p); p != nil {
-			log.Debug().Msgf("[exec] %s", p)
+	// A transcoder may need input before it can announce its output tracks.
+	if input != nil {
+		cleanup, err := input(core.NewTimeoutWriter(pipeInput{process}, timeout))
+		if cleanup != nil {
+			// Schedule cleanup even if input returned an error after attaching tracks.
+			// Cleanup may need producer locks held by the caller of Open.
+			go func() {
+				<-process.Done()
+				cleanup()
+			}()
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
-	return
-}
 
-func trimSpace(b []byte) []byte {
-	start := 0
-	stop := len(b)
-	for ; start < stop; start++ {
-		if b[start] >= ' ' {
-			break // trim all ASCII before 0x20
-		}
+	// Input and output share the startup budget. Input itself is synchronous.
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return nil, os.ErrDeadlineExceeded
 	}
-	for ; ; stop-- {
-		if stop == start {
-			return nil // skip empty output
-		}
-		if b[stop-1] > ' ' {
-			break // trim all ASCII before 0x21
-		}
+
+	// Discover the output media only after the input has been attached.
+	conn, err := open(process)
+	if err != nil {
+		return nil, err
 	}
-	return b[start:stop]
+
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		_ = process.Close()
+		_ = conn.Stop()
+		return nil, os.ErrDeadlineExceeded
+	}
+
+	// Configure streaming deadlines after opening the media endpoint.
+	if p, ok := conn.(interface{ SetTimeout(time.Duration) }); ok {
+		p.SetTimeout(timeout)
+	}
+
+	info, ok := conn.(core.Info)
+	if !ok {
+		_ = process.Close()
+		_ = conn.Stop()
+		return nil, errors.New("exec: missing producer info")
+	}
+	if opt.Stdout {
+		info.SetProtocol("pipe")
+	}
+	setRemoteInfo(info, source, args)
+
+	log.Debug().Stringer("launch", time.Since(started)).Msg("[exec] run " + transport)
+
+	// Transfer ownership of the process and media endpoint to streams.
+	return wrapProducer(conn, info, process, transport), nil
 }
 
 func setRemoteInfo(info core.Info, source string, args []string) {
 	info.SetSource(source)
 
-	if i := core.Index(args, "-i"); i > 0 && i < len(args)-1 {
+	// For FFmpeg-style commands, expose the actual remote input URL rather
+	// than the local pipe or publisher address when one is available.
+	if i := slices.Index(args, "-i"); i > 0 && i < len(args)-1 {
 		rawURL := args[i+1]
 		if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
 			info.SetRemoteAddr(u.Host)

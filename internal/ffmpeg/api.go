@@ -2,8 +2,9 @@ package ffmpeg
 
 import (
 	"net/http"
-	"strings"
+	"net/url"
 
+	"github.com/AlexxIT/go2rtc/internal/ffmpeg/virtual"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 )
 
@@ -31,12 +32,12 @@ func apiFFmpeg(w http.ResponseWriter, r *http.Request) {
 			src = "ffmpeg:" + s + "#audio=auto"
 		}
 	} else if s = query.Get("text"); s != "" {
-		if strings.IndexAny(s, `'"&%$`) < 0 {
-			src = "ffmpeg:tts?text=" + s
-			if s = query.Get("voice"); s != "" {
-				src += "&voice=" + s
-			}
-			src += "#audio=auto"
+		q := "text=" + url.QueryEscape(s)
+		if voice := query.Get("voice"); voice != "" {
+			q += "&voice=" + url.QueryEscape(voice)
+		}
+		if virtual.GetInputTTS(q) != "" {
+			src = "ffmpeg:tts?" + q + "#audio=auto"
 		}
 	}
 

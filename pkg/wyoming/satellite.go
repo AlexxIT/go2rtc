@@ -8,8 +8,9 @@ import (
 	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 	"github.com/AlexxIT/go2rtc/pkg/pcm/s16le"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -196,7 +197,7 @@ func (s *satellite) playAudio(codec *core.Codec, rd io.Reader) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	prod := pcm.OpenSync(codec, rd)
+	prod := pipe.OpenSync(codec, rd)
 	prod.OnClose(cancel)
 
 	if err := s.srv.SndHandler(prod); err != nil {
@@ -218,7 +219,9 @@ func newMicConsumer(onData func(chunk []byte)) *micConsumer {
 		{
 			Kind:      core.KindAudio,
 			Direction: core.DirectionSendonly,
-			Codecs:    pcm.ConsumerCodecs(),
+			// The satellite protocol expects 16 kHz, 16-bit mono audio.
+			Codecs:         []*core.Codec{{Name: core.CodecPCML, ClockRate: 16000, Channels: 1}},
+			AllowTranscode: true,
 		},
 	}
 
@@ -234,18 +237,18 @@ func newMicConsumer(onData func(chunk []byte)) *micConsumer {
 }
 
 func (c *micConsumer) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
-	src := track.Codec
-	dst := &core.Codec{
-		Name:      core.CodecPCML,
-		ClockRate: 16000,
-		Channels:  1,
+	sender := core.NewSender(media, codec)
+	sender.Handler = repack(func(packet *core.Packet) {
+		c.onData(packet.Payload)
+	})
+
+	// Convert before repacking into 20 ms chunks in the output format.
+	if !transcode.SameFormat(codec, track.Codec) {
+		sender.Handler = transcode.Handler(codec, track.Codec, sender.Handler)
+		if sender.Handler == nil {
+			return fmt.Errorf("wyoming: unsupported audio transcoding")
+		}
 	}
-	sender := core.NewSender(media, dst)
-	sender.Handler = pcm.TranscodeHandler(dst, src,
-		repack(func(packet *core.Packet) {
-			c.onData(packet.Payload)
-		}),
-	)
 	sender.HandleRTP(track)
 	c.Senders = append(c.Senders, sender)
 	return nil

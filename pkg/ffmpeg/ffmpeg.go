@@ -13,6 +13,11 @@ const (
 	Version60 = "60.  3"
 	Version61 = "60. 16"
 	Version70 = "61.  1"
+	Version71 = "61.  7"
+	Version80 = "62.  3"
+	Version81 = "62. 12"
+	Version90 = "63.  1"
+	Version91 = "63. 16"
 )
 
 type Args struct {
@@ -54,7 +59,15 @@ func (a *Args) HasFilters(filters ...string) bool {
 func (a *Args) String() string {
 	b := bytes.NewBuffer(make([]byte, 0, 512))
 
-	b.WriteString(a.Bin)
+	// quote binary path with spaces (ex. C:\Program Files\ffmpeg.exe),
+	// so shell.QuoteSplit keeps it as a single argument
+	if strings.Contains(a.Bin, " ") {
+		b.WriteByte('"')
+		b.WriteString(a.Bin)
+		b.WriteByte('"')
+	} else {
+		b.WriteString(a.Bin)
+	}
 
 	if a.Global != "" {
 		b.WriteByte(' ')

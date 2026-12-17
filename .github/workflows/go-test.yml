@@ -1,0 +1,39 @@
+name: Go tests
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/go*'
+      - 'internal/**'
+      - 'pkg/**'
+      - '*go*'
+      - '!**/*.md'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Run Go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run tests
+        run: go test ./... -timeout 15s

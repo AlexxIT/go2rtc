@@ -103,29 +103,23 @@ func (c *Client) ReadPacket() (hdr, payload []byte, err error) {
 	if err != nil {
 		return
 	}
-	payload, err = c.decodePayload(hdr[0], payload)
+	if c.key != nil {
+		payload, err = decodePayload(c.model, hdr[0], payload, c.key)
+	}
 	return
 }
 
-func (c *Client) decodePayload(codec byte, payload []byte) ([]byte, error) {
-	if c.key == nil {
+func decodePayload(model string, codec byte, payload, key []byte) ([]byte, error) {
+	// IPC017 encrypts video but sends proprietary PCMA packets as-is.
+	if model == ModelIPC017 && !tutk.IsVideoCodec(codec) {
 		return payload, nil
 	}
-
-	switch {
-	case c.model == ModelIPC017:
-		// IPC017 encrypts video but sends its proprietary PCMA packets as-is.
-		if tutk.IsVideoCodec(codec) {
-			return crypto.Decode(payload, c.key)
-		}
-		return payload, nil
-	case c.model == ModelAqaraG2 && codec == tutk.CodecH265:
-		return DecodeVideo(payload, c.key)
-	default:
-		// ModelAqaraG2: audio AAC
-		// ModelIMILABA1: video HEVC, audio PCMA
-		return crypto.Decode(payload, c.key)
+	if model == ModelAqaraG2 && (codec == tutk.CodecH265 || codec == tutk.CodecH264) {
+		return DecodeVideo(payload, key)
 	}
+	// ModelAqaraG2: audio AAC
+	// ModelIMILABA1: video HEVC, audio PCMA
+	return crypto.Decode(payload, key)
 }
 
 const (
@@ -162,7 +156,7 @@ func (c *Client) StartMedia(video, audio string) error {
 			c.WriteCommandJSON(0x0704, `{}`), // don't know why
 		)
 
-	case ModelIMILABA1, ModelIPC017, ModelMijia:
+	case ModelIMILABA1, ModelIPC017, ModelMijia, ModelMijiaIPCB:
 		// 0 - auto, 1 - low, 3 - hd
 		switch video {
 		case "", "hd":
@@ -237,7 +231,14 @@ func (c *Client) StopMedia() error {
 }
 
 func DecodeVideo(data, key []byte) ([]byte, error) {
-	if string(data[:4]) == "\x00\x00\x00\x01" || data[8] == 0 {
+	if len(data) >= 4 && string(data[:4]) == "\x00\x00\x00\x01" {
+		return data, nil
+	}
+
+	if len(data) < 9 {
+		return nil, nil
+	}
+	if data[8] == 0 {
 		return data, nil
 	}
 
@@ -246,10 +247,16 @@ func DecodeVideo(data, key []byte) ([]byte, error) {
 		return nil, fmt.Errorf("xiaomi: unsupported encryption")
 	}
 
+	if len(data) < 17 {
+		return nil, nil
+	}
 	nonce8 := data[:8]
-	i1 := binary.LittleEndian.Uint32(data[9:])
-	i2 := binary.LittleEndian.Uint32(data[13:])
+	i1 := uint64(binary.LittleEndian.Uint32(data[9:]))
+	i2 := uint64(binary.LittleEndian.Uint32(data[13:]))
 	data = data[17:]
+	if i1+i2 > uint64(len(data)) {
+		return nil, nil
+	}
 	src := data[i1 : i1+i2]
 
 	for i := 32; i+16 < len(src); i += 160 {
@@ -264,12 +271,13 @@ func DecodeVideo(data, key []byte) ([]byte, error) {
 }
 
 const (
-	ModelAqaraG2  = "lumi.camera.gwagl01"
-	ModelIMILABA1 = "chuangmi.camera.ipc019e"
-	ModelIPC017   = "chuangmi.camera.ipc017"
-	ModelLoockV1  = "loock.cateye.v01"
-	ModelXiaobai  = "chuangmi.camera.xiaobai"
-	ModelXiaofang = "isa.camera.isc5"
+	ModelAqaraG2   = "lumi.camera.gwagl01"
+	ModelIMILABA1  = "chuangmi.camera.ipc019e"
+	ModelIPC017    = "chuangmi.camera.ipc017"
+	ModelMijiaIPCB = "chuangmi.camera.ipc019b"
+	ModelLoockV1   = "loock.cateye.v01"
+	ModelXiaobai   = "chuangmi.camera.xiaobai"
+	ModelXiaofang  = "isa.camera.isc5"
 	// ModelMijia support miss format for new fw and legacy format for old fw
 	ModelMijia = "chuangmi.camera.v2"
 	// ModelDafang support miss format for new fw and legacy format for old fw
@@ -278,7 +286,7 @@ const (
 
 func Supported(model string) bool {
 	switch model {
-	case ModelAqaraG2, ModelIMILABA1, ModelIPC017, ModelLoockV1, ModelXiaobai, ModelXiaofang:
+	case ModelAqaraG2, ModelIMILABA1, ModelIPC017, ModelLoockV1, ModelMijiaIPCB, ModelXiaobai, ModelXiaofang:
 		return true
 	}
 	return false

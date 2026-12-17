@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 )
 
 type Server struct {
@@ -74,7 +74,7 @@ func (s *Server) Serve() error {
 	for s.HasShares() {
 		s.Fire("connect to tracker: " + s.URL)
 
-		ws, _, err := websocket.DefaultDialer.Dial(s.URL, nil)
+		ws, err := websocket.Dial(s.URL)
 		if err != nil {
 			s.Fire(err)
 			time.Sleep(time.Minute)

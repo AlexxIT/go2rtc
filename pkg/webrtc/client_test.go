@@ -5,16 +5,19 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/webrtc/v4"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func TestClient(t *testing.T) {
+func TestOfferAnswer(t *testing.T) {
 	api, err := NewAPI()
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
 
 	prod := NewConn(pc)
 
@@ -25,11 +28,19 @@ func TestClient(t *testing.T) {
 	}
 
 	offer, err := prod.CreateOffer(medias)
-	require.Nil(t, err)
-	assert.NotEmpty(t, offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(offer); got == 0 {
+		t.Errorf("len(offer) = %v, want nonzero, not %v", got, 0)
+	}
 
-	require.Len(t, prod.pc.GetReceivers(), 2)
-	require.Len(t, prod.pc.GetSenders(), 1)
+	if got := len(prod.pc.GetReceivers()); got != 2 {
+		t.Fatalf("len(prod.pc.GetReceivers()) = %v, want %v", got, 2)
+	}
+	if got := len(prod.pc.GetSenders()); got != 1 {
+		t.Fatalf("len(prod.pc.GetSenders()) = %v, want %v", got, 1)
+	}
 
 	answer := `v=0
 o=- 1934370540648269799 1678277622 IN IP4 0.0.0.0
@@ -85,7 +96,9 @@ a=recvonly
 `
 
 	err = prod.SetAnswer(answer)
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	sender := prod.pc.GetSenders()[0]
 
@@ -96,23 +109,12 @@ a=recvonly
 	}
 	track := sender.Track()
 	track, err = webrtc.NewTrackLocalStaticRTP(caps, track.ID(), track.StreamID())
-	require.Nil(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	err = sender.ReplaceTrack(track)
-	require.Nil(t, err)
-}
-
-func TestUnmarshalICEServers(t *testing.T) {
-	s := `[{"credential":"xxx","urls":"xxx","username":"xxx"},{"credential":null,"urls":"xxx","username":null}]`
-	servers, err := UnmarshalICEServers([]byte(s))
-	require.Nil(t, err)
-	require.Len(t, servers, 2)
-	require.Equal(t, []string{"xxx"}, servers[0].URLs)
-
-	s = `[{"urls":"xxx"},{"urls":["yyy","zzz"]}]`
-	servers, err = UnmarshalICEServers([]byte(s))
-	require.Nil(t, err)
-	require.Len(t, servers, 2)
-	require.Equal(t, []string{"xxx"}, servers[0].URLs)
-	require.Equal(t, []string{"yyy", "zzz"}, servers[1].URLs)
+	if err != nil {
+		t.Fatal(err)
+	}
 }

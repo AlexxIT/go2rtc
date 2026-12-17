@@ -11,25 +11,41 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/pion/rtp"
 )
 
 type Producer struct {
 	core.Connection
-	rd *core.ReadBuffer
+	rd core.PeekReader
 
 	videoPT, audioPT uint8
 }
 
 func Dial(rawURL string) (core.Producer, error) {
 	rawURL, _ = strings.CutPrefix(rawURL, "eseecloud")
-	res, err := http.Get("http" + rawURL)
+
+	req, err := http.NewRequest("GET", "http"+rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	prod, err := Open(res.Body)
+	res, err := xnet.Do(req)
 	if err != nil {
+		return nil, err
+	}
+
+	if res.StatusCode != http.StatusOK {
+		_ = res.Body.Close()
+		return nil, errors.New(res.Status)
+	}
+
+	body := res.Body.(core.DeadlineReader)
+	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
+
+	prod, err := Open(rd)
+	if err != nil {
+		_ = rd.Close()
 		return nil, err
 	}
 
@@ -41,14 +57,14 @@ func Dial(rawURL string) (core.Producer, error) {
 	return prod, nil
 }
 
-func Open(r io.Reader) (core.Producer, error) {
+func Open(rd core.PeekReader) (core.Producer, error) {
 	prod := &Producer{
 		Connection: core.Connection{
 			ID:         core.NewID(),
 			FormatName: "eseecloud",
-			Transport:  r,
+			Transport:  rd,
 		},
-		rd: core.NewReadBuffer(r),
+		rd: rd,
 	}
 
 	if err := prod.probe(); err != nil {
@@ -69,8 +85,7 @@ func (p *Producer) probe() error {
 		return io.EOF
 	}
 
-	b = make([]byte, i+4)
-	_, _ = p.rd.Read(b)
+	b = b[:i+4]
 
 	re := regexp.MustCompile(`m=(video|audio) (\d+) (\w+)/(\d+)\S*`)
 	for _, item := range re.FindAllStringSubmatch(string(b), 2) {
@@ -106,7 +121,8 @@ func (p *Producer) probe() error {
 		}
 	}
 
-	return nil
+	_, err = p.rd.Discard(len(b))
+	return err
 }
 
 func (p *Producer) Start() error {

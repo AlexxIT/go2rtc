@@ -35,6 +35,11 @@ func getReplacer() *strings.Replacer {
 	defer secretsMu.Unlock()
 
 	if secretsReplacer == nil {
+		// longest first, so a secret that contains another secret is masked as a whole
+		slices.SortFunc(secrets, func(a, b string) int {
+			return len(b) - len(a)
+		})
+
 		oldnew := make([]string, 0, 2*len(secrets))
 		for _, s := range secrets {
 			oldnew = append(oldnew, s, "***")
@@ -64,9 +69,9 @@ func SecretString(s string) string {
 }
 
 func SecretWrite(w io.Writer, s string) (n int, err error) {
-	re := getReplacer()
-	s = userinfoRegexp.ReplaceAllString(s, `://***@`)
-	return re.WriteString(w, s)
+	// Replacer.WriteString issues several partial writes on each replacement,
+	// but consumers (zerolog, HTTP) expect the whole masked output at once.
+	return io.WriteString(w, SecretString(s))
 }
 
 func SecretWriter(w io.Writer) io.Writer {
@@ -78,7 +83,10 @@ type secretWriter struct {
 }
 
 func (s *secretWriter) Write(b []byte) (int, error) {
-	return SecretWrite(s.w, string(b))
+	if _, err := SecretWrite(s.w, string(b)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 func SecretResponse(w http.ResponseWriter) http.ResponseWriter {
@@ -90,5 +98,8 @@ type secretResponse struct {
 }
 
 func (s *secretResponse) Write(b []byte) (int, error) {
-	return SecretWrite(s.ResponseWriter, string(b))
+	if _, err := SecretWrite(s.ResponseWriter, string(b)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }

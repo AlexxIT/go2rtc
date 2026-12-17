@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="216" viewBox="0 0 900 216">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9.5" refY="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#235b3d"/></marker>
+  </defs>
+  <rect x="1" y="1" width="898" height="214" rx="16" fill="#fbfdfc" stroke="#dce8df" stroke-width="2"/>
+  <g transform="translate(70 -2)" font-family="'Segoe UI', Arial, sans-serif" font-size="18" font-weight="600" text-anchor="middle">
+    <g fill="#edf7f0" stroke="#6bab80" stroke-width="1.5"><rect x="24" y="146" width="116" height="48" rx="10"/><rect x="620" y="146" width="116" height="48" rx="10"/><rect x="285" y="24" width="190" height="48" rx="10"/></g>
+    <g fill="#235b3d"><rect x="285" y="146" width="190" height="48" rx="10"/></g>
+    <g stroke="#235b3d" stroke-width="2.25" fill="none" marker-end="url(#arrow)"><path d="M140 170H280"/><path d="M475 170H615"/><path d="M330 146V73"/><path d="M430 72V145"/></g>
+    <g fill="#21352b"><text x="82" y="175">Camera</text><text x="678" y="175">Browser</text><text x="380" y="53">FFmpeg</text><text x="380" y="175" fill="#fff">go2rtc</text></g>
+    <g fill="#21352b" font-size="16" font-weight="400"><text x="210" y="160">AAC-LC</text><text x="548" y="160">Opus</text><text x="302" y="114" text-anchor="end">AAC-LC</text><text x="458" y="114" text-anchor="start">Opus</text></g>
+  </g>
+</svg>

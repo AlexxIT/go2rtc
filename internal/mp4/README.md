@@ -1,5 +1,8 @@
 # MP4
 
+This module handles MP4 and fragmented MP4 (fMP4).
+MPEG-1 and MPEG-2 formats, MP3 audio and ADTS belong to the separate [mpeg](../mpeg/README.md) module.
+
 This module provides several features:
 
 1. MSE stream (fMP4 over WebSocket)

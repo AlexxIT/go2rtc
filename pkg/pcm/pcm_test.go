@@ -1,79 +1,44 @@
 package pcm
 
 import (
-	"encoding/hex"
-	"fmt"
+	"bytes"
+	"slices"
 	"testing"
-
-	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
-func TestTranscode(t *testing.T) {
-	tests := []struct {
-		name   string
-		src    core.Codec
-		dst    core.Codec
-		source string
-		expect string
-	}{
-		{
-			name:   "s16be->s16be",
-			src:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 1},
-			dst:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 1},
-			source: "FCCA00130343062808130B510D9E0F7610DA111113EA15BD16F2168215D41561",
-			expect: "FCCA00130343062808130B510D9E0F7610DA111113EA15BD16F2168215D41561",
-		},
-		{
-			name:   "s16be->s16le",
-			src:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 1},
-			dst:    core.Codec{Name: core.CodecPCML, ClockRate: 8000, Channels: 1},
-			source: "FCCA00130343062808130B510D9E0F7610DA111113EA15BD16F2168215D41561",
-			expect: "CAFC1300430328061308510B9E0D760FDA101111EA13BD15F2168216D4156115",
-		},
-		{
-			name:   "s16be->mulaw",
-			src:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 1},
-			dst:    core.Codec{Name: core.CodecPCMU, ClockRate: 8000, Channels: 1},
-			source: "FCCA00130343062808130B510D9E0F7610DA111113EA15BD16F2168215D41561",
-			expect: "52FDD1C5BEB8B3B0AEAEABA9A8A8A9AA",
-		},
-		{
-			name:   "s16be->alaw",
-			src:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 1},
-			dst:    core.Codec{Name: core.CodecPCMA, ClockRate: 8000, Channels: 1},
-			source: "FCCA00130343062808130B510D9E0F7610DA111113EA15BD16F2168215D41561",
-			expect: "7CD4FFED95939E9B8584868083838080",
-		},
-		{
-			name:   "2ch->1ch",
-			src:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 2},
-			dst:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 1},
-			source: "FCCAFCCA001300130343034306280628081308130B510B510D9E0D9E0F760F76",
-			expect: "FCCA00130343062808130B510D9E0F76",
-		},
-		{
-			name:   "1ch->2ch",
-			src:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 1},
-			dst:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 2},
-			source: "FCCA00130343062808130B510D9E0F76",
-			expect: "FCCAFCCA001300130343034306280628081308130B510B510D9E0D9E0F760F76",
-		},
-		{
-			name:   "16khz->8khz",
-			src:    core.Codec{Name: core.CodecPCM, ClockRate: 16000, Channels: 1},
-			dst:    core.Codec{Name: core.CodecPCM, ClockRate: 8000, Channels: 1},
-			source: "FCCAFCCA001300130343034306280628081308130B510B510D9E0D9E0F760F76",
-			expect: "FCCA00130343062808130B510D9E0F76",
-		},
+func TestG711MinPCM(t *testing.T) {
+	for _, encode := range []func(int16) byte{PCMtoPCMA, PCMtoPCMU} {
+		if got, want := encode(-32768), encode(-32767); got != want {
+			t.Fatalf("minimum PCM: got %02x, want %02x", got, want)
+		}
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			f := Transcode(&test.dst, &test.src)
-			b, _ := hex.DecodeString(test.source)
-			b = f(b)
-			s := fmt.Sprintf("%X", b)
-			require.Equal(t, test.expect, s)
-		})
+}
+
+func TestFlipEndian(t *testing.T) {
+	src := []byte{1, 2, 3}
+	if got := FlipEndian(src); !bytes.Equal(got, []byte{2, 1}) {
+		t.Fatalf("endian: %x", got)
+	}
+}
+
+func TestStereoToMono(t *testing.T) {
+	src := []int16{100, 200, -32768, -32768, 32767, 32767, -32768, 32767, -2, -1, 123}
+	want := []int16{150, -32768, 32767, 0, -1}
+	if got := StereoToMono(src); !slices.Equal(got, want) {
+		t.Fatalf("mono: %v, want %v", got, want)
+	}
+	if len(StereoToMono(nil)) != 0 {
+		t.Fatal("empty input produced output")
+	}
+}
+
+func TestMonoToStereo(t *testing.T) {
+	src := []int16{0, -32768, 32767, 123}
+	want := []int16{0, 0, -32768, -32768, 32767, 32767, 123, 123}
+	if got := MonoToStereo(src); !slices.Equal(got, want) {
+		t.Fatalf("stereo: %v, want %v", got, want)
+	}
+	if len(MonoToStereo(nil)) != 0 {
+		t.Fatal("empty input produced output")
 	}
 }

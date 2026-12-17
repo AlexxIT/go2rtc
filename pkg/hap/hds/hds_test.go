@@ -6,30 +6,41 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
 func TestEncryption(t *testing.T) {
 	key := []byte(core.RandString(16, 0))
 	salt := core.RandString(32, 0)
 
-	c, err := Client(nil, key, salt, true)
-	require.NoError(t, err)
+	c, err := NewConn(nil, key, salt, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	buf := bytes.NewBuffer(nil)
 	c.wr = bufio.NewWriter(buf)
 
 	n, err := c.Write([]byte("test"))
-	require.NoError(t, err)
-	require.Equal(t, 4, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := n; got != 4 {
+		t.Fatalf("n = %v, want %v", got, 4)
+	}
 
-	c, err = Client(nil, key, salt, false)
+	c, err = NewConn(nil, key, salt, false)
 	c.rd = bufio.NewReader(buf)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	b := make([]byte, 32)
 	n, err = c.Read(b)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, "test", string(b[:n]))
+	if got := string(b[:n]); got != "test" {
+		t.Fatalf("string(b[:n]) = %q, want %q", got, "test")
+	}
 }

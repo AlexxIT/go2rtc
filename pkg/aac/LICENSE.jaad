@@ -1,0 +1,17 @@
+JAAD (Java Advanced Audio Decoder)
+
+Original author: in-somnia
+Original project: https://sourceforge.net/projects/jaadec/
+
+Portions of the AAC-LC decoder are derived from JAAD,
+SourceForge SVN revision 157 (2014-08-19).
+
+JAAD was released into the public domain by its original author:
+https://jaadec.sourceforge.net/
+
+The original project's licensing history is preserved at:
+https://github.com/dant3/jaad/commit/e63e5c8757f49bfbf3c785e3f259207144d153ac
+https://github.com/dant3/jaad/commit/ce1ac96204a802dbf71680969d74ae07f25d2afd
+
+The Go implementation and subsequent modifications are
+distributed under the MIT license of go2rtc.

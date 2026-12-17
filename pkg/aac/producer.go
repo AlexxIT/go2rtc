@@ -15,7 +15,7 @@ type Producer struct {
 }
 
 func Open(r io.Reader) (*Producer, error) {
-	rd := bufio.NewReader(r)
+	rd := core.NewBufferedReader(r)
 
 	b, err := rd.Peek(ADTSHeaderSize)
 	if err != nil {

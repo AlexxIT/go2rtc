@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
@@ -182,6 +184,17 @@ func Dial(rawURL string) (core.Producer, error) {
 						media.Codecs = codecs
 					}
 				}
+			}
+
+			// HEVC cameras send mic audio as RTP over the DataChannel, but the
+			// answer marks m=audio recvonly (talk path only), so SetAnswer gives
+			// us no recvonly audio media for consumers to subscribe to.
+			if codecs := client.api.GetAudioCodecs(); len(codecs) > 0 && !client.hasRecvAudio() {
+				client.conn.Medias = append(client.conn.Medias, &core.Media{
+					Kind:      core.KindAudio,
+					Direction: core.DirectionRecvonly,
+					Codecs:    codecs,
+				})
 			}
 		}
 	}
@@ -358,7 +371,8 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 
 	sender := core.NewSender(media, codec)
 
-	switch track.Codec.Name {
+	// Packetize the negotiated output format, not the input format.
+	switch codec.Name {
 	case core.CodecPCMA, core.CodecPCMU, core.CodecPCM, core.CodecPCML:
 		// Frame size affects audio delay with Tuya cameras:
 		// Browser sends standard 20ms frames (160 bytes for G.711), but this causes
@@ -366,6 +380,9 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 		// delay to ~2s. Higher values (320+ bytes) don't work and cause issues.
 		// Using 240 bytes (30ms) as optimal balance between latency and stability.
 		frameSize := 240
+
+		// RTP timestamps count sample frames, not bytes of PCM.
+		frames := uint32(frameSize / pcm.BytesPerFrame(codec))
 
 		var buf []byte
 		var seq uint16
@@ -390,7 +407,7 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 				}
 
 				seq++
-				ts += uint32(frameSize)
+				ts += frames
 				buf = buf[frameSize:]
 
 				c.conn.Send += pkt.MarshalSize()
@@ -405,10 +422,51 @@ func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Rece
 		}
 	}
 
+	// Tuya uses its own packetizer instead of webrtc.Conn.AddTrack.
+	// Convert to the negotiated encoding before collecting 240-byte frames.
+	if pcm.BytesPerRTPTick(codec) != 0 && !transcode.SameFormat(codec, track.Codec) {
+		sender.Handler = transcode.Handler(codec, track.Codec, sender.Handler)
+		if sender.Handler == nil {
+			return errors.New("tuya: unsupported audio transcoding")
+		}
+	}
+
 	sender.HandleRTP(track)
 	c.conn.Senders = append(c.conn.Senders, sender)
 
 	return nil
+}
+
+func (c *Client) hasRecvAudio() bool {
+	for _, media := range c.conn.Medias {
+		if media.Kind == core.KindAudio && media.Direction == core.DirectionRecvonly {
+			return true
+		}
+	}
+	return false
+}
+
+// reclockPCM - rebuild PCM RTP timestamps from the payload size
+// Tuya HEVC cameras stamp mic audio with a clock half the sample rate
+// (160 ticks per 320-sample 16kHz frame). Non-PCM codecs pass through.
+func reclockPCM(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
+	bpf := pcm.BytesPerFrame(codec)
+	if bpf == 0 {
+		return handler
+	}
+
+	var ts uint32
+	var init bool
+
+	return func(packet *rtp.Packet) {
+		if init {
+			ts += uint32(len(packet.Payload) / bpf)
+		} else {
+			ts, init = packet.Timestamp, true
+		}
+		packet.Timestamp = ts
+		handler(packet)
+	}
 }
 
 func (c *Client) Start() error {
@@ -433,12 +491,8 @@ func (c *Client) Start() error {
 		})
 	}
 
-	if c.audioSSRC != nil {
-		c.setHandler(*c.audioSSRC, func(packet *rtp.Packet) {
-			if audio != nil {
-				audio.WriteRTP(packet)
-			}
-		})
+	if c.audioSSRC != nil && audio != nil {
+		c.setHandler(*c.audioSSRC, reclockPCM(audio.Codec, audio.WriteRTP))
 	}
 
 	return c.conn.Start()
