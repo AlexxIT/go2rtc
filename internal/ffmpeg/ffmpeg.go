@@ -129,6 +129,11 @@ var defaults = map[string]string{
 	"h265/rkmpp":  "-c:v hevc_rkmpp -g 50 -bf 0 -profile:v main -level:v 5.1",
 	"mjpeg/rkmpp": "-c:v mjpeg_rkmpp",
 
+	// hardware Android
+	// nv12 - the encoder fails on software decoded yuv420p frames (tested on Snapdragon 636)
+	"h264/mediacodec": "-c:v h264_mediacodec -g 50 -bf 0 -pix_fmt:v nv12",
+	"h265/mediacodec": "-c:v hevc_mediacodec -g 50 -bf 0 -pix_fmt:v nv12",
+
 	// hardware NVidia on Linux and Windows
 	// preset=p2 - faster, tune=ll - low latency
 	"h264/cuda": "-c:v h264_nvenc -g 50 -bf 0 -profile:v high -level:v auto -preset:v p2 -tune:v ll",

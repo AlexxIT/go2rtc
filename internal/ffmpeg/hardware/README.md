@@ -23,7 +23,7 @@ streams:
   # auto select hardware encoder
   camera1_hw: ffmpeg:rtsp://rtsp:12345678@192.168.1.123/av_stream/ch0#video=h264#hardware
 
-  # manual select hardware encoder (vaapi, cuda, v4l2m2m, dxva2, videotoolbox)
+  # manual select hardware encoder (vaapi, cuda, v4l2m2m, dxva2, videotoolbox, rkmpp, mediacodec)
   camera1_vaapi: ffmpeg:rtsp://rtsp:12345678@192.168.1.123/av_stream/ch0#video=h264#hardware=vaapi
 ```
 
@@ -104,3 +104,25 @@ In my tests, transcoding is faster on the M1 CPU than on the M1 GPU. Transcoding
 **Tested**
 
 - [Orange Pi 3B](https://www.armbian.com/orangepi3b/) with Armbian 6.1, supports transcoding H.264, H.265, MJPEG
+
+## Android
+
+**Supported on:** Linux arm64 binary running on Android (for example, with root or in Termux).
+
+- Needs FFmpeg built with MediaCodec support, for example the [Termux](https://github.com/termux/termux-packages) `ffmpeg` package
+- Supports transcoding to H.264 and H.265; the input is decoded with MediaCodec when the hardware supports its codec
+- FFmpeg prints `No Java virtual machine has been registered` at start; this is fine, it uses the NDK MediaCodec API
+
+```yaml
+ffmpeg:
+  bin: /data/data/com.termux/files/usr/bin/ffmpeg
+
+streams:
+  camera1_h264: ffmpeg:rtsp://192.168.1.123/stream1#video=h264#hardware=mediacodec
+```
+
+**Tested**
+
+- Xiaomi Redmi Note 5 (Snapdragon 636, Android 11), FFmpeg 9.1 from Termux: H.265 2304x1296 camera to H.264 at about 20% of one CPU core
+
+**PS.** Supported via [MediaCodec](https://developer.android.com/reference/android/media/MediaCodec) engine.

@@ -17,6 +17,7 @@ const (
 	EngineDXVA2        = "dxva2"        // Intel on Windows
 	EngineVideoToolbox = "videotoolbox" // macOS
 	EngineRKMPP        = "rkmpp"        // Rockchip
+	EngineMediaCodec   = "mediacodec"   // Android
 )
 
 func Init(bin string) {
@@ -128,6 +129,16 @@ func MakeHardware(args *ffmpeg.Args, engine string, defaults map[string]string) 
 
 		case EngineV4L2M2M:
 			args.Codecs[i] = defaults[name+"/"+engine]
+
+		case EngineMediaCodec:
+			codec, ok := defaults[name+"/"+engine]
+			if !ok {
+				continue // MediaCodec has no MJPEG encoder, keep the software one
+			}
+			args.Codecs[i] = codec
+
+			// falls back to the software decoder if the input codec isn't supported
+			args.Input = "-hwaccel mediacodec " + args.Input
 
 		case EngineRKMPP:
 			args.Codecs[i] = defaults[name+"/"+engine]
