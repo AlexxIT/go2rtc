@@ -136,13 +136,24 @@ type PacketHeader struct {
 
 // isFrameInfoMarker reports whether the field that normally holds the packet
 // index is instead a FrameInfo size marker. Standard devices use 0x0028 (40
-// bytes); some doorbells use 0x0030 (48 bytes). A value >= PktTotal can't be a
-// real packet index either, so it is treated as a marker too.
+// bytes); the Doorbell v1 (WYZEDB3) uses 0x0030 (48 bytes). Known markers are
+// matched even when below PktTotal: an end packet is the frame's last, and
+// doorbell keyframes run to 72 packets. A value >= PktTotal can't be a real
+// packet index either, so it is treated as a marker too.
 func isFrameInfoMarker(val, pktTotal uint16, frameType uint8) bool {
 	if !IsEndFrame(frameType) && pktTotal != 1 {
 		return false
 	}
-	return val == 0x0028 || (pktTotal > 0 && val >= pktTotal)
+	return val == 0x0028 || val == 0x0030 || (pktTotal > 0 && val >= pktTotal)
+}
+
+// frameInfoSizeFor maps a marker to its trailer size; unknown markers get the
+// standard 40 bytes.
+func frameInfoSizeFor(marker uint16) int {
+	if marker == 0x0030 {
+		return 48
+	}
+	return frameInfoSize
 }
 
 func ParsePacketHeader(data []byte) *PacketHeader {
@@ -180,7 +191,7 @@ func ParsePacketHeader(data []byte) *PacketHeader {
 
 	if isFrameInfoMarker(pktIdxOrMarker, hdr.PktTotal, frameType) {
 		hdr.HasFrameInfo = true
-		hdr.FrameInfoSize = int(pktIdxOrMarker) // marker value == trailer byte count
+		hdr.FrameInfoSize = frameInfoSizeFor(pktIdxOrMarker)
 		if hdr.PktTotal > 0 {
 			hdr.PktIdx = hdr.PktTotal - 1
 		}
