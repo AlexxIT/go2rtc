@@ -3,9 +3,12 @@ package tuya
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/webrtc"
 	"github.com/pion/rtp"
+	pion "github.com/pion/webrtc/v4"
 )
 
 // Tuya HEVC cameras stamp 16kHz mic audio with an 8kHz clock, so reclockPCM
@@ -38,5 +41,41 @@ func TestReclockPCM(t *testing.T) {
 	}
 	if want := []uint32{0, 160, 320}; !slices.Equal(raw, want) {
 		t.Errorf("AAC timestamps = %v, want %v", raw, want)
+	}
+}
+
+// A client used only for talk has no receivers. Start must keep running until
+// the connection closes, otherwise the stream dials a second camera session.
+func TestStartWithoutReceivers(t *testing.T) {
+	api, err := webrtc.NewAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pc, err := api.NewPeerConnection(pion.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Client{conn: webrtc.NewConn(pc)}
+
+	done := make(chan error, 1)
+	go func() { done <- c.Start() }()
+
+	select {
+	case err := <-done:
+		t.Fatalf("Start returned %v on an open connection", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	_ = c.Stop()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Start = %v after Stop, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start did not return after Stop")
 	}
 }
