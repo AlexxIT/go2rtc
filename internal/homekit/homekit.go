@@ -114,8 +114,9 @@ func Init() {
 		log.Trace().Msgf("[homekit] new server: %s", srv.mdns)
 	}
 
-	api.HandleFunc(hap.PathPairSetup, hapHandler)
-	api.HandleFunc(hap.PathPairVerify, hapHandler)
+	// HAP pairing has its own authentication (PIN and long-term keys), so it skips the API login
+	api.HandleFuncNoAuth(hap.PathPairSetup, hapHandler)
+	api.HandleFuncNoAuth(hap.PathPairVerify, hapHandler)
 
 	go func() {
 		if err := mdns.Serve(mdns.ServiceHAP, entries); err != nil {
