@@ -18,13 +18,6 @@ import (
 // a train of discrete motor steps until Stop -- or until maxMove, in case the
 // NVR never sends Stop (a dropped request must not leave the camera spinning).
 
-// motorer is any live source that can move its camera one step
-// (1 - left, 2 - right, 3 - up, 4 - down). Duck-typed, so this module does not
-// import the vendor modules.
-type motorer interface {
-	Motor(operation int) error
-}
-
 const (
 	opLeft  = 1
 	opRight = 2
@@ -65,20 +58,16 @@ func hasMotor(name string) bool {
 
 func motor(name string, operation int) error {
 	if stream := streams.Get(name); stream != nil {
-		for _, conn := range stream.Conns() {
-			if m, ok := conn.(motorer); ok {
-				return m.Motor(operation)
-			}
-		}
+		return stream.Motor(operation)
 	}
-	return errNoMotor
+	return errNoStream
 }
 
 type ptzError string
 
 func (e ptzError) Error() string { return string(e) }
 
-const errNoMotor = ptzError("onvif: ptz: stream has no connected source with a motor")
+const errNoStream = ptzError("onvif: ptz: stream not found")
 
 // move is one running ContinuousMove. The pointer identifies the owner: a
 // goroutine only removes its own entry, never a replacement's (see endMove).
@@ -136,8 +125,6 @@ func startMove(name string, x, y float64) {
 
 	go func() {
 		defer endMove(name, m)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
 		for {
 			for _, op := range ops {
 				if err := motor(name, op); err != nil {
@@ -148,7 +135,7 @@ func startMove(name string, x, y float64) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-time.After(interval): // counts from the last step: the first one may wait for the camera to connect
 			}
 		}
 	}()
