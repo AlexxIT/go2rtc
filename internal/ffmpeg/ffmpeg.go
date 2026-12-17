@@ -130,7 +130,7 @@ var defaults = map[string]string{
 	"mjpeg/rkmpp": "-c:v mjpeg_rkmpp",
 
 	// hardware Android
-	// nv12 - the encoder fails on software decoded yuv420p frames (tested on Snapdragon 636)
+	// nv12 - the encoder fails with yuv420p input on some devices (Snapdragon 636)
 	"h264/mediacodec": "-c:v h264_mediacodec -g 50 -bf 0 -pix_fmt:v nv12",
 	"h265/mediacodec": "-c:v hevc_mediacodec -g 50 -bf 0 -pix_fmt:v nv12",
 

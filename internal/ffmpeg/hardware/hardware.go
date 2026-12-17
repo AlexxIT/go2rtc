@@ -137,7 +137,8 @@ func MakeHardware(args *ffmpeg.Args, engine string, defaults map[string]string) 
 			}
 			args.Codecs[i] = codec
 
-			// falls back to the software decoder if the input codec isn't supported
+			// FFmpeg picks the MediaCodec decoder if it has one for the input codec,
+			// else the software decoder. No fallback if the device can't decode the stream
 			args.Input = "-hwaccel mediacodec " + args.Input
 
 		case EngineRKMPP:

@@ -107,11 +107,14 @@ In my tests, transcoding is faster on the M1 CPU than on the M1 GPU. Transcoding
 
 ## Android
 
-**Supported on:** Linux arm64 binary running on Android (for example, with root or in Termux).
+**Supported on:** Linux binary on Android (root or Termux).
 
-- Needs FFmpeg built with MediaCodec support, for example the [Termux](https://github.com/termux/termux-packages) `ffmpeg` package
-- Supports transcoding to H.264 and H.265; the input is decoded with MediaCodec when the hardware supports its codec
-- FFmpeg prints `No Java virtual machine has been registered` at start; this is fine, it uses the NDK MediaCodec API
+- Needs FFmpeg with MediaCodec, for example the [Termux](https://github.com/termux/termux-packages) `ffmpeg` package
+- Encodes H.264 and H.265
+- Decodes in hardware the codecs that have a MediaCodec decoder in FFmpeg (H.264, H.265, VP8, VP9, AV1, MPEG-2, MPEG-4), others (MJPEG) in software
+- No fallback to software if the device can't decode the stream (for example, H.264 4:2:2, 4:4:4 or High 10): the stream doesn't start
+- `width`, `height` and `rotate` are software filters and cost CPU
+- `No Java virtual machine has been registered` in the FFmpeg log is OK, FFmpeg uses the NDK MediaCodec API
 
 ```yaml
 ffmpeg:
@@ -123,6 +126,6 @@ streams:
 
 **Tested**
 
-- Xiaomi Redmi Note 5 (Snapdragon 636, Android 11), FFmpeg 9.1 from Termux: H.265 2304x1296 camera to H.264 at about 20% of one CPU core
+- Xiaomi Redmi Note 5 (Snapdragon 636, Android 11), FFmpeg 9.1 from Termux: H.265 2304x1296 camera to H.264 at about 20% of one CPU core; a 2304x1296 test file takes 35%, with `#height=720` 155%, with `#rotate=90` 105%
 
 **PS.** Supported via [MediaCodec](https://developer.android.com/reference/android/media/MediaCodec) engine.
