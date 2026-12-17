@@ -178,3 +178,27 @@ func TestParsePTZPosition(t *testing.T) {
 		t.Fatal("short payload: err = nil, want error")
 	}
 }
+
+func TestSetResolutionDoorbellV1Auto(t *testing.T) {
+	tests := []struct {
+		quality   byte
+		frameSize byte // byte 18 of K10052 is frameSize+1
+		bitrate   uint16
+	}{
+		{0, 3 + 1, 0xB4}, // auto: fixed WYZEDB3 pair
+		{FrameSize360P, FrameSize360P + 1, BitrateSD}, // explicit quality passes through
+	}
+	for _, tt := range tests {
+		rc := &recordingConn{}
+		c := &Client{conn: rc, model: "WYZEDB3"}
+		if err := c.SetResolution(tt.quality); err != nil {
+			t.Fatal(err)
+		}
+		if got := rc.lastWrite[18]; got != tt.frameSize {
+			t.Errorf("quality %d: frameSize byte = %d, want %d", tt.quality, got, tt.frameSize)
+		}
+		if got := binary.LittleEndian.Uint16(rc.lastWrite[16:]); got != tt.bitrate {
+			t.Errorf("quality %d: bitrate = %#x, want %#x", tt.quality, got, tt.bitrate)
+		}
+	}
+}

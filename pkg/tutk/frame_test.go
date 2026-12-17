@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"testing"
+	"time"
 )
 
 // The packet builders below mirror the layouts decoded in ParsePacketHeader
@@ -103,6 +104,50 @@ func TestTsTracker(t *testing.T) {
 	// An implausibly large jump must be clamped (no accumulation).
 	if got := tr.update(101000 + 10*tsWrapPeriod); got != 100000 {
 		t.Errorf("after implausible jump = %d, want 100000 (clamped)", got)
+	}
+}
+
+func TestTsTrackerDeadSource(t *testing.T) {
+	var tr tsTracker
+	start := time.Unix(1000, 0)
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+
+	// WYZEDB3 sends the same raw value on every frame.
+	tr.updateAt(1, at(0))
+	for i := 1; i < tsDeadThreshold; i++ {
+		if got := tr.updateAt(1, at(50*i)); got != 0 {
+			t.Fatalf("frame %d: accum = %d, want 0 before threshold", i, got)
+		}
+	}
+	if tr.synth {
+		t.Fatal("synth set before threshold")
+	}
+
+	got := tr.updateAt(1, at(50*tsDeadThreshold))
+	if !tr.synth {
+		t.Fatal("synth not set at threshold")
+	}
+	if got != 50000 {
+		t.Fatalf("accum at threshold = %d, want 50000", got)
+	}
+	if got = tr.updateAt(1, at(50*tsDeadThreshold+40)); got != 90000 {
+		t.Fatalf("accum after +40ms = %d, want 90000", got)
+	}
+
+	// A wall clock that steps back must not move the timeline backward.
+	if got = tr.updateAt(1, at(0)); got != 90000 {
+		t.Fatalf("accum after clock step back = %d, want 90000", got)
+	}
+}
+
+func TestTsTrackerLiveSourceStaysOnDevice(t *testing.T) {
+	var tr tsTracker
+	now := time.Unix(1000, 0)
+	tr.updateAt(1000, now)
+	// One repeated value (duplicate frame) is below the threshold.
+	tr.updateAt(1000, now)
+	if got := tr.updateAt(51000, now); got != 50000 || tr.synth {
+		t.Fatalf("accum = %d synth = %v, want 50000 false", got, tr.synth)
 	}
 }
 

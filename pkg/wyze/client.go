@@ -185,6 +185,12 @@ func (c *Client) SetResolution(quality byte) error {
 
 	// Use K10052 (doorbell format) for certain models
 	if c.useDoorbellResolution() {
+		// WYZEDB3 does not stream with the generic auto values; this pair is
+		// the only one seen to work. Explicit qualities still pass through.
+		if c.model == "WYZEDB3" && quality == 0 {
+			frameSize = 3
+			bitrate = 0xB4 // 0x78 also works
+		}
 		k10052 := c.buildK10052(frameSize, bitrate)
 		_, err := c.conn.WriteAndWaitIOCtrl(k10052, c.matchHL(KCmdSetResolutionDBRes), 5*time.Second)
 		return err

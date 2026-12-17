@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 )
@@ -279,33 +280,66 @@ const tsWrapPeriod uint32 = 1000000
 // models safe.
 const tsMaxPlausibleDeltaUS = 5 * tsWrapPeriod
 
+// tsDeadThreshold is the number of consecutive unchanged device timestamps
+// after which the source is taken as dead and pacing moves to the wall clock.
+// WYZEDB3 4.25.1.333 never advances it.
+const tsDeadThreshold = 3
+
 type tsTracker struct {
 	lastRawTS uint32
 	accumUS   uint64
 	firstTS   bool
+	lastWall  time.Time
+	sameRun   uint8
+	synth     bool // device timestamps are dead; deltas come from the wall clock
 }
 
 func (t *tsTracker) update(rawTS uint32) uint64 {
+	return t.updateAt(rawTS, time.Now())
+}
+
+func (t *tsTracker) updateAt(rawTS uint32, now time.Time) uint64 {
 	if !t.firstTS {
 		t.firstTS = true
 		t.lastRawTS = rawTS
+		t.lastWall = now
 		return 0
 	}
 
-	var delta uint32
-	if rawTS >= t.lastRawTS {
-		delta = rawTS - t.lastRawTS
-	} else {
-		// Wrapped: delta = (wrap - last) + new
-		delta = (tsWrapPeriod - t.lastRawTS) + rawTS
+	// A frozen timeline stalls consumers that pace by RTP timestamp
+	// (MSE, WebRTC, HLS), so latch to wall-clock pacing.
+	if !t.synth {
+		if rawTS == t.lastRawTS {
+			if t.sameRun++; t.sameRun >= tsDeadThreshold {
+				t.synth = true
+			}
+		} else {
+			t.sameRun = 0
+		}
 	}
 
-	if delta > tsMaxPlausibleDeltaUS {
-		delta = 0 // implausible jump (glitch, reorder, or wrong wrap model)
+	var delta uint32
+	if t.synth {
+		// now carries a monotonic reading, so Sub ignores wall-clock steps.
+		if us := now.Sub(t.lastWall).Microseconds(); us > 0 {
+			delta = uint32(us)
+		}
+	} else {
+		if rawTS >= t.lastRawTS {
+			delta = rawTS - t.lastRawTS
+		} else {
+			// Wrapped: delta = (wrap - last) + new
+			delta = (tsWrapPeriod - t.lastRawTS) + rawTS
+		}
+
+		if delta > tsMaxPlausibleDeltaUS {
+			delta = 0 // implausible jump (glitch, reorder, or wrong wrap model)
+		}
 	}
 
 	t.accumUS += uint64(delta)
 	t.lastRawTS = rawTS
+	t.lastWall = now
 
 	return t.accumUS
 }
@@ -512,7 +546,13 @@ func (h *FrameHandler) handleVideo(channel byte, hdr *PacketHeader, payload []by
 	}
 
 	prevRaw := h.videoTS.lastRawTS
+	wasSynth := h.videoTS.synth
 	accumUS := h.videoTS.update(fi.Timestamp)
+
+	if h.verbose && !wasSynth && h.videoTS.synth {
+		fmt.Fprintf(os.Stderr, "[TS] ch=0x%02x device timestamps dead (raw=%d), pacing from wall clock\n",
+			channel, fi.Timestamp)
+	}
 	rtpTS := uint32(accumUS * 90000 / 1000000)
 
 	if h.verbose {
