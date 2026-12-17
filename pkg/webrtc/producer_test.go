@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/pion/webrtc/v4"
 )
 
 func TestGetTrackReusesReceiverForCompatibleCodec(t *testing.T) {
@@ -163,4 +164,38 @@ func TestGetTrackRejectsUnsupportedCodec(t *testing.T) {
 	if track, err := c.GetTrack(media, codec); err == nil || track != nil || len(c.Receivers) != 0 {
 		t.Fatalf("unsupported codec accepted: %v, %v", track, err)
 	}
+}
+
+func TestStopWhileGetTrack(t *testing.T) {
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	conn := NewConn(pc)
+	conn.Mode = core.ModeActiveProducer
+
+	// new media for every call, so every GetTrack appends a new receiver
+	getTrack := func() {
+		media := &core.Media{Kind: core.KindVideo, Direction: core.DirectionRecvonly}
+		_, _ = conn.GetTrack(media, &core.Codec{Name: core.CodecH264})
+	}
+	getTrack()
+
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		getTrack()
+		close(started)
+		for i := 0; i < 2000; i++ {
+			getTrack()
+		}
+	}()
+
+	<-started
+	if err := conn.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	<-done
 }
