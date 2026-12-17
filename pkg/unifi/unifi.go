@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/creds"
 	"github.com/pion/rtp"
@@ -21,17 +22,19 @@ import (
 
 const maxBodySize = 1 << 20
 
-// Client streams microphone Opus RTP directly to a UniFi Protect camera's
-// talkback session over UDP (pure Go, no FFmpeg).
+// Client streams microphone audio (Opus RTP or AAC-LC ADTS) directly to a
+// UniFi Protect camera's talkback session over UDP (pure Go, no FFmpeg).
 type Client struct {
 	core.Connection
 
 	// OnSession is called (if non-nil) when a Protect talkback session opens.
 	OnSession func(session *Session) `json:"-"`
 
-	host     string
-	cameraID string
-	apiKey   string
+	host       string
+	cameraID   string
+	apiKey     string
+	audioCodec string // optional explicit override ("opus" or "MPEG4-GENERIC")
+	audioRate  uint32 // optional explicit sample rate for AAC override
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -92,7 +95,22 @@ func Dial(rawURL string) (*Client, error) {
 	}
 
 	cameraID := strings.TrimPrefix(u.Path, "/")
-	apiKey := u.Query().Get("api_key")
+	query := u.Query()
+	apiKey := query.Get("api_key")
+
+	var audioCodec string
+	var audioRate uint32
+	if rawAudio := query.Get("audio"); rawAudio != "" {
+		parsed := core.ParseCodecString(rawAudio)
+		if parsed == nil || (parsed.Name != core.CodecOpus && parsed.Name != core.CodecAAC) {
+			return nil, errors.New("unifi: unsupported audio param: " + rawAudio)
+		}
+		if parsed.Name == core.CodecAAC && parsed.ClockRate != 0 && !aac.SupportsRate(parsed.ClockRate) {
+			return nil, errors.New("unifi: unsupported aac sampling rate")
+		}
+		audioCodec = parsed.Name
+		audioRate = parsed.ClockRate
+	}
 
 	creds.AddSecret(apiKey)
 
@@ -105,12 +123,14 @@ func Dial(rawURL string) (*Client, error) {
 			RemoteAddr: u.Host,
 			URL:        rawURL,
 		},
-		host:     u.Host,
-		cameraID: cameraID,
-		apiKey:   apiKey,
-		ctx:      ctx,
-		cancel:   cancel,
-		packets:  make(chan micPacket, 64),
+		host:       u.Host,
+		cameraID:   cameraID,
+		apiKey:     apiKey,
+		audioCodec: audioCodec,
+		audioRate:  audioRate,
+		ctx:        ctx,
+		cancel:     cancel,
+		packets:    make(chan micPacket, 64),
 	}
 
 	var camera struct {
@@ -124,22 +144,47 @@ func Dial(rawURL string) (*Client, error) {
 	}
 
 	if camera.FeatureFlags.HasSpeaker {
-		// GET /cameras/{id} only exposes hasSpeaker; session codec/url come from
-		// POST /talkback-session once speech starts. Per RFC 7587, Opus over RTP
-		// always uses a 48 kHz RTP clock regardless of the camera's internal DAC rate.
-		c.Medias = []*core.Media{
-			{
-				Kind:      core.KindAudio,
-				Direction: core.DirectionSendonly,
-				Codecs: []*core.Codec{
-					{Name: core.CodecOpus, ClockRate: opusClockRate, Channels: 2},
-					{Name: core.CodecOpus, ClockRate: opusClockRate},
-				},
-			},
-		}
+		c.Medias = []*core.Media{talkbackMedia(audioCodec, audioRate)}
 	}
 
 	return c, nil
+}
+
+func talkbackMedia(audioCodec string, audioRate uint32) *core.Media {
+	opusCodecs := []*core.Codec{
+		{Name: core.CodecOpus, ClockRate: opusClockRate, Channels: 2},
+		{Name: core.CodecOpus, ClockRate: opusClockRate},
+	}
+	aacCodec := &core.Codec{Name: core.CodecAAC, PayloadType: core.PayloadTypeRAW}
+	if audioRate != 0 {
+		aacCodec = aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, audioRate, 1, false))
+	}
+
+	switch audioCodec {
+	case core.CodecOpus:
+		return &core.Media{
+			Kind:      core.KindAudio,
+			Direction: core.DirectionSendonly,
+			Codecs:    opusCodecs,
+		}
+	case core.CodecAAC:
+		return &core.Media{
+			Kind:           core.KindAudio,
+			Direction:      core.DirectionSendonly,
+			Codecs:         []*core.Codec{aacCodec},
+			AllowTranscode: true,
+		}
+	default:
+		// GET /cameras/{id} only exposes hasSpeaker; session codec/url come from
+		// POST /talkback-session once speech starts. Advertise Opus first (passthrough
+		// for WebRTC -> Opus cameras) and AAC with transcoding for non-Opus clients.
+		return &core.Media{
+			Kind:           core.KindAudio,
+			Direction:      core.DirectionSendonly,
+			Codecs:         append(opusCodecs, aacCodec),
+			AllowTranscode: true,
+		}
+	}
 }
 
 func (c *Client) GetTrack(*core.Media, *core.Codec) (*core.Receiver, error) {
@@ -150,7 +195,7 @@ func (c *Client) GetTrack(*core.Media, *core.Codec) (*core.Receiver, error) {
 // once real RTP audio arrives, so passive viewing never activates the speaker.
 // All attached tracks remain connected; Start arbitrates between concurrent
 // speakers so disconnecting one client never drops another active caller.
-func (c *Client) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver) error {
+func (c *Client) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
 	c.mu.Lock()
 	if c.ctx.Err() != nil {
 		c.mu.Unlock()
@@ -158,9 +203,17 @@ func (c *Client) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver
 	}
 
 	trackID := core.NewID()
-	sender := core.NewSender(media, track.Codec)
+	srcCodec := track.Codec
+	if codec == nil {
+		codec = srcCodec
+	}
+	minBytes := 1
+	if srcCodec.Name == core.CodecOpus {
+		minBytes = minOpusVoiceBytes
+	}
+	sender := core.NewSender(media, codec)
 	sender.Handler = func(packet *rtp.Packet) {
-		if len(packet.Payload) < minOpusVoiceBytes {
+		if len(packet.Payload) < minBytes {
 			return
 		}
 		payload := make([]byte, len(packet.Payload))
@@ -168,6 +221,7 @@ func (c *Client) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver
 		select {
 		case c.packets <- micPacket{
 			trackID:   trackID,
+			codec:     srcCodec,
 			ssrc:      packet.SSRC,
 			timestamp: packet.Timestamp,
 			payload:   payload,
@@ -182,7 +236,7 @@ func (c *Client) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver
 }
 
 func (c *Client) Start() error {
-	fwd := newRTPForwarder()
+	rtpFwd := newRTPForwarder()
 
 	for {
 		var first micPacket
@@ -193,7 +247,7 @@ func (c *Client) Start() error {
 		}
 
 		ts := time.Now()
-		addr, err := c.openSession()
+		addr, fwd, err := c.openSession(rtpFwd, first.codec)
 		if err != nil {
 			c.waitRetry(ts)
 			return err
@@ -223,13 +277,14 @@ func (c *Client) Start() error {
 		for {
 			select {
 			case next := <-c.packets:
-				first = next
+				if next.trackID == first.trackID {
+					first = next
+				}
 			default:
 				break drain
 			}
 		}
 
-		fwd.resetSession()
 		err = c.forward(conn, udpAddr, fwd, first)
 		_ = conn.Close()
 		if err != nil {
@@ -242,7 +297,7 @@ func (c *Client) Start() error {
 	}
 }
 
-func (c *Client) forward(conn net.PacketConn, dst *net.UDPAddr, fwd *rtpForwarder, first micPacket) error {
+func (c *Client) forward(conn net.PacketConn, dst *net.UDPAddr, fwd forwarder, first micPacket) error {
 	n, err := fwd.write(conn, dst, first)
 	if err != nil {
 		return err
@@ -277,22 +332,51 @@ func (c *Client) forward(conn net.PacketConn, dst *net.UDPAddr, fwd *rtpForwarde
 	}
 }
 
-func (c *Client) openSession() (string, error) {
+func (c *Client) openSession(rtpFwd *rtpForwarder, srcCodec *core.Codec) (string, forwarder, error) {
 	var session Session
 	if err := c.cameraRequest("POST", "/talkback-session", &session); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if !strings.EqualFold(session.Codec, "opus") {
-		return "", errors.New("unifi: unsupported talkback codec: " + session.Codec)
-	}
-	addr, err := TalkbackAddr(session.URL)
+
+	scheme, addr, err := talkbackAddr(session.URL)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+
+	useAAC := c.audioCodec == core.CodecAAC || strings.EqualFold(session.Codec, "aac")
+	if useAAC {
+		if srcCodec.Name == core.CodecOpus {
+			return "", nil, errors.New("unifi: camera requires aac talkback, add &audio=aac to source url")
+		}
+		rate := c.audioRate
+		if rate == 0 && session.SamplingRate > 0 {
+			rate = uint32(session.SamplingRate)
+		}
+		fwd, err := newAACForwarder(rate)
+		if err != nil {
+			return "", nil, err
+		}
+		if c.OnSession != nil {
+			c.OnSession(&session)
+		}
+		return addr, fwd, nil
+	}
+
+	if !strings.EqualFold(session.Codec, "opus") {
+		return "", nil, errors.New("unifi: unsupported talkback codec: " + session.Codec)
+	}
+	if scheme != "rtp" {
+		return "", nil, errors.New("unifi: unsupported talkback url")
+	}
+	if srcCodec.Name != core.CodecOpus {
+		return "", nil, errors.New("unifi: camera requires opus talkback, got " + srcCodec.Name)
+	}
+
 	if c.OnSession != nil {
 		c.OnSession(&session)
 	}
-	return addr, nil
+	rtpFwd.resetSession()
+	return addr, rtpFwd, nil
 }
 
 func (c *Client) waitRetry(start time.Time) {
