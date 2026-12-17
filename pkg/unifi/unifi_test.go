@@ -413,12 +413,15 @@ func TestTalkbackAddrAndSessionErrors(t *testing.T) {
 	addr, err := TalkbackAddr("rtp://192.168.1.1:7004")
 	noErr(t, err)
 	eq(t, "192.168.1.1:7004", addr)
+	addr, err = TalkbackAddr("udp://192.168.1.1:7004")
+	noErr(t, err)
+	eq(t, "192.168.1.1:7004", addr)
 	addr, err = TalkbackAddr("rtp://[fd00::1]:7004/")
 	noErr(t, err)
 	eq(t, "[fd00::1]:7004", addr)
 
 	for _, bad := range []string{
-		"", "udp://192.168.1.1:7004", "rtp://192.168.1.1:7004?localport=7004",
+		"", "tcp://192.168.1.1:7004", "http://192.168.1.1:7004", "rtp://192.168.1.1:7004?localport=7004",
 		"rtp://user:pass@192.168.1.1:7004", "rtp://192.168.1.1:7004/path",
 		"rtp://192.168.1.1:7004#frag", "rtp://192.168.1.1", "rtp://192.168.1.1:0",
 		"rtp://192.168.1.1:70000", "rtp://:7004", "rtp://0.0.0.0:7004", "rtp://[::]:7004",
@@ -428,14 +431,35 @@ func TestTalkbackAddrAndSessionErrors(t *testing.T) {
 		}
 	}
 
+	// Unsupported codec (vorbis)
 	p := newProtect(t)
-	p.setSession(Session{URL: "rtp://127.0.0.1:7004", Codec: "aac", SamplingRate: 16000})
+	p.setSession(Session{URL: "udp://127.0.0.1:7004", Codec: "vorbis", SamplingRate: 16000})
 	c, tr, done := startTalker(t, p)
 	sendVoice(tr, 960, 0, 1)
-	if err := <-done; err == nil || err.Error() != "unifi: unsupported talkback codec: aac" {
+	if err := <-done; err == nil || err.Error() != "unifi: unsupported talkback codec: vorbis" {
 		t.Fatalf("err = %v", err)
 	}
 	noErr(t, c.Stop())
+
+	// Opus session rejects udp:// URL
+	pUDP := newProtect(t)
+	pUDP.setSession(Session{URL: "udp://127.0.0.1:7004", Codec: "opus", SamplingRate: 24000})
+	cUDP, trUDP, doneUDP := startTalker(t, pUDP)
+	sendVoice(trUDP, 960, 0, 1)
+	if err := <-doneUDP; err == nil || err.Error() != "unifi: unsupported talkback url" {
+		t.Fatalf("err = %v", err)
+	}
+	noErr(t, cUDP.Stop())
+
+	// Opus track hitting an AAC session suggests &audio=aac
+	pAAC := newProtect(t)
+	pAAC.setSession(Session{URL: "udp://127.0.0.1:7004", Codec: "aac", SamplingRate: 22050})
+	cAAC, trAAC, doneAAC := startTalker(t, pAAC)
+	sendVoice(trAAC, 960, 0, 1)
+	if err := <-doneAAC; err == nil || !strings.Contains(err.Error(), "&audio=aac") {
+		t.Fatalf("err = %v, want hint about &audio=aac", err)
+	}
+	noErr(t, cAAC.Stop())
 
 	defer func(d time.Duration) { retryDelay = d }(retryDelay)
 	retryDelay = time.Hour

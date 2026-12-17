@@ -27,9 +27,14 @@ const (
 
 type micPacket struct {
 	trackID   uint32
+	codec     *core.Codec
 	ssrc      uint32
 	timestamp uint32
 	payload   []byte
+}
+
+type forwarder interface {
+	write(conn net.PacketConn, dst *net.UDPAddr, pkt micPacket) (int, error)
 }
 
 // rtpForwarder normalizes incoming microphone Opus RTP packets into a single
@@ -62,6 +67,9 @@ func (f *rtpForwarder) resetSession() {
 // write writes pkt to dst if it belongs to the active speaker and is in order.
 // Returns the number of bytes written (0 when dropped/suppressed) or a write error.
 func (f *rtpForwarder) write(conn net.PacketConn, dst *net.UDPAddr, pkt micPacket) (int, error) {
+	if pkt.codec != nil && pkt.codec.Name != core.CodecOpus {
+		return 0, nil
+	}
 	now := time.Now()
 	marker := false
 
@@ -133,24 +141,29 @@ func wallClockStep(gap time.Duration) uint32 {
 	return step
 }
 
-// TalkbackAddr validates a Protect talkback RTP URL and returns host:port.
+// TalkbackAddr validates a Protect talkback RTP/UDP URL and returns host:port.
 func TalkbackAddr(s string) (string, error) {
+	_, addr, err := talkbackAddr(s)
+	return addr, err
+}
+
+func talkbackAddr(s string) (string, string, error) {
 	if s == "" {
-		return "", errors.New("unifi: talkback url required")
+		return "", "", errors.New("unifi: talkback url required")
 	}
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "rtp" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
-		return "", errors.New("unifi: unsupported talkback url")
+	if err != nil || (u.Scheme != "rtp" && u.Scheme != "udp") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+		return "", "", errors.New("unifi: unsupported talkback url")
 	}
 
 	host := u.Hostname()
 	port, err := strconv.Atoi(u.Port())
 	if err != nil || port <= 0 || port > 65535 || host == "" {
-		return "", errors.New("unifi: unsupported talkback url")
+		return "", "", errors.New("unifi: unsupported talkback url")
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-		return "", errors.New("unifi: unsupported talkback url")
+		return "", "", errors.New("unifi: unsupported talkback url")
 	}
 
-	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+	return u.Scheme, net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
