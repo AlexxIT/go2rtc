@@ -59,3 +59,21 @@ func TestHashPassword(t *testing.T) {
 		t.Fatalf("hashPassword not deterministic: %q != %q", again, got)
 	}
 }
+
+func TestBaseStationCredentials(t *testing.T) {
+	c := &Client{enr: "camENR", mac: "aabbccddee01"}
+	if c.dtlsEnr() != "camENR" || c.dtlsMac() != "aabbccddee01" {
+		t.Fatalf("no parent: dtls creds = %q/%q, want camera's", c.dtlsEnr(), c.dtlsMac())
+	}
+	if bytes.Contains(c.buildK10000(), []byte("wakeupFlag")) {
+		t.Fatal("no parent: K10000 has wakeupFlag")
+	}
+
+	c.parentEnr, c.parentMac = "baseENR", "AABBCCDDEE00"
+	if c.dtlsEnr() != "baseENR" || c.dtlsMac() != "AABBCCDDEE00" {
+		t.Fatalf("parent: dtls creds = %q/%q, want base station's", c.dtlsEnr(), c.dtlsMac())
+	}
+	if k := c.buildK10000(); !bytes.Contains(k, []byte(`"mac":"AABBCCDDEE01"`)) || !bytes.Contains(k, []byte(`"wakeupFlag":1`)) {
+		t.Fatalf("parent: K10000 = %s, want camera MAC and wakeupFlag", k[16:])
+	}
+}
