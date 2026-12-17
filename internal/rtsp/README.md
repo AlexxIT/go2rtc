@@ -51,8 +51,9 @@ An advanced setting that allows you to request an extra keyframe from the camera
 Different cameras may support different options. Some cameras may not support any of these options.
 
 - `#keyframe=play` - sends a `PLAY` command over the current RTSP connection. Works with some Dahua cameras.
-- `#keyframe=resetup` / `#keyframe=replay` - sends `SETUP` or `PLAY` over a separate RTSP connection (which triggers a frame update on the main connection). Works with some UniFi Protect cameras.
+- `#keyframe=resetup` / `#keyframe=replay` - sends `SETUP` or `PLAY` over a separate RTSP connection (which triggers a frame update on the main connection). Enabled automatically for UniFi Protect RTSP servers (`Server: Media Server (www.ui.com)`).
 - `#keyframe=pli` / `#keyframe=fir` - request a keyframe with RTCP PLI or FIR, for cameras that follow RTCP feedback.
+- `#keyframe=0` - disables automatic keyframe requests.
 
 ### RTSP over WebSocket
 
