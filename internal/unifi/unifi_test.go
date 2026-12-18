@@ -39,8 +39,10 @@ func (c *micConsumer) Start() error                                             
 
 // When consumer B joins and leaves, the stream must keep the unifi producer alive for consumer A.
 func TestStreamTwoConsumerLifecycle(t *testing.T) {
-	streamsInit.Do(streams.Init)
-	Init()
+	streamsInit.Do(func() {
+		streams.Init()
+		Init()
+	})
 
 	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
