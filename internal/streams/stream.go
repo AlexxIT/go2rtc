@@ -14,6 +14,7 @@ type Stream struct {
 	consumers []core.Consumer
 	mu        sync.Mutex
 	pending   atomic.Int32
+	motor     motorState
 }
 
 func NewStream(source any) *Stream {
