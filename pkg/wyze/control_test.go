@@ -67,6 +67,10 @@ func TestControlPayloads(t *testing.T) {
 		{"rotate_action_down", func(c *Client) error { return c.RotateByAction(4, 0) }, KCmdRotateByAction, []byte{0, 2, 5}},
 		{"rotate_degree", func(c *Client) error { return c.RotateByDegree(10, -5, 5) }, KCmdRotateByDegree, []byte{0x0a, 0x00, 0xfb, 0xff, 0x05}},
 		{"reset_rotation", func(c *Client) error { return c.ResetRotation() }, KCmdResetRotate, []byte{3}},
+		{"cruise_on", func(c *Client) error { return c.SetCruise(true) }, KCmdSetCruise, []byte{1}},
+		{"cruise_off", func(c *Client) error { return c.SetCruise(false) }, KCmdSetCruise, []byte{2}},
+		{"motion_tracking_on", func(c *Client) error { return c.SetMotionTracking(true) }, KCmdSetMotionTrack, []byte{1}},
+		{"motion_tracking_off", func(c *Client) error { return c.SetMotionTracking(false) }, KCmdSetMotionTrack, []byte{2}},
 	}
 
 	for _, tt := range tests {

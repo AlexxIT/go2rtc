@@ -82,9 +82,11 @@ const (
 	KCmdRotateByAction = 11002 // [dir:1, dir:1, speed:1] (dir duplicated)
 	KCmdResetRotate    = 11004 // [position:1]
 	KCmdGetCurCruise   = 11006 // <I ts; resp <IBH ts + v:u8 + h:u16
+	KCmdGetCruise      = 11014
+	KCmdSetCruise      = 11016 // [value:1] 1=on 2=off
 	KCmdSetPTZPosition = 11018 // <IBH ts_ms + v:u8(0-40) + h:u16(0-350)
 	KCmdGetMotionTrack = 11020
-	KCmdSetMotionTrack = 11022 // [value:1]
+	KCmdSetMotionTrack = 11022 // [value:1] 1=on 2=off
 
 	// Doorbell quick-response canned phrases (not siren!)
 	KCmdResponseQuickMessage = 11635 // [value:1] 1-3
@@ -261,6 +263,16 @@ func (c *Client) ResetRotation() error {
 	return c.SendControl(KCmdResetRotate, []byte{3})
 }
 
+// SetCruise turns the pan cruise loop on or off.
+func (c *Client) SetCruise(on bool) error {
+	return c.SendControl(KCmdSetCruise, []byte{onOff(on)})
+}
+
+// SetMotionTracking turns pan motion tracking on or off.
+func (c *Client) SetMotionTracking(on bool) error {
+	return c.SendControl(KCmdSetMotionTrack, []byte{onOff(on)})
+}
+
 func onOff(on bool) byte {
 	if on {
 		return 1
@@ -287,3 +299,5 @@ func (p *Producer) RotateByDegree(h, v int16, s byte) error {
 func (p *Producer) SetPTZPosition(v byte, h uint16) error { return p.client.SetPTZPosition(v, h) }
 func (p *Producer) ResetRotation() error                  { return p.client.ResetRotation() }
 func (p *Producer) GetPTZPosition() (byte, uint16, error) { return p.client.GetPTZPosition() }
+func (p *Producer) SetCruise(on bool) error               { return p.client.SetCruise(on) }
+func (p *Producer) SetMotionTracking(on bool) error       { return p.client.SetMotionTracking(on) }

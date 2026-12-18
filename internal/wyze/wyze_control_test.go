@@ -21,6 +21,8 @@ type fakeProducer struct {
 	rotSpeed  byte
 	ptzV      byte
 	ptzH      uint16
+	cruise    *bool
+	tracking  *bool
 }
 
 func (f *fakeProducer) SetSpotlight(on bool) error              { f.spotlight = &on; return nil }
@@ -35,6 +37,8 @@ func (f *fakeProducer) RotateByDegree(int16, int16, byte) error { return nil }
 func (f *fakeProducer) SetPTZPosition(v byte, h uint16) error   { f.ptzV, f.ptzH = v, h; return nil }
 func (f *fakeProducer) ResetRotation() error                    { return nil }
 func (f *fakeProducer) GetPTZPosition() (byte, uint16, error)   { return 12, 345, nil }
+func (f *fakeProducer) SetCruise(on bool) error                 { f.cruise = &on; return nil }
+func (f *fakeProducer) SetMotionTracking(on bool) error         { f.tracking = &on; return nil }
 
 func seedStream(t *testing.T, name string, prod core.Producer) {
 	s, err := streams.New(name)
@@ -132,6 +136,34 @@ func TestHandlePOSTPTZPosition_BodyKeys(t *testing.T) {
 			t.Fatalf("%s: position = (%d, %d), want (20, 180)", body, fake.ptzV, fake.ptzH)
 		}
 		streams.Delete("camptz")
+	}
+}
+
+func TestHandlePOSTPanToggles(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		got     func(*fakeProducer) *bool
+	}{
+		{"pan_cruise", handlePOSTPanCruise, func(f *fakeProducer) *bool { return f.cruise }},
+		{"motion_tracking", handlePOSTMotionTracking, func(f *fakeProducer) *bool { return f.tracking }},
+	}
+	for _, tt := range tests {
+		for _, on := range []bool{true, false} {
+			fake := &fakeProducer{}
+			seedStream(t, "campan", fake)
+			body, _ := json.Marshal(map[string]bool{"on": on})
+			req := httptest.NewRequest("POST", "/api/wyze/"+tt.name+"?src=campan", strings.NewReader(string(body)))
+			w := httptest.NewRecorder()
+			tt.handler(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s %v: status = %d, want %d", tt.name, on, w.Code, http.StatusOK)
+			}
+			if got := tt.got(fake); got == nil || *got != on {
+				t.Fatalf("%s: value = %v, want %v", tt.name, got, on)
+			}
+			streams.Delete("campan")
+		}
 	}
 }
 

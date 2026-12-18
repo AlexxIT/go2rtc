@@ -24,6 +24,8 @@ type controller interface {
 	SetPTZPosition(v byte, h uint16) error
 	ResetRotation() error
 	GetPTZPosition() (byte, uint16, error)
+	SetCruise(on bool) error
+	SetMotionTracking(on bool) error
 }
 
 type controlSpec struct {
@@ -44,6 +46,8 @@ var controlEndpoints = []controlSpec{
 	{"ptz_position", handlePOSTPTZPosition},
 	{"reset_rotation", handlePOSTResetRotation},
 	{"ptz_state", handleGETPTZState},
+	{"pan_cruise", handlePOSTPanCruise},
+	{"motion_tracking", handlePOSTMotionTracking},
 }
 
 func registerControlEndpoints() {
@@ -248,6 +252,30 @@ func handlePOSTResetRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runControl(w, ctrl.ResetRotation())
+}
+
+func handlePOSTPanCruise(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	var body struct{ On bool }
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	runControl(w, ctrl.SetCruise(body.On))
+}
+
+func handlePOSTMotionTracking(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	var body struct{ On bool }
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	runControl(w, ctrl.SetMotionTracking(body.On))
 }
 
 // handleGETPTZState reports the motor's current absolute position:
