@@ -53,6 +53,9 @@ func TestMotorConcurrent(t *testing.T) {
 	if dials.Load() != 1 || steps.Load() != 3 {
 		t.Fatalf("dials=%d steps=%d, want 1 and 3", dials.Load(), steps.Load())
 	}
+	if _, consumers := s.snapshot(); len(consumers) != 1 {
+		t.Fatalf("consumers=%d, want 1", len(consumers))
+	}
 }
 
 func TestMotorStartsIdleStream(t *testing.T) {
@@ -72,6 +75,29 @@ func TestMotorStartsIdleStream(t *testing.T) {
 		synctest.Wait()
 		if s.motorer() != nil {
 			t.Fatal("stream still running after motorHold")
+		}
+	})
+}
+
+func TestMotorHoldCountsFromLastStep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, dials, _ := newMotorTestStream("motortest-hold", 2*time.Second)
+
+		for range 3 {
+			if err := s.Motor(1); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(motorHold - time.Second)
+			synctest.Wait()
+			if s.motorer() == nil {
+				t.Fatal("stream stopped between steps")
+			}
+		}
+
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if s.motorer() != nil || dials.Load() != 1 {
+			t.Fatalf("stream still running after motorHold, dials=%d", dials.Load())
 		}
 	})
 }
