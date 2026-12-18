@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -349,7 +350,12 @@ func (c *Cloud) finishAuth(location string, followSkip bool) error {
 	//   - userId, cUserId, serviceToken from cookies
 	var cUserId, serviceToken string
 
-	for res != nil {
+	// Apply redirects in request order so later values (including clears) win.
+	var chain []*http.Response
+	for ; res != nil; res = res.Request.Response {
+		chain = append(chain, res)
+	}
+	for _, res := range slices.Backward(chain) {
 		for _, cookie := range res.Cookies() {
 			switch cookie.Name {
 			case "userId":
@@ -372,8 +378,6 @@ func (c *Cloud) finishAuth(location string, followSkip bool) error {
 			}
 			c.ssecurity = v1.Ssecurity
 		}
-
-		res = res.Request.Response
 	}
 
 	// Xiaomi may stop on a confirmation page containing skipUrl.
