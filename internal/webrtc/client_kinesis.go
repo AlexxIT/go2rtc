@@ -191,12 +191,18 @@ func kinesisClient(
 
 		// will be closed when conn will be closed
 		for {
+			var data []byte
+			if _, data, err = conn.ReadMessage(); err != nil {
+				break
+			}
+
+			// Amazon KVS signaling sends empty text frames.
+			if len(data) == 0 {
+				continue
+			}
+
 			var res kinesisResponse
-			if err = conn.ReadJSON(&res); err != nil {
-				// some buggy messages from Amazon servers
-				if errors.Is(err, io.ErrUnexpectedEOF) {
-					continue
-				}
+			if err = json.Unmarshal(data, &res); err != nil {
 				break
 			}
 
