@@ -38,6 +38,7 @@
 | Xiaomi Smart Camera C400                      | 2024 | chuangmi.camera.039c04                         | cs2               |            |                     |
 | Xiaomi Smart Camera C500 Pro                  | 2024 | chuangmi.camera.061a03                         | cs2               | hevc, opus |                     |
 | Xiaomi Smart Camera C700                      | 2024 | chuangmi.camera.81ac1                          | cs2               | hevc, opus |                     |
+| Xiaomi Smart Camera C700                      | 2024 | chuangmi.camera.081ae2                         | cs2+tcp           | hevc, opus | 1920x1080           |
 | Xiaomi Smart camera/doorbell (PH300)          | 2024 | midr.cateye.ph300                              | cs2+tcp / cs2+udp | hevc, opus | 720x1280            |
 | Xiaobai Smart Outdoor Camera Q2 Dual          | 2024 | chuangmi.camera.068ac1                         | cs2               | hevc, opus |                     |
 | Xiaomi Outdoor Camera CW100 Dual              | 2025 | chuangmi.camera.075ae1                         | cs2               | hevc, opus |                     |
