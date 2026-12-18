@@ -347,3 +347,57 @@ func TestAuthStartUnsupportedFlag(t *testing.T) {
 		t.Fatalf("error = %v, want %v", err, want)
 	}
 }
+
+func TestLoginWithVerifyRedirectOrder(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		first, last string
+	}{
+		{"issued", "", "fixture"},
+		{"cleared", "fixture", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewCloud("xiaomiio")
+			c.auth = map[string]string{"flag": "4"}
+			c.client.Transport = authTestTransport(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/identity/auth/verifyPhone":
+					_, _ = w.Write([]byte(`&&&START&&&{"location":"https://account.xiaomi.com/start"}`))
+				case "/start":
+					http.SetCookie(w, &http.Cookie{Name: "passToken", Value: tt.first, Path: "/"})
+					http.Redirect(w, r, "/finish", http.StatusFound)
+				case "/finish":
+					http.SetCookie(w, &http.Cookie{Name: "passToken", Value: tt.last, Path: "/"})
+					http.SetCookie(w, &http.Cookie{Name: "userId", Value: "fixture"})
+					http.SetCookie(w, &http.Cookie{Name: "serviceToken", Value: "fixture"})
+					w.Header().Set("Extension-Pragma", `{"ssecurity":"AQ=="}`)
+				default:
+					t.Fatal("unexpected request")
+				}
+			})
+
+			err := c.LoginWithVerify("fixture")
+			if tt.last == "" {
+				if err == nil || err.Error() != "xiaomi: missing userId or passToken" || c.cookies != "" {
+					t.Fatal("expected rejection after cookie was cleared")
+				}
+			} else if err != nil || c.passToken != tt.last {
+				t.Fatal("expected successful login with the latest cookie")
+			}
+		})
+	}
+}
+
+func TestLoginWithVerifyRejected(t *testing.T) {
+	c := NewCloud("xiaomiio")
+	c.auth = map[string]string{"flag": "4"}
+	c.client.Transport = authTestTransport(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/identity/auth/verifyPhone" {
+			t.Fatal("unexpected follow-up request")
+		}
+		_, _ = w.Write([]byte(`&&&START&&&{"code":70014}`))
+	})
+	if err := c.LoginWithVerify("fixture"); err == nil || err.Error() != `xiaomi: {"code":70014}` || c.cookies != "" {
+		t.Fatal("expected rejection without login")
+	}
+}
