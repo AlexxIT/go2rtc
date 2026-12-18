@@ -2,6 +2,7 @@ package srtp
 
 import (
 	"net"
+	"sync"
 	"time"
 
 	"github.com/pion/rtcp"
@@ -25,6 +26,10 @@ type Session struct {
 
 	senderRTCP rtcp.SenderReport
 	senderTime time.Time
+
+	mu       sync.Mutex
+	stats    Stats
+	lastSend time.Time
 }
 
 type Endpoint struct {
@@ -74,7 +79,7 @@ func (s *Session) WriteRTP(packet *rtp.Packet) (int, error) {
 	}
 
 	if now := time.Now(); now.After(s.senderTime) {
-		s.senderRTCP.NTPTime = uint64(now.UnixNano())
+		s.senderRTCP.NTPTime = ntpTime(now)
 		s.senderTime = now.Add(s.RTCPInterval)
 		_, _ = s.WriteRTCP(&s.senderRTCP)
 	}
@@ -104,7 +109,11 @@ func (s *Session) WriteRTP(packet *rtp.Packet) (int, error) {
 		return 0, err
 	}
 
-	return s.conn.WriteTo(b, s.Remote.addr)
+	n, err := s.conn.WriteTo(b, s.Remote.addr)
+	if err == nil {
+		s.countSent(n)
+	}
+	return n, err
 }
 
 func (s *Session) WriteRTCP(packet rtcp.Packet) (int, error) {
@@ -143,6 +152,8 @@ func (s *Session) ReadRTCP(b []byte) {
 		return
 	}
 
+	s.countRTCP(b, s.Local.SSRC)
+
 	//packets, err := rtcp.Unmarshal(b)
 	//if err != nil {
 	//	return
@@ -157,4 +168,13 @@ func (s *Session) ReadRTCP(b []byte) {
 
 	receiverRTCP := rtcp.ReceiverReport{SSRC: s.Local.SSRC}
 	_, _ = s.WriteRTCP(&receiverRTCP)
+}
+
+// ntpTime converts t to the 64-bit NTP format used in RTCP sender reports:
+// seconds since 1900 in the high 32 bits, fraction of a second in the low 32 bits.
+func ntpTime(t time.Time) uint64 {
+	const ntpEpochOffset = 2208988800 // seconds from 1900 to 1970
+	secs := uint64(t.Unix() + ntpEpochOffset)
+	frac := uint64(t.Nanosecond()) << 32 / 1e9
+	return secs<<32 | frac
 }
