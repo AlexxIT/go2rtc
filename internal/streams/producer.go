@@ -286,7 +286,9 @@ func (p *Producer) reconnect(workerID, retry int) {
 	p.mu.Lock()
 	if p.workerID != workerID {
 		p.mu.Unlock()
-		if conn != nil {
+		// A handler may return a typed nil producer with an error,
+		// so only stop the connection when the dial succeeded.
+		if err == nil && conn != nil {
 			_ = conn.Stop()
 		}
 		return
