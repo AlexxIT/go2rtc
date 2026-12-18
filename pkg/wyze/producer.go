@@ -308,8 +308,12 @@ func probe(client *Client, quality byte) ([]*core.Media, error) {
 	}
 
 	if client.verbose {
-		fmt.Fprintf(os.Stderr, "[Wyze] Probed codecs: video=%s audio=%s\n", vcodec.Name, acodec.Name)
-		if client.SupportsIntercom() {
+		audio := "none"
+		if acodec != nil {
+			audio = acodec.Name
+		}
+		fmt.Fprintf(os.Stderr, "[Wyze] Probed codecs: video=%s audio=%s\n", vcodec.Name, audio)
+		if acodec != nil && client.SupportsIntercom() {
 			fmt.Fprintf(os.Stderr, "[Wyze] Intercom supported, audio send codec=%s\n", acodec.Name)
 		}
 	}
