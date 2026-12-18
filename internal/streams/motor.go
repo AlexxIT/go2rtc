@@ -15,9 +15,9 @@ type Motorer interface {
 	Motor(operation int) error
 }
 
-// motorHold keeps a stream started by Motor running after the last step, so the
-// next steps don't wait for the camera to connect again.
-const motorHold = 10 * time.Second
+// MotorHold is how long Motor keeps a stream it started, unless the caller
+// asks for something else.
+const MotorHold = 10 * time.Second
 
 // motorState is the stream's own viewer while Motor keeps the stream running.
 type motorState struct {
@@ -28,8 +28,10 @@ type motorState struct {
 
 // Motor moves the camera behind the stream one step over the session the stream
 // already has. If nobody is watching, the stream is started the same way a
-// viewer would start it, because some cameras accept only one session.
-func (s *Stream) Motor(operation int) error {
+// viewer would start it, because some cameras accept only one session. It is
+// then kept for hold after the last step, so the next steps don't wait for the
+// camera to connect again.
+func (s *Stream) Motor(operation int, hold time.Duration) error {
 	// One step at a time: steps that arrive while the camera connects wait
 	// for that session.
 	s.motor.mu.Lock()
@@ -49,8 +51,8 @@ func (s *Stream) Motor(operation int) error {
 	}
 
 	if s.motor.cons != nil {
-		s.motor.until = time.Now().Add(motorHold)
-		time.AfterFunc(motorHold, s.motorRelease)
+		s.motor.until = time.Now().Add(hold)
+		time.AfterFunc(hold, s.motorRelease)
 	}
 
 	return m.Motor(operation)

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/app"
@@ -52,6 +54,11 @@ func Init() {
 }
 
 // apiMotor: POST /api/xiaomi/motor?src=<stream>&operation=<1 left|2 right|3 up|4 down>
+//
+// If nobody is watching the stream, it is started for the step and kept for
+// 10 seconds after the last one. Add hold=<seconds> to change that: 0 stops it
+// right after the step. A stream that should always be running belongs in the
+// preload section of the config.
 func apiMotor(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -63,12 +70,21 @@ func apiMotor(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "operation must be 1 (left), 2 (right), 3 (up) or 4 (down)", http.StatusBadRequest)
 		return
 	}
+	hold := streams.MotorHold
+	if s := query.Get("hold"); s != "" {
+		sec, err := strconv.Atoi(s)
+		if err != nil || sec < 0 {
+			http.Error(w, "hold must be a number of seconds", http.StatusBadRequest)
+			return
+		}
+		hold = time.Duration(sec) * time.Second
+	}
 	stream := streams.Get(query.Get("src"))
 	if stream == nil {
 		http.Error(w, "stream not found", http.StatusNotFound)
 		return
 	}
-	if err := stream.Motor(op); err != nil {
+	if err := stream.Motor(op, hold); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

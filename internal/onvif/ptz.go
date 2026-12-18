@@ -58,7 +58,7 @@ func hasMotor(name string) bool {
 
 func motor(name string, operation int) error {
 	if stream := streams.Get(name); stream != nil {
-		return stream.Motor(operation)
+		return stream.Motor(operation, streams.MotorHold)
 	}
 	return errNoStream
 }
