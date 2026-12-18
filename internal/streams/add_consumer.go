@@ -10,6 +10,12 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
+// keyframeDeferrer is a consumer that can't send packets right after AddTrack.
+// It requests the keyframe itself when it can (RTSP server after PLAY).
+type keyframeDeferrer interface {
+	DeferKeyframe(media *core.Media, track *core.Receiver)
+}
+
 func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
 	defer s.stopProducers()
 	return s.addConsumer(cons, cons.GetMedias(), true, nil)
@@ -99,7 +105,11 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
 					}
 					// request keyframe for a new consumer of a running source (if supported by source)
 					if consMedia.Kind == core.KindVideo && prod.started() {
-						track.RequestKeyframe()
+						if d, ok := cons.(keyframeDeferrer); ok {
+							d.DeferKeyframe(consMedia, track)
+						} else {
+							track.RequestKeyframe()
+						}
 					}
 
 				case core.DirectionSendonly:

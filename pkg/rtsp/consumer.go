@@ -104,6 +104,18 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 	return nil
 }
 
+// DeferKeyframe requests a keyframe for a new consumer track.
+// A passive consumer (RTSP server) drops packets until the client sends SETUP
+// and sends nothing until PLAY. So it requests the keyframe after PLAY, and
+// only if the client did SETUP for this media.
+func (c *Conn) DeferKeyframe(media *core.Media, track *core.Receiver) {
+	if c.mode == core.ModePassiveConsumer && !c.playOK.Load() {
+		c.keyframeMedias = append(c.keyframeMedias, media)
+		return
+	}
+	track.RequestKeyframe()
+}
+
 func backchannelNeedsTranscode(dst, src *core.Codec) bool {
 	return (pcm.BytesPerRTPTick(dst) != 0 || dst.Name == core.CodecAAC) &&
 		!transcode.SameFormat(dst, src)
