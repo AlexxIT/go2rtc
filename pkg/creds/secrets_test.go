@@ -80,6 +80,46 @@ func TestStripUserinfo(t *testing.T) {
 	}
 }
 
+func TestStripUserinfoWithAt(t *testing.T) {
+	isolateTestSecrets(t)
+
+	// url.Parse splits userinfo at the last @ of the authority
+	for s, want := range map[string]string{
+		"rtsp://user:p@ss@10.1.2.3/stream":            "rtsp://***@10.1.2.3/stream",
+		"rtsp://user:p@ss@10.1.2.3:554/stream":        "rtsp://***@10.1.2.3:554/stream",
+		"ffmpeg:rtsp://user:p@ss@10.1.2.3#video=copy": "ffmpeg:rtsp://***@10.1.2.3#video=copy",
+		"rtsp://a:b@h1,rtsp://c:d@h2":                 "rtsp://***@h1,rtsp://***@h2",
+		"rtsp://u:p@h?mail=user@example.com":          "rtsp://***@h?mail=user@example.com",
+		`{"url":"rtsp://u:p@h/x","owner":"a@b"}`:      `{"url":"rtsp://***@h/x","owner":"a@b"}`,
+		"rtsp://u:p@ss@h1/a rtsp://h2/b owner a@b":    "rtsp://***@h1/a rtsp://h2/b owner a@b",
+	} {
+		if got := SecretString(s); got != want {
+			t.Errorf("SecretString(%q) = %q, want %q", s, got, want)
+		}
+	}
+}
+
+func TestStripUserinfoWithAtSecrets(t *testing.T) {
+	isolateTestSecrets(t)
+
+	AddSecret("p@ss")
+	AddSecret("token@private-suffix")
+	AddSecret("me@mail.com")
+
+	// a secret with @ after a URL without a path must be masked as a whole
+	for s, want := range map[string]string{
+		"rtsp://user:p@ss@10.1.2.3/stream":             "rtsp://***@10.1.2.3/stream",
+		"['rtsp://u:p@host','token@private-suffix']":   "['rtsp://***@host','***']",
+		"rtsp://u:p@host,token@private-suffix":         "rtsp://***@host,***",
+		"rtsp://u:p@h;me@mail.com":                     "rtsp://***@h;***",
+		"rtsp://u:p@ss@h?mail=me@mail.com&x=token@a.b": "rtsp://***@h?mail=***&x=token@a.b",
+	} {
+		if got := SecretString(s); got != want {
+			t.Errorf("SecretString(%q) = %q, want %q", s, got, want)
+		}
+	}
+}
+
 type recordWriter struct {
 	writes []string
 }
