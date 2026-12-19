@@ -118,6 +118,12 @@ export class VideoRTC extends HTMLElement {
         this.mseCodecs = '';
 
         /**
+         * [internal] The browser refused the MSE codecs from the server. Skip MSE until ondisconnect.
+         * @type {boolean}
+         */
+        this.mseRefused = false;
+
+        /**
          * [internal] Disconnect TimeoutID.
          * @type {number}
          */
@@ -347,6 +353,8 @@ export class VideoRTC extends HTMLElement {
             this.pc = null;
         }
 
+        this.mseRefused = false;
+
         this.video.removeAttribute('src');
         this.video.srcObject = null;
     }
@@ -376,7 +384,8 @@ export class VideoRTC extends HTMLElement {
 
         const modes = [];
 
-        if (this.mode.includes('mse') && ('MediaSource' in window || 'ManagedMediaSource' in window)) {
+        if (this.mode.includes('mse') && !this.mseRefused &&
+            ('MediaSource' in window || 'ManagedMediaSource' in window)) {
             modes.push('mse');
             this.onmse();
         } else if (this.mode.includes('hls') && this.video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -461,12 +470,13 @@ export class VideoRTC extends HTMLElement {
             // The server replies with the negotiated MP4 MIME type and codecs.
             if (msg.type !== 'mse' || !active() || !mse.isOpen) return;
 
-            this.mseCodecs = msg.value;
-
             try {
                 mse.addSourceBuffer(msg.value);
+                this.mseCodecs = msg.value;
                 this.ondata = mse.appendBuffer;
             } catch (e) {
+                // The same codecs will be refused again, so reconnect without MSE.
+                this.mseRefused = true;
                 fail(e);
             }
         };
@@ -630,6 +640,7 @@ export class VideoRTC extends HTMLElement {
 
             const url = 'http' + this.wsURL.substring(2, this.wsURL.indexOf('/ws')) + '/hls/';
             const playlist = msg.value.replace('hls/', url);
+            this.video.srcObject = null; // srcObject (e.g. a refused ManagedMediaSource) outranks src
             this.video.src = 'data:application/vnd.apple.mpegurl;base64,' + btoa(playlist);
             this.play();
         };

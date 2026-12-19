@@ -422,6 +422,54 @@ test('reports an MSE pending-byte limit overflow', () => {
     console.warn = warn;
 });
 
+test('reconnects without MSE when the browser refuses its codecs', async () => {
+    const player = new VideoRTC();
+    player.video = new FakeVideo();
+    player.isConnected = true;
+    player.wsURL = 'ws://camera/ws';
+    player.RECONNECT_TIMEOUT = 0;
+
+    const refusing = Base => class extends Base {
+        addSourceBuffer(type) {
+            throw Object.assign(new Error(`The type provided ('${type}') is unsupported.`), {name: 'NotSupportedError'});
+        }
+    };
+    const refuse = async mode => {
+        player.mode = mode;
+        player.onconnect();
+        const ws1 = FakeWebSocket.latest;
+        ws1.open();
+        FakeMediaSource.latest.open();
+        const warn = console.warn;
+        console.warn = () => {};
+        ws1.message(JSON.stringify({type: 'mse', value: 'video/mp4; codecs="hvc1.1.6.L153.B0"'}));
+        console.warn = warn;
+        assert.equal(ws1.readyState, FakeWebSocket.CLOSED);
+        assert.equal(player.mseCodecs, '');
+
+        await new Promise(resolve => setTimeout(resolve, 5));
+        const ws2 = FakeWebSocket.latest;
+        assert.notEqual(ws2, ws1);
+        ws2.open();
+        return ws2;
+    };
+
+    window.MediaSource = refusing(FakeMediaSource);
+    const ws = await refuse('mse,mjpeg');
+    assert.deepEqual(ws.sent.map(value => JSON.parse(value).type), ['mjpeg']);
+
+    player.ondisconnect();
+    assert.equal(player.mseRefused, false);
+
+    // Safari 17+ attaches ManagedMediaSource with srcObject, which outranks the HLS src.
+    window.ManagedMediaSource = refusing(FakeManagedMediaSource);
+    const hls = await refuse('mse,hls');
+    assert.deepEqual(hls.sent.map(value => JSON.parse(value).type), ['hls']);
+    hls.message(JSON.stringify({type: 'hls', value: '#EXTM3U\nhls/playlist.m3u8?id=1'}));
+    assert.equal(player.video.srcObject, null);
+    assert.match(player.video.src, /^data:application\/vnd\.apple\.mpegurl;base64,/);
+});
+
 test('evicts old MSE data and retries a quota-exceeded fragment', () => {
     const player = makePlayer();
     player.onmse();
