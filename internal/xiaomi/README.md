@@ -71,3 +71,23 @@ streams:
 ```
 
 These cameras sleep most of the time; the hub wakes them on request, so the first frame can take a few seconds.
+
+## Pan and tilt
+
+Cameras with a motor turn over the stream's own session. If nobody is watching, the stream is started for the command and kept for 10 seconds.
+
+- `POST /api/xiaomi/motor?src=<stream>&operation=<1-4>`: one step left, right, up or down.
+- `GET /api/xiaomi/motor/position?src=<stream>`: where the camera points, `{"angle":54,"elevation":56}`, on the camera's own 1 to 101 scale.
+- `POST /api/xiaomi/motor/position?src=<stream>&angle=<1-101>&elevation=<1-101>`: turn there. go2rtc steps and reads the position back, so it also works on cameras that only step (C200), and stops within half a step.
+- `POST /api/xiaomi/motor/calibrate?src=<stream>`: the camera's own calibration, which turns it through its whole range.
+- `GET /api/xiaomi/motor/presets?src=<stream>`: saved positions. `PUT ...&name=door` saves where the camera points now, `POST ...&name=door` turns there, `DELETE ...&name=door` removes it.
+
+Presets are kept in the config, and the ONVIF server offers them too (`GetPresets`, `SetPreset`, `GotoPreset`, `RemovePreset`):
+
+```yaml
+ptz_presets:
+  living_room:
+    door: [54, 56]
+```
+
+Position and presets need a camera that reports its position (tested: C200 `chuangmi.camera.046c04`).
