@@ -67,6 +67,7 @@ type Conn struct {
 	sessMu sync.Mutex
 
 	ver    []byte
+	login  []byte // AV login reply
 	err    error
 	cmdMu  sync.Mutex
 	cmdAck atomic.Pointer[func()]
@@ -128,6 +129,12 @@ func (c *Conn) Version() string {
 		return fmt.Sprintf("TUTK/%d", c.ver[0])
 	}
 	return fmt.Sprintf("TUTK/%d SDK %d.%d.%d.%d", c.ver[0], c.ver[1], c.ver[2], c.ver[3], c.ver[4])
+}
+
+// LoginReply returns the camera's AV login reply. Dial does not check its
+// result code.
+func (c *Conn) LoginReply() []byte {
+	return c.login
 }
 
 func (c *Conn) ReadCommand() (ctrlType uint32, ctrlData []byte, err error) {

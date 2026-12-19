@@ -17,11 +17,10 @@ import (
 // DTLS path, but the AV login is handled by tutk.Dial and HL commands ride
 // inside TUTK IOCtrl messages instead of DTLS records.
 //
-// Unverified, confirm against a non-DTLS camera + tutk_protocol.py:
-//   - tutkCredUser / password for tutk.Dial (AV login).
-//   - HL ctrl_type (defaultHLType, override via URL hltype). Verbose mode logs
-//     every incoming ctrl_type to reveal the right value.
-//   - whether older firmware speaks HL at all vs legacy avSendIOCtrl JSON.
+// The AV login and the HL ctrl_type follow wyzecam (mrlt8/docker-wyze-bridge,
+// iotc.py and tutk_ioctl_mux.py), which streams these cameras. Not yet
+// confirmed on a non-DTLS camera with this code. Verbose mode logs the AV
+// login reply and every incoming ctrl_type.
 //
 // Intercom is disabled here; video + listen-only audio only.
 type tutkTransport struct {
@@ -39,14 +38,16 @@ type tutkTransport struct {
 	closed  bool
 }
 
-// tutkCredUser is the AV-login username. The DTLS path uses "admin" with the
-// ENR as the password; the non-DTLS path is assumed to match.
-// TODO(verify) against tutk_protocol.py / a V3 capture.
-const tutkCredUser = "admin"
+// AV login credentials of a non-DTLS camera. wyzecam uses these, not the
+// ENR, when the camera has no DTLS.
+const (
+	tutkCredUser = "admin"
+	tutkCredPass = "888888"
+)
 
-// defaultHLType is the placeholder IOCtrl ctrl_type wrapping an HL K-command.
-// Override per-camera with the URL hltype param. TODO(verify).
-const defaultHLType uint32 = 0x06
+// defaultHLType is the IOCtrl ctrl_type that wraps an HL K-command:
+// IOTYPE_USER_DEFINED_START. The URL hltype param overrides it.
+const defaultHLType uint32 = 0x100
 
 func parseHLType(s string) uint32 {
 	if s == "" {
@@ -58,16 +59,17 @@ func parseHLType(s string) uint32 {
 	return defaultHLType
 }
 
-func dialTUTK(host, uid, enr string, hlType uint32, verbose bool) (*tutkTransport, error) {
+func dialTUTK(host, uid string, hlType uint32, verbose bool) (*tutkTransport, error) {
 	if verbose {
 		fmt.Fprintf(os.Stderr, "[Wyze/tutk] dial %s uid=%s user=%s hltype=0x%x\n", host, uid, tutkCredUser, hlType)
 	}
-	conn, err := tutk.Dial(host, uid, tutkCredUser, enr)
+	conn, err := tutk.Dial(host, uid, tutkCredUser, tutkCredPass)
 	if err != nil {
 		return nil, fmt.Errorf("wyze: tutk dial failed: %w", err)
 	}
 	if verbose {
 		fmt.Fprintf(os.Stderr, "[Wyze/tutk] connected %s\n", conn.Version())
+		fmt.Fprintf(os.Stderr, "[Wyze/tutk] AV login reply %x\n", conn.LoginReply())
 	}
 	return &tutkTransport{conn: conn, hlType: hlType, verbose: verbose}, nil
 }

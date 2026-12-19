@@ -347,7 +347,7 @@ func (c *Client) connect() error {
 
 	if !c.useDTLS {
 		// Non-DTLS (TransCode firmware) cameras: plain TUTK P2P link.
-		conn, err := dialTUTK(host, c.uid, c.enr, c.hlType, c.verbose)
+		conn, err := dialTUTK(host, c.uid, c.hlType, c.verbose)
 		if err != nil {
 			return err
 		}

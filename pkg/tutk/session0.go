@@ -55,13 +55,16 @@ func (c *Conn) connectRemote(uid string, sid []byte) error {
 }
 
 func (c *Conn) clientStart(username, password string) error {
-	_, err := writeAndWait(
+	res, err := writeAndWait(
 		c, func(res []byte) bool {
 			return len(res) >= 84 && res[28] == 0 && (res[29] == 0x14 || res[29] == 0x21)
 		},
 		c.session.ClientStart(0, username, password),
 		c.session.ClientStart(1, username, password),
 	)
+	if err == nil {
+		c.login = append([]byte(nil), res...)
+	}
 	return err
 }
 
