@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -114,9 +115,13 @@ func (c *Producer) probe() error {
 	timeoutBoth := time.Now().Add(core.ProbeTimeout)
 	timeoutAny := time.Now().Add(time.Second * 15)
 
+	// with #media=video, a camera without a microphone starts at once
+	wantVideo := c.client.media == "" || strings.Contains(c.client.media, core.KindVideo)
+	wantAudio := c.client.media == "" || strings.Contains(c.client.media, core.KindAudio)
+
 	for {
 		if now := time.Now(); now.Before(timeoutBoth) {
-			if c.video != nil && c.audio != nil {
+			if (c.video != nil || !wantVideo) && (c.audio != nil || !wantAudio) {
 				return nil
 			}
 		} else if now.Before(timeoutAny) {
@@ -139,7 +144,7 @@ func (c *Producer) probe() error {
 
 		switch tag {
 		case 0xFC, 0xFE: // video
-			if c.video != nil {
+			if c.video != nil || !wantVideo {
 				continue
 			}
 
@@ -157,7 +162,7 @@ func (c *Producer) probe() error {
 			c.addVideoTrack(b[4], payload)
 
 		case 0xFA: // audio
-			if c.audio != nil {
+			if c.audio != nil || !wantAudio {
 				continue
 			}
 
