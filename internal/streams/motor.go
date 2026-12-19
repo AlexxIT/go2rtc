@@ -32,6 +32,14 @@ type motorState struct {
 // then kept for hold after the last step, so the next steps don't wait for the
 // camera to connect again.
 func (s *Stream) Motor(operation int, hold time.Duration) error {
+	return s.WithMotor(hold, func(m Motorer) error {
+		return m.Motor(operation)
+	})
+}
+
+// WithMotor runs fn with the stream's motor source, starting and keeping the
+// stream the way Motor does.
+func (s *Stream) WithMotor(hold time.Duration, fn func(m Motorer) error) error {
 	// One step at a time: steps that arrive while the camera connects wait
 	// for that session.
 	s.motor.mu.Lock()
@@ -55,7 +63,7 @@ func (s *Stream) Motor(operation int, hold time.Duration) error {
 		time.AfterFunc(hold, s.motorRelease)
 	}
 
-	return m.Motor(operation)
+	return fn(m)
 }
 
 // motorRelease stops the stream Motor started, unless a later step extended it.

@@ -1,6 +1,10 @@
 package onvif
 
-import "time"
+import (
+	"encoding/xml"
+	"strings"
+	"time"
+)
 
 func nowUTC() string {
 	return time.Now().UTC().Format(time.RFC3339)
@@ -8,8 +12,8 @@ func nowUTC() string {
 
 // Minimal ONVIF PTZ service: just enough for an NVR (Frigate) to show pan/tilt
 // arrows for streams whose source can move, and to send ContinuousMove / Stop.
-// Only continuous pan/tilt in the generic velocity space is advertised: no zoom,
-// no relative/absolute moves, no presets.
+// Only continuous pan/tilt in the generic velocity space is advertised, plus
+// presets: no zoom, no relative/absolute moves.
 
 const PathPTZ = "/onvif/ptz_service"
 
@@ -23,7 +27,13 @@ const (
 	PTZGetStatus               = "GetStatus"
 	PTZContinuousMove          = "ContinuousMove"
 	PTZStop                    = "Stop"
+	PTZSetPreset               = "SetPreset"
+	PTZGotoPreset              = "GotoPreset"
+	PTZRemovePreset            = "RemovePreset"
 )
+
+// MaxPresets is what a PTZ node advertises.
+const MaxPresets = 32
 
 const spaceVelocityGeneric = "http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace"
 
@@ -101,9 +111,9 @@ func appendPTZNode(e *Envelope, tag, name string) {
 			<tt:YRange><tt:Min>-1</tt:Min><tt:Max>1</tt:Max></tt:YRange>
 		</tt:ContinuousPanTiltVelocitySpace>
 	</tt:SupportedPTZSpaces>
-	<tt:MaximumNumberOfPresets>0</tt:MaximumNumberOfPresets>
+	<tt:MaximumNumberOfPresets>%d</tt:MaximumNumberOfPresets>
 	<tt:HomeSupported>false</tt:HomeSupported>
-</tptz:%s>`, tag, name, name, spaceVelocityGeneric, tag)
+</tptz:%s>`, tag, name, name, spaceVelocityGeneric, MaxPresets, tag)
 }
 
 func GetPTZNodesResponse(names []string) []byte {
@@ -141,10 +151,35 @@ func GetPTZStatusResponse(moving bool) []byte {
 	return e.Bytes()
 }
 
+// GetPTZPresetsResponse lists presets by name; the name is the token too.
+func GetPTZPresetsResponse(names []string) []byte {
+	e := NewEnvelope()
+	e.Append(`<tptz:GetPresetsResponse>`)
+	for _, name := range names {
+		name = xmlEscape(name)
+		e.Appendf(`<tptz:Preset token="%s"><tt:Name>%s</tt:Name></tptz:Preset>`, name, name)
+	}
+	e.Append(`</tptz:GetPresetsResponse>`)
+	return e.Bytes()
+}
+
+func SetPTZPresetResponse(token string) []byte {
+	e := NewEnvelope()
+	e.Appendf(`<tptz:SetPresetResponse><tptz:PresetToken>%s</tptz:PresetToken></tptz:SetPresetResponse>`, xmlEscape(token))
+	return e.Bytes()
+}
+
+func xmlEscape(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
 var ptzEmptyResponses = map[string]string{
-	PTZGetPresets:     `<tptz:GetPresetsResponse />`,
 	PTZContinuousMove: `<tptz:ContinuousMoveResponse />`,
 	PTZStop:           `<tptz:StopResponse />`,
+	PTZGotoPreset:     `<tptz:GotoPresetResponse />`,
+	PTZRemovePreset:   `<tptz:RemovePresetResponse />`,
 }
 
 func PTZStaticResponse(operation string) []byte {

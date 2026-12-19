@@ -2,8 +2,11 @@ package onvif
 
 import (
 	"context"
+	"html"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,30 +207,77 @@ func parseVelocity(b []byte) (x, y float64) {
 	return
 }
 
+func presetNames(name string) []string {
+	return slices.Sorted(maps.Keys(streams.Presets(name)))
+}
+
+// setPreset stores the current position under PresetToken (overwrite), else
+// PresetName, else the next free "Preset N".
+func setPreset(body []byte) (string, error) {
+	name := onvif.FindTagValue(body, "ProfileToken")
+	preset := html.UnescapeString(onvif.FindTagValue(body, "PresetToken"))
+	if preset == "" {
+		preset = html.UnescapeString(onvif.FindTagValue(body, "PresetName"))
+	}
+	if preset == "" {
+		existing := streams.Presets(name)
+		for i := 1; preset == ""; i++ {
+			if _, ok := existing["Preset "+strconv.Itoa(i)]; !ok {
+				preset = "Preset " + strconv.Itoa(i)
+			}
+		}
+	}
+	if len(streams.Presets(name)) >= onvif.MaxPresets {
+		if _, ok := streams.Presets(name)[preset]; !ok {
+			return "", ptzError("onvif: ptz: too many presets")
+		}
+	}
+	_, err := streams.SavePreset(name, preset, streams.MotorHold)
+	return preset, err
+}
+
 // ptzOperation answers the PTZ SOAP operations; ok=false if it is not one.
-func ptzOperation(operation string, body []byte) (b []byte, ok bool) {
+func ptzOperation(operation string, body []byte) (b []byte, ok bool, err error) {
 	switch operation {
 	case onvif.PTZGetConfigurationOptions:
-		return onvif.GetPTZConfigurationOptionsResponse(), true
+		return onvif.GetPTZConfigurationOptionsResponse(), true, nil
 	case onvif.PTZGetConfigurations:
-		return onvif.GetPTZConfigurationsResponse(streams.GetAllNames()), true
+		return onvif.GetPTZConfigurationsResponse(streams.GetAllNames()), true, nil
 	case onvif.PTZGetConfiguration:
-		return onvif.GetPTZConfigurationResponse(onvif.FindTagValue(body, "PTZConfigurationToken")), true
+		return onvif.GetPTZConfigurationResponse(onvif.FindTagValue(body, "PTZConfigurationToken")), true, nil
 	case onvif.PTZGetNodes:
-		return onvif.GetPTZNodesResponse(streams.GetAllNames()), true
+		return onvif.GetPTZNodesResponse(streams.GetAllNames()), true, nil
 	case onvif.PTZGetNode:
-		return onvif.GetPTZNodeResponse(onvif.FindTagValue(body, "NodeToken")), true
+		return onvif.GetPTZNodeResponse(onvif.FindTagValue(body, "NodeToken")), true, nil
 	case onvif.PTZGetStatus:
-		return onvif.GetPTZStatusResponse(isMoving(onvif.FindTagValue(body, "ProfileToken"))), true
+		return onvif.GetPTZStatusResponse(isMoving(onvif.FindTagValue(body, "ProfileToken"))), true, nil
 	case onvif.PTZGetPresets:
-		return onvif.PTZStaticResponse(operation), true
+		return onvif.GetPTZPresetsResponse(presetNames(onvif.FindTagValue(body, "ProfileToken"))), true, nil
+	case onvif.PTZSetPreset:
+		token, err := setPreset(body)
+		if err != nil {
+			return nil, true, err
+		}
+		return onvif.SetPTZPresetResponse(token), true, nil
+	case onvif.PTZGotoPreset:
+		name := onvif.FindTagValue(body, "ProfileToken")
+		if err := streams.GotoPreset(name, html.UnescapeString(onvif.FindTagValue(body, "PresetToken")), streams.MotorHold); err != nil {
+			return nil, true, err
+		}
+		return onvif.PTZStaticResponse(operation), true, nil
+	case onvif.PTZRemovePreset:
+		name := onvif.FindTagValue(body, "ProfileToken")
+		if err := streams.RemovePreset(name, html.UnescapeString(onvif.FindTagValue(body, "PresetToken"))); err != nil {
+			return nil, true, err
+		}
+		return onvif.PTZStaticResponse(operation), true, nil
 	case onvif.PTZContinuousMove:
 		x, y := parseVelocity(body)
 		startMove(onvif.FindTagValue(body, "ProfileToken"), x, y)
-		return onvif.PTZStaticResponse(operation), true
+		return onvif.PTZStaticResponse(operation), true, nil
 	case onvif.PTZStop:
 		stopMove(onvif.FindTagValue(body, "ProfileToken"))
-		return onvif.PTZStaticResponse(operation), true
+		return onvif.PTZStaticResponse(operation), true, nil
 	}
-	return nil, false
+	return nil, false, nil
 }

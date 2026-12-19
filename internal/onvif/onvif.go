@@ -188,7 +188,12 @@ func onvifDeviceService(w http.ResponseWriter, r *http.Request) {
 		b = onvif.GetSnapshotUriResponse(uri)
 
 	default:
-		if ptz, ok := ptzOperation(operation, b); ok {
+		if ptz, ok, err := ptzOperation(operation, b); ok {
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				log.Warn().Err(err).Msgf("[onvif] %s", operation)
+				return
+			}
 			b = ptz
 			break
 		}

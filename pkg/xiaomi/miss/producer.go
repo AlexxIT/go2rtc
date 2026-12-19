@@ -207,6 +207,18 @@ func (p *Producer) Motor(operation int) error {
 	return p.client.Motor(operation)
 }
 
+func (p *Producer) Position() (angle, elevation int, err error) {
+	return p.client.Position()
+}
+
+func (p *Producer) MoveTo(angle, elevation int) error {
+	return p.client.MoveTo(angle, elevation)
+}
+
+func (p *Producer) Calibrate() error {
+	return p.client.Calibrate()
+}
+
 // TimeToRTP convert time in milliseconds to RTP time
 func TimeToRTP(timeMS, clockRate uint64) uint32 {
 	return uint32(timeMS * clockRate / 1000)
