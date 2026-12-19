@@ -75,6 +75,11 @@ const (
 	KCmdGetSpotlight = 10640
 	KCmdSetSpotlight = 10646 // [status:1]
 
+	// Integrated light (HL_CFL2, HL_BC), names from the Wyze app:
+	// getIntegratedFloodlightInfo, setIntegratedFloodlightInfo. JSON payload.
+	KCmdGetFloodlight = 10788
+	KCmdSetFloodlight = 10790
+
 	// RTSP switch
 	KCmdSetRtspSwitch = 10600 // [value:1]
 	KCmdGetRtspParam  = 10604
@@ -152,9 +157,23 @@ func (c *Client) SetIRLED(mode byte) error {
 	return c.SendControl(KCmdSetIRLED, []byte{mode})
 }
 
-// SetSpotlight toggles the spotlight. On=1, Off=2 on the wire.
+// SetSpotlight toggles the spotlight. On=1, Off=2 on the wire. A camera with
+// an integrated light takes K10790; it ignores K10646.
 func (c *Client) SetSpotlight(on bool) error {
+	if c.hasIntegratedLight() {
+		return c.SendControl(KCmdSetFloodlight, floodlightPayload(on))
+	}
 	return c.SendControl(KCmdSetSpotlight, []byte{onOff(on)})
+}
+
+func (c *Client) hasIntegratedLight() bool {
+	return c.model == "HL_CFL2" || c.model == "HL_BC"
+}
+
+// floodlightPayload is the K10790 body. switch is 1=on, 2=off.
+func floodlightPayload(on bool) []byte {
+	return []byte(`{"floodlightInfo":{"protocolVersion":"1","switchActionType":"1","switch":"` +
+		string(rune('0'+onOff(on))) + `"}}`)
 }
 
 // SetSiren fires the alarm siren + flashing LED. Value is duplicated in the

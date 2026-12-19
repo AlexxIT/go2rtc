@@ -156,6 +156,23 @@ func TestControlValidation(t *testing.T) {
 	}
 }
 
+func TestSpotlightIntegratedLight(t *testing.T) {
+	for _, model := range []string{"HL_CFL2", "HL_BC"} {
+		for on, sw := range map[bool]string{true: "1", false: "2"} {
+			rc := &recordingConn{}
+			c := &Client{conn: rc, model: model}
+			if err := c.SetSpotlight(on); err != nil {
+				t.Fatal(err)
+			}
+			code, payload, _ := tutk.ParseHL(rc.lastWrite)
+			want := `{"floodlightInfo":{"protocolVersion":"1","switchActionType":"1","switch":"` + sw + `"}}`
+			if code != KCmdSetFloodlight || string(payload) != want {
+				t.Errorf("%s on=%v: code %d payload %s, want %d %s", model, on, code, payload, KCmdSetFloodlight, want)
+			}
+		}
+	}
+}
+
 func TestMotionDetectionOldModels(t *testing.T) {
 	for _, model := range []string{"WYZEDB3", "WVOD1", "HL_WCO2", "WYZEC1"} {
 		rc := &recordingConn{}
