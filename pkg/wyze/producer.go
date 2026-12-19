@@ -177,9 +177,15 @@ func (p *Producer) Start() error {
 // decode nothing (Safari, Android MediaCodec).
 const staleSPSTimeout = 3 * time.Second
 
+// audioWaitTimeout is how long probe waits for audio after it finds video.
+// Some cameras advertise audio and never send it (WYZEC1 fw 3.9.4.35).
+const audioWaitTimeout = 2 * time.Second
+
 func probe(client *Client, quality byte) ([]*core.Media, error) {
 	client.SetResolution(quality)
-	client.SetDeadline(time.Now().Add(core.ProbeTimeout))
+	deadline := time.Now().Add(core.ProbeTimeout)
+	client.SetDeadline(deadline)
+	audioWait := false
 
 	skipSDUntil := time.Now().Add(staleSPSTimeout)
 	if quality == FrameSize360P {
@@ -275,6 +281,12 @@ func probe(client *Client, quality byte) ([]*core.Media, error) {
 
 		if vcodec != nil && (acodec != nil || unsupportedAudio || !client.SupportsAudio()) {
 			break
+		}
+		if vcodec != nil && !audioWait {
+			audioWait = true
+			if d := time.Now().Add(audioWaitTimeout); d.Before(deadline) {
+				client.SetDeadline(d)
+			}
 		}
 	}
 

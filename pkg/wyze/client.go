@@ -68,6 +68,7 @@ type Client struct {
 	verbose bool
 	useDTLS bool
 	hlType  uint32 // non-DTLS IOCtrl ctrl_type wrapping HL (URL: hltype)
+	noAudio bool   // URL audio=false: no audio track, no intercom
 
 	closed  bool
 	closeMu sync.Mutex
@@ -109,6 +110,7 @@ func Dial(rawURL string) (*Client, error) {
 		verbose: query.Get("verbose") == "true",
 		useDTLS: query.Get("dtls") == "true",
 		hlType:  parseHLType(query.Get("hltype")),
+		noAudio: query.Get("audio") == "false",
 
 		parentEnr: query.Get("parent_enr"),
 		parentMac: query.Get("parent_mac"),
@@ -445,8 +447,8 @@ func (c *Client) doKAuth() error {
 		}
 	}
 
-	c.hasAudio = true
-	if authResp != nil {
+	c.hasAudio = !c.noAudio
+	if c.hasAudio && authResp != nil {
 		c.hasAudio = advertisesAudio(authResp.CameraInfo)
 	}
 
