@@ -71,7 +71,13 @@ func (s *Session25) SendFrameData(frameInfo, frameData []byte) []byte {
 
 func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
 	if chID != 0 {
+		if len(cmd) < cmdHdrSize {
+			return msgUnknown
+		}
 		return s.handleCh1(cmd)
+	}
+	if len(cmd) < cmdHdrSize25 {
+		return msgMediaLost
 	}
 
 	switch cmd[0] {
@@ -92,11 +98,8 @@ func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
 		case 0x21:
 			return msgClientStartAck2
 		case 0x70:
-			select {
-			case s.rawCmd <- cmd[28:]:
-			default:
-			}
-			return msgCommand // cmd from camera
+			s.queueIOCtrl(cmd[28:]) // cmd aliases the worker read buffer
+			return msgCommand       // cmd from camera
 		case 0x71:
 			return msgCommandAck
 		}
@@ -152,6 +155,9 @@ func (s *Session25) handleChunk(cmd []byte, checkSeq bool) int {
 		// 12  ffff0000  ???
 		// 16  0701      fixed command
 		// 18  190001002000a802000006000000070000000
+		if len(cmd) < 16+20 {
+			return msgMediaLost
+		}
 		cmd2 = cmd[16:]
 	}
 
@@ -186,7 +192,11 @@ func (s *Session25) handleChunk(cmd []byte, checkSeq bool) int {
 	s.seqRecvPkt1 = seq
 	_ = s.SessionWrite(0, s.msgAckCounters())
 
+	// The last 32 bytes are the frame info.
 	n := len(s.waitData) - 32
+	if n < 0 {
+		return msgMediaLost
+	}
 	packetData := [2][]byte{bytes.Clone(s.waitData[n:]), bytes.Clone(s.waitData[:n])}
 
 	select {

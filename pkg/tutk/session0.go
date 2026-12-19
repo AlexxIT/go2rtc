@@ -34,8 +34,7 @@ func (c *Conn) connectRemote(uid string, sid []byte) error {
 
 	// Read real IP from cloud server response.
 	// Important ot use net.IPv4 because slice will be 16 bytes.
-	c.addr.IP = net.IPv4(res[40], res[41], res[42], res[43])
-	c.addr.Port = int(binary.BigEndian.Uint16(res[38:]))
+	c.setRemote(net.IPv4(res[40], res[41], res[42], res[43]), int(binary.BigEndian.Uint16(res[38:])))
 
 	res, err = writeAndWait(
 		c, func(res []byte) bool { return bytes.Index(res, []byte("\x04\x04\x33")) == 8 },

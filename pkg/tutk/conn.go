@@ -1,6 +1,7 @@
 package tutk
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -58,12 +59,17 @@ func Dial(host, uid, username, password string) (*Conn, error) {
 type Conn struct {
 	*net.UDPConn
 	addr    *net.UDPAddr
+	addrMu  sync.RWMutex // Read updates addr.Port while writers send
 	session Session
+
+	// sessMu guards session state (sequence counters, reassembly). The worker
+	// holds it per message; callers hold it to build and send.
+	sessMu sync.Mutex
 
 	ver    []byte
 	err    error
 	cmdMu  sync.Mutex
-	cmdAck func()
+	cmdAck atomic.Pointer[func()]
 }
 
 // Read overwrite net.Conn
@@ -74,12 +80,13 @@ func (c *Conn) Read(buf []byte) (n int, err error) {
 			return 0, err
 		}
 
-		if string(c.addr.IP) != string(addr.IP) || n < 16 {
+		remote := c.remoteAddr()
+		if !remote.IP.Equal(addr.IP) || n < 16 {
 			continue // skip messages from another IP
 		}
 
-		if c.addr.Port != addr.Port {
-			c.addr.Port = addr.Port
+		if remote.Port != addr.Port {
+			c.setRemote(remote.IP, addr.Port)
 		}
 
 		ReverseTransCodePartial(buf, buf[:n])
@@ -91,12 +98,25 @@ func (c *Conn) Read(buf []byte) (n int, err error) {
 // Write overwrite net.Conn
 func (c *Conn) Write(b []byte) (n int, err error) {
 	//log.Printf("-> %x", b)
-	return c.UDPConn.WriteToUDP(TransCodePartial(nil, b), c.addr)
+	return c.UDPConn.WriteToUDP(TransCodePartial(nil, b), c.remoteAddr())
 }
 
 // RemoteAddr overwrite net.Conn
 func (c *Conn) RemoteAddr() net.Addr {
-	return c.addr
+	return c.remoteAddr()
+}
+
+func (c *Conn) remoteAddr() *net.UDPAddr {
+	c.addrMu.RLock()
+	defer c.addrMu.RUnlock()
+	addr := *c.addr
+	return &addr
+}
+
+func (c *Conn) setRemote(ip net.IP, port int) {
+	c.addrMu.Lock()
+	c.addr.IP, c.addr.Port = ip, port
+	c.addrMu.Unlock()
 }
 
 func (c *Conn) Protocol() string {
@@ -111,10 +131,27 @@ func (c *Conn) Version() string {
 }
 
 func (c *Conn) ReadCommand() (ctrlType uint32, ctrlData []byte, err error) {
-	return c.session.RecvIOCtrl()
+	return c.session.RecvIOCtrl(context.Background())
+}
+
+// ReadCommandContext is ReadCommand that returns ctx.Err() when ctx ends.
+func (c *Conn) ReadCommandContext(ctx context.Context) (ctrlType uint32, ctrlData []byte, err error) {
+	return c.session.RecvIOCtrl(ctx)
+}
+
+// DiscardCommands drops queued commands, so that a reply left by an earlier
+// timed-out call cannot match the next request.
+func (c *Conn) DiscardCommands() {
+	c.session.DiscardIOCtrl()
 }
 
 func (c *Conn) WriteCommand(ctrlType uint32, ctrlData []byte) error {
+	return c.WriteCommandContext(context.Background(), ctrlType, ctrlData)
+}
+
+// WriteCommandContext sends a command and waits for the camera ACK, with up
+// to 5 tries one second apart. It returns ctx.Err() when ctx ends.
+func (c *Conn) WriteCommandContext(ctx context.Context, ctrlType uint32, ctrlData []byte) error {
 	c.cmdMu.Lock()
 	defer c.cmdMu.Unlock()
 
@@ -124,18 +161,31 @@ func (c *Conn) WriteCommand(ctrlType uint32, ctrlData []byte) error {
 	timeout := time.NewTicker(time.Second)
 	defer timeout.Stop()
 
-	c.cmdAck = func() {
+	ack := func() {
 		repeat.Store(0)
 		timeout.Reset(1)
 	}
+	c.cmdAck.Store(&ack)
+	defer c.cmdAck.Store(nil)
 
+	c.sessMu.Lock()
 	buf := c.session.SendIOCtrl(ctrlType, ctrlData)
+	c.sessMu.Unlock()
 
 	for {
-		if err := c.session.SessionWrite(0, buf); err != nil {
+		c.sessMu.Lock()
+		err := c.session.SessionWrite(0, buf)
+		c.sessMu.Unlock()
+		if err != nil {
 			return err
 		}
-		<-timeout.C
+
+		select {
+		case <-timeout.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+
 		r := repeat.Add(-1)
 		if r < 0 {
 			return nil
@@ -151,6 +201,8 @@ func (c *Conn) ReadPacket() (hdr, payload []byte, err error) {
 }
 
 func (c *Conn) WritePacket(hdr, payload []byte) error {
+	c.sessMu.Lock()
+	defer c.sessMu.Unlock()
 	buf := c.session.SendFrameData(hdr, payload)
 	return c.session.SessionWrite(1, buf)
 }
@@ -174,14 +226,18 @@ func (c *Conn) worker() {
 			return
 		}
 
-		switch c.handleMsg(buf[:n]) {
+		c.sessMu.Lock()
+		res := c.handleMsg(buf[:n])
+		c.sessMu.Unlock()
+
+		switch res {
 		case msgUnknown:
 			fmt.Fprintf(os.Stderr, "tutk: unknown msg: %x\n", buf[:n])
 		case msgError:
 			return
 		case msgCommandAck:
-			if c.cmdAck != nil {
-				c.cmdAck()
+			if ack := c.cmdAck.Load(); ack != nil {
+				(*ack)()
 			}
 		}
 	}

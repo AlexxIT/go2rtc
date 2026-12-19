@@ -1,6 +1,7 @@
 package wyze
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -30,6 +31,9 @@ type tutkTransport struct {
 
 	videoTS tsAccum
 	audioTS tsAccum
+
+	ioctlSem  chan struct{}
+	ioctlOnce sync.Once
 
 	closeMu sync.Mutex
 	closed  bool
@@ -76,16 +80,30 @@ func (t *tutkTransport) WriteIOCtrl(payload []byte) error {
 }
 
 func (t *tutkTransport) WriteAndWaitIOCtrl(payload []byte, match func([]byte) bool, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	// One reader at a time: replies are matched by content only, so two
+	// waiters would take and drop each other's replies.
+	t.ioctlOnce.Do(func() { t.ioctlSem = make(chan struct{}, 1) })
+	select {
+	case t.ioctlSem <- struct{}{}:
+		defer func() { <-t.ioctlSem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	t.conn.DiscardCommands()
+
 	if cmdID, _, ok := tutk.ParseHL(payload); ok && t.verbose {
 		fmt.Fprintf(os.Stderr, "[Wyze/tutk] -> ctrl_type=0x%x HL cmd=%d\n", t.hlType, cmdID)
 	}
-	if err := t.conn.WriteCommand(t.hlType, payload); err != nil {
+	if err := t.conn.WriteCommandContext(ctx, t.hlType, payload); err != nil {
 		return nil, err
 	}
 
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		ctrlType, data, err := t.conn.ReadCommand()
+	for {
+		ctrlType, data, err := t.conn.ReadCommandContext(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -100,7 +118,6 @@ func (t *tutkTransport) WriteAndWaitIOCtrl(payload []byte, match func([]byte) bo
 			return data, nil
 		}
 	}
-	return nil, fmt.Errorf("wyze: timeout waiting for HL response")
 }
 
 func (t *tutkTransport) AVRecvFrameData() (*tutk.Packet, error) {
