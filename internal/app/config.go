@@ -22,6 +22,16 @@ func LoadConfig(v any) {
 var configMu sync.Mutex
 
 func PatchConfig(path []string, value any) error {
+	return patchConfig(path, value, false)
+}
+
+// PatchConfigAtomic preserves the current config if the process is stopped
+// while writing the patch.
+func PatchConfigAtomic(path []string, value any) error {
+	return patchConfig(path, value, true)
+}
+
+func patchConfig(path []string, value any, atomic bool) error {
 	if ConfigPath == "" {
 		return errors.New("config file disabled")
 	}
@@ -30,14 +40,54 @@ func PatchConfig(path []string, value any) error {
 	defer configMu.Unlock()
 
 	// empty config is OK
-	b, _ := os.ReadFile(ConfigPath)
+	b, err := os.ReadFile(ConfigPath)
+	if atomic && err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 
-	b, err := yaml.Patch(b, path, value)
+	b, err = yaml.Patch(b, path, value)
 	if err != nil {
 		return err
 	}
 
+	if atomic {
+		return writeConfigAtomic(ConfigPath, b)
+	}
 	return os.WriteFile(ConfigPath, b, 0644)
+}
+
+func writeConfigAtomic(path string, data []byte) error {
+	mode := os.FileMode(0600)
+	target, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		path = target
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".go2rtc-config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if err = file.Chmod(mode); err != nil {
+		return err
+	}
+	if _, err = file.Write(data); err != nil {
+		return err
+	}
+	if err = file.Sync(); err != nil {
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 type flagConfig []string
