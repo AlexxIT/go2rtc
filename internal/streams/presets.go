@@ -3,8 +3,10 @@ package streams
 import (
 	"errors"
 	"maps"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/AlexxIT/go2rtc/internal/app"
 )
@@ -86,8 +88,8 @@ func Presets(name string) map[string][]int {
 
 // SavePreset stores where the camera points now as preset.
 func SavePreset(name, preset string, hold time.Duration) ([]int, error) {
-	if preset == "" {
-		return nil, errors.New("streams: preset needs a name")
+	if err := checkPresetName(preset); err != nil {
+		return nil, err
 	}
 	stream := Get(name)
 	if stream == nil {
@@ -109,6 +111,16 @@ func SavePreset(name, preset string, hold time.Duration) ([]int, error) {
 	}
 	presets[name][preset] = pos
 	return pos, savePresets(name)
+}
+
+// checkPresetName keeps names plain text: the config is loaded with ${VAR}
+// expansion, so a name like ${SECRET} would come back as the secret's value.
+func checkPresetName(name string) error {
+	if name == "" || len(name) > 64 || strings.ContainsAny(name, "${}") ||
+		strings.ContainsFunc(name, unicode.IsControl) {
+		return errors.New("streams: preset name must be 1 to 64 characters, without $ { } or control characters")
+	}
+	return nil
 }
 
 // GotoPreset turns the camera to a stored preset.

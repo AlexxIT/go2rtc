@@ -69,3 +69,16 @@ func TestPresets(t *testing.T) {
 		t.Fatalf("removed preset still in config:\n%s", b)
 	}
 }
+
+func TestPresetName(t *testing.T) {
+	for _, name := range []string{"door", "kapı", "Preset 1"} {
+		if err := checkPresetName(name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"", "${HOME}", "a}", "a\nb", strings.Repeat("a", 65)} {
+		if checkPresetName(name) == nil {
+			t.Errorf("%q accepted", name)
+		}
+	}
+}
