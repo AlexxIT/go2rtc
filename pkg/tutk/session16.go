@@ -19,7 +19,7 @@ type Session interface {
 
 	RecvIOCtrl(ctx context.Context) (ctrlType uint32, ctrlData []byte, err error)
 	DiscardIOCtrl()
-	RecvFrameData() (frameInfo, frameData []byte, err error)
+	RecvFrameData(ctx context.Context) (frameInfo, frameData []byte, err error)
 
 	SessionRead(chID byte, buf []byte) int
 	SessionWrite(chID byte, buf []byte) error
@@ -205,12 +205,16 @@ func (s *Session16) queueIOCtrl(cmd []byte) {
 	}
 }
 
-func (s *Session16) RecvFrameData() (frameInfo, frameData []byte, err error) {
-	buf, ok := <-s.rawPkt
-	if !ok {
-		return nil, nil, io.EOF
+func (s *Session16) RecvFrameData(ctx context.Context) (frameInfo, frameData []byte, err error) {
+	select {
+	case buf, ok := <-s.rawPkt:
+		if !ok {
+			return nil, nil, io.EOF
+		}
+		return buf[0], buf[1], nil
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
 	}
-	return buf[0], buf[1], nil
 }
 
 func (s *Session16) SessionRead(chID byte, cmd []byte) int {

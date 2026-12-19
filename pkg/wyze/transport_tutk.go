@@ -2,11 +2,13 @@ package wyze
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/tutk"
@@ -18,9 +20,9 @@ import (
 // inside TUTK IOCtrl messages instead of DTLS records.
 //
 // The AV login and the HL ctrl_type follow wyzecam (mrlt8/docker-wyze-bridge,
-// iotc.py and tutk_ioctl_mux.py), which streams these cameras. Not yet
-// confirmed on a non-DTLS camera with this code. Verbose mode logs the AV
-// login reply and every incoming ctrl_type.
+// iotc.py and tutk_ioctl_mux.py), which streams these cameras. Seen to work
+// on WYZEC1 firmware 3.9.4.35. Verbose mode logs the AV login reply and every
+// incoming ctrl_type.
 //
 // Intercom is disabled here; video + listen-only audio only.
 type tutkTransport struct {
@@ -34,9 +36,17 @@ type tutkTransport struct {
 	ioctlSem  chan struct{}
 	ioctlOnce sync.Once
 
+	// recvDeadline limits AVRecvFrameData, in Unix nanoseconds; zero means none.
+	recvDeadline atomic.Int64
+
 	closeMu sync.Mutex
 	closed  bool
 }
+
+// socketGrace keeps the socket open past the frame read deadline. A socket
+// timeout ends the TUTK worker and the session, so a probe that stops at its
+// deadline to wait no longer for audio would lose the stream.
+const socketGrace = 10 * time.Second
 
 // AV login credentials of a non-DTLS camera. wyzecam uses these, not the
 // ENR, when the camera has no DTLS.
@@ -67,6 +77,9 @@ func dialTUTK(host, uid string, hlType uint32, verbose bool) (*tutkTransport, er
 	if err != nil {
 		return nil, fmt.Errorf("wyze: tutk dial failed: %w", err)
 	}
+	// Dial leaves its 5 s socket deadline, which would end the worker during
+	// K-auth or probe. Command waits have their own timeouts.
+	_ = conn.SetDeadline(time.Time{})
 	if verbose {
 		fmt.Fprintf(os.Stderr, "[Wyze/tutk] connected %s\n", conn.Version())
 		fmt.Fprintf(os.Stderr, "[Wyze/tutk] AV login reply %x\n", conn.LoginReply())
@@ -123,7 +136,16 @@ func (t *tutkTransport) WriteAndWaitIOCtrl(payload []byte, match func([]byte) bo
 }
 
 func (t *tutkTransport) AVRecvFrameData() (*tutk.Packet, error) {
-	hdr, payload, err := t.conn.ReadPacket()
+	ctx := context.Background()
+	if ns := t.recvDeadline.Load(); ns != 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, time.Unix(0, ns))
+		defer cancel()
+	}
+	hdr, payload, err := t.conn.ReadPacketContext(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, os.ErrDeadlineExceeded
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -169,8 +191,18 @@ func (t *tutkTransport) AVServStop() error        { return nil }
 func (t *tutkTransport) IsBackchannelReady() bool { return false }
 func (t *tutkTransport) HasTwoWayStreaming() bool { return false }
 
-func (t *tutkTransport) RemoteAddr() net.Addr           { return t.conn.RemoteAddr() }
-func (t *tutkTransport) SetDeadline(t2 time.Time) error { return t.conn.SetDeadline(t2) }
+func (t *tutkTransport) RemoteAddr() net.Addr { return t.conn.RemoteAddr() }
+
+// SetDeadline limits AVRecvFrameData to t2. The socket deadline is
+// socketGrace later, so it ends the session only when the camera goes silent.
+func (t *tutkTransport) SetDeadline(t2 time.Time) error {
+	if t2.IsZero() {
+		t.recvDeadline.Store(0)
+		return t.conn.SetDeadline(t2)
+	}
+	t.recvDeadline.Store(t2.UnixNano())
+	return t.conn.SetDeadline(t2.Add(socketGrace))
+}
 
 func (t *tutkTransport) Close() error {
 	t.closeMu.Lock()

@@ -269,6 +269,36 @@ func TestParsePTZPosition(t *testing.T) {
 	}
 }
 
+func TestSetResolutionSkipsWYZEC1(t *testing.T) {
+	rc := &recordingConn{}
+	c := &Client{conn: rc, model: "WYZEC1"}
+	if err := c.SetResolution(0); err != nil {
+		t.Fatal(err)
+	}
+	if rc.lastWrite != nil {
+		t.Fatalf("sent %x, want nothing", rc.lastWrite)
+	}
+}
+
+func TestAdvertisesAudio(t *testing.T) {
+	tests := []struct {
+		name string
+		info map[string]any
+		want bool
+	}{
+		{"missing", nil, true},
+		{"on", map[string]any{"channelRequestResult": map[string]any{"audio": "1"}}, true},
+		{"off", map[string]any{"channelRequestResult": map[string]any{"audio": "0"}}, false},
+		{"WYZEC1 spelling", map[string]any{"channelResquestResult": map[string]any{"audio": "0"}}, false},
+		{"no audio field", map[string]any{"channelRequestResult": map[string]any{}}, true},
+	}
+	for _, tt := range tests {
+		if got := advertisesAudio(tt.info); got != tt.want {
+			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestSetResolutionDoorbellV1Auto(t *testing.T) {
 	tests := []struct {
 		quality   byte

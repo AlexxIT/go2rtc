@@ -3,6 +3,7 @@ package tutk
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -21,6 +22,28 @@ func TestSession16RecvIOCtrlHonorsContext(t *testing.T) {
 	ctrlType, data, err := s.RecvIOCtrl(context.Background())
 	if err != nil || ctrlType != 1 || string(data) != "x" {
 		t.Fatalf("got %d %q %v", ctrlType, data, err)
+	}
+}
+
+func TestReadPacketContextKeepsSession(t *testing.T) {
+	c := &Conn{session: NewSession16(nil, make([]byte, 8))}
+	s := c.session.(*Session16)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, _, err := c.ReadPacketContext(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+
+	s.rawPkt <- [2][]byte{[]byte("h"), []byte("p")}
+	hdr, payload, err := c.ReadPacket()
+	if err != nil || string(hdr) != "h" || string(payload) != "p" {
+		t.Fatalf("got %q %q %v", hdr, payload, err)
+	}
+
+	_ = s.Close()
+	if _, _, err = c.ReadPacket(); !errors.Is(err, io.EOF) {
+		t.Fatalf("err = %v, want io.EOF", err)
 	}
 }
 

@@ -204,7 +204,13 @@ func (c *Conn) WriteCommandContext(ctx context.Context, ctrlType uint32, ctrlDat
 }
 
 func (c *Conn) ReadPacket() (hdr, payload []byte, err error) {
-	return c.session.RecvFrameData()
+	return c.session.RecvFrameData(context.Background())
+}
+
+// ReadPacketContext is ReadPacket that returns ctx.Err() when ctx ends. The
+// session stays open, unlike a socket deadline that ends the worker.
+func (c *Conn) ReadPacketContext(ctx context.Context) (hdr, payload []byte, err error) {
+	return c.session.RecvFrameData(ctx)
 }
 
 func (c *Conn) WritePacket(hdr, payload []byte) error {

@@ -180,6 +180,14 @@ func (c *Client) GetBackchannelCodec() (codecID byte, sampleRate uint32, channel
 }
 
 func (c *Client) SetResolution(quality byte) error {
+	// WYZEC1 never answers K10052 and drops the link about 2 s after it.
+	if c.model == "WYZEC1" {
+		if c.verbose {
+			fmt.Fprintf(os.Stderr, "[Wyze] SetResolution: skipped for %s\n", c.model)
+		}
+		return nil
+	}
+
 	var frameSize uint8
 	var bitrate uint16
 
@@ -437,19 +445,9 @@ func (c *Client) doKAuth() error {
 		}
 	}
 
-	// Extract audio capability from cameraInfo
-	if authResp != nil && authResp.CameraInfo != nil {
-		if channelResult, ok := authResp.CameraInfo["channelRequestResult"].(map[string]any); ok {
-			if audio, ok := channelResult["audio"].(string); ok {
-				c.hasAudio = audio == "1"
-			} else {
-				c.hasAudio = true
-			}
-		} else {
-			c.hasAudio = true
-		}
-	} else {
-		c.hasAudio = true
+	c.hasAudio = true
+	if authResp != nil {
+		c.hasAudio = advertisesAudio(authResp.CameraInfo)
 	}
 
 	if c.verbose {
@@ -463,6 +461,23 @@ func (c *Client) doKAuth() error {
 	}
 
 	return nil
+}
+
+// advertisesAudio reads channelRequestResult.audio from the K10003
+// cameraInfo. It is true when the field is missing.
+func advertisesAudio(cameraInfo map[string]any) bool {
+	result, ok := cameraInfo["channelRequestResult"].(map[string]any)
+	if !ok {
+		// WYZEC1 firmware 3.9.4.35 spells the key this way.
+		result, ok = cameraInfo["channelResquestResult"].(map[string]any)
+	}
+	if !ok {
+		return true
+	}
+	if audio, ok := result["audio"].(string); ok {
+		return audio == "1"
+	}
+	return true
 }
 
 func (c *Client) buildK10000() []byte {
