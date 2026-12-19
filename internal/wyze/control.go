@@ -2,11 +2,18 @@ package wyze
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/streams"
+	"github.com/AlexxIT/go2rtc/pkg/probe"
+	"github.com/AlexxIT/go2rtc/pkg/wyze"
 )
 
 // controller is the subset of *wyze.Producer the control endpoints drive.
@@ -26,34 +33,95 @@ type controller interface {
 	GetPTZPosition() (byte, uint16, error)
 	SetCruise(on bool) error
 	SetMotionTracking(on bool) error
+	SetStatusLight(on bool) error
+	SetMotionDetection(on bool) error
+	SetMotionTagging(on bool) error
+	SetBitrate(kbps int) error
+	SetFPS(fps int) error
+	GetParams(ids []byte) (json.RawMessage, error)
+	GetVideoParam() (*wyze.VideoParam, error)
 }
 
 type controlSpec struct {
 	name    string
+	method  string
 	handler http.HandlerFunc
 }
 
 var controlEndpoints = []controlSpec{
-	{"spotlight", handlePOSTSpotlight},
-	{"ir_led", handlePOSTIRLED},
-	{"night_vision", handlePOSTNightVision},
-	{"siren", handlePOSTSiren},
-	{"hor_flip", handlePOSTHFlip},
-	{"ver_flip", handlePOSTVFlip},
-	{"take_photo", handlePOSTTakePhoto},
-	{"rotate_action", handlePOSTRotateAction},
-	{"rotate_degree", handlePOSTRotateDegree},
-	{"ptz_position", handlePOSTPTZPosition},
-	{"reset_rotation", handlePOSTResetRotation},
-	{"ptz_state", handleGETPTZState},
-	{"pan_cruise", handlePOSTPanCruise},
-	{"motion_tracking", handlePOSTMotionTracking},
+	{"spotlight", "POST", handlePOSTSpotlight},
+	{"ir_led", "POST", handlePOSTIRLED},
+	{"night_vision", "POST", handlePOSTNightVision},
+	{"siren", "POST", handlePOSTSiren},
+	{"hor_flip", "POST", handlePOSTHFlip},
+	{"ver_flip", "POST", handlePOSTVFlip},
+	{"take_photo", "POST", handlePOSTTakePhoto},
+	{"rotate_action", "POST", handlePOSTRotateAction},
+	{"rotate_degree", "POST", handlePOSTRotateDegree},
+	{"ptz_position", "POST", handlePOSTPTZPosition},
+	{"reset_rotation", "POST", handlePOSTResetRotation},
+	{"ptz_state", "GET", handleGETPTZState},
+	{"pan_cruise", "POST", handlePOSTPanCruise},
+	{"motion_tracking", "POST", handlePOSTMotionTracking},
+	{"status_light", "POST", handlePOSTStatusLight},
+	{"motion_detection", "POST", handlePOSTMotionDetection},
+	{"motion_tagging", "POST", handlePOSTMotionTagging},
+	{"bitrate", "POST", handlePOSTBitrate},
+	{"fps", "POST", handlePOSTFPS},
+	{"params", "GET", handleGETParams},
+	{"video_param", "GET", handleGETVideoParam},
 }
 
 func registerControlEndpoints() {
 	for _, spec := range controlEndpoints {
-		api.HandleFunc("api/wyze/"+spec.name, spec.handler)
+		api.HandleFunc("api/wyze/"+spec.name, withWake(spec.method, spec.handler))
 	}
+}
+
+// wakeLinger is how long a woken camera stays connected after the command.
+// SendControl does not wait for a reply, so the session must outlive the
+// write; calls inside this window reuse the same session.
+var wakeLinger = 15 * time.Second
+
+// withWake adds the "wake" query option: when set, the stream is held open by
+// a short-lived consumer, so go2rtc dials the camera even with no viewer.
+func withWake(method string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == method && wakeRequested(r) {
+			release, err := wakeCamera(r.URL.Query().Get("src"))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			defer release()
+		}
+		h(w, r)
+	}
+}
+
+func wakeRequested(r *http.Request) bool {
+	switch r.URL.Query().Get("wake") {
+	case "", "0", "false":
+		return false
+	}
+	return true
+}
+
+// wakeCamera attaches a probe consumer to the stream. The consumer is added
+// even when a viewer is present, so the session stays up if the viewer leaves
+// during the command. The returned func removes it after wakeLinger.
+func wakeCamera(src string) (func(), error) {
+	stream := streams.Get(src)
+	if stream == nil {
+		return nil, fmt.Errorf("wyze camera stream %q not found", src)
+	}
+	cons := probe.Create("wyze_wake", url.Values{"video": {""}})
+	if err := stream.AddConsumer(cons); err != nil {
+		return nil, fmt.Errorf("wyze camera %q wake: %w", src, err)
+	}
+	return func() {
+		time.AfterFunc(wakeLinger, func() { stream.RemoveConsumer(cons) })
+	}, nil
 }
 
 // findWyzeController locates the live wyze camera producer for a stream. The
@@ -100,10 +168,66 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 // runControl maps the camera command outcome onto HTTP status.
 func runControl(w http.ResponseWriter, err error) {
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		http.Error(w, err.Error(), errorStatus(err))
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+func errorStatus(err error) int {
+	if errors.Is(err, wyze.ErrNotSupported) {
+		return http.StatusNotImplemented
+	}
+	return http.StatusBadGateway
+}
+
+func getPreamble(w http.ResponseWriter, r *http.Request) (controller, bool) {
+	if r.Method != "GET" {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "GET required", http.StatusMethodNotAllowed)
+		return nil, false
+	}
+	ctrl, err := findWyzeController(r.URL.Query().Get("src"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return nil, false
+	}
+	return ctrl, true
+}
+
+// decodeOn reads a {"on": bool} body. A missing key is a 400, so an empty
+// body never turns a setting off.
+func decodeOn(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	var body struct {
+		On *bool `json:"on"`
+	}
+	if !decodeBody(w, r, &body) {
+		return false, false
+	}
+	if body.On == nil {
+		http.Error(w, `"on" required`, http.StatusBadRequest)
+		return false, false
+	}
+	return *body.On, true
+}
+
+// decodeValue reads a {"value": int} body and checks it is in [1, max].
+func decodeValue(w http.ResponseWriter, r *http.Request, max int) (int, bool) {
+	var body struct {
+		Value *int `json:"value"`
+	}
+	if !decodeBody(w, r, &body) {
+		return 0, false
+	}
+	if body.Value == nil {
+		http.Error(w, `"value" required`, http.StatusBadRequest)
+		return 0, false
+	}
+	if v := *body.Value; v < 1 || v > max {
+		http.Error(w, fmt.Sprintf(`"value" %d outside [1,%d]`, v, max), http.StatusBadRequest)
+		return 0, false
+	}
+	return *body.Value, true
 }
 
 func handlePOSTSpotlight(w http.ResponseWriter, r *http.Request) {
@@ -278,17 +402,116 @@ func handlePOSTMotionTracking(w http.ResponseWriter, r *http.Request) {
 	runControl(w, ctrl.SetMotionTracking(body.On))
 }
 
+func handlePOSTStatusLight(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	if on, ok := decodeOn(w, r); ok {
+		runControl(w, ctrl.SetStatusLight(on))
+	}
+}
+
+func handlePOSTMotionDetection(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	if on, ok := decodeOn(w, r); ok {
+		runControl(w, ctrl.SetMotionDetection(on))
+	}
+}
+
+func handlePOSTMotionTagging(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	if on, ok := decodeOn(w, r); ok {
+		runControl(w, ctrl.SetMotionTagging(on))
+	}
+}
+
+func handlePOSTBitrate(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	if v, ok := decodeValue(w, r, 0xFFFF); ok {
+		runControl(w, ctrl.SetBitrate(v))
+	}
+}
+
+func handlePOSTFPS(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	if v, ok := decodeValue(w, r, 0xFF); ok {
+		runControl(w, ctrl.SetFPS(v))
+	}
+}
+
+// handleGETParams returns the camera's K10020 JSON, one key per id. The
+// optional "ids" query value is a comma list; the default is
+// wyze.DefaultParamIDs.
+func handleGETParams(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := getPreamble(w, r)
+	if !ok {
+		return
+	}
+	ids := wyze.DefaultParamIDs
+	if s := r.URL.Query().Get("ids"); s != "" {
+		var err error
+		if ids, err = parseParamIDs(s); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	params, err := ctrl.GetParams(ids)
+	if err != nil {
+		http.Error(w, err.Error(), errorStatus(err))
+		return
+	}
+	api.ResponseJSON(w, params)
+}
+
+func parseParamIDs(s string) ([]byte, error) {
+	parts := strings.Split(s, ",")
+	if len(parts) > 0xFF {
+		return nil, fmt.Errorf("ids: %d values, max 255", len(parts))
+	}
+	ids := make([]byte, 0, len(parts))
+	for _, part := range parts {
+		id, err := strconv.ParseUint(strings.TrimSpace(part), 10, 8)
+		if err != nil || id == 0 {
+			return nil, fmt.Errorf("ids: %q is not in [1,255]", part)
+		}
+		ids = append(ids, byte(id))
+	}
+	return ids, nil
+}
+
+// handleGETVideoParam returns the K10050 values: bitrate, res, fps, hor_flip,
+// ver_flip. Firmware that omits bitrate and resolution from K10020 has them here.
+func handleGETVideoParam(w http.ResponseWriter, r *http.Request) {
+	ctrl, ok := getPreamble(w, r)
+	if !ok {
+		return
+	}
+	vp, err := ctrl.GetVideoParam()
+	if err != nil {
+		http.Error(w, err.Error(), errorStatus(err))
+		return
+	}
+	api.ResponseJSON(w, vp)
+}
+
 // handleGETPTZState reports the motor's current absolute position:
 // {"vertical":0-40,"horizontal":0-350}. Read-only, so allowed in read-only mode.
 func handleGETPTZState(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "GET" {
-		w.Header().Set("Allow", "GET")
-		http.Error(w, "GET required", http.StatusMethodNotAllowed)
-		return
-	}
-	ctrl, err := findWyzeController(r.URL.Query().Get("src"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+	ctrl, ok := getPreamble(w, r)
+	if !ok {
 		return
 	}
 	v, h, err := ctrl.GetPTZPosition()

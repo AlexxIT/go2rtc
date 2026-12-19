@@ -1,7 +1,9 @@
 package wyze
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -100,6 +102,9 @@ const (
 // opcode that already has an outstanding wait. Wyze correlates responses purely
 // by opcode, so only one outstanding request per opcode is safe.
 var ErrOpcodeSerialization = errors.New("wyze: opcode already has outstanding wait")
+
+// ErrNotSupported is returned when a command is refused for the camera model.
+var ErrNotSupported = errors.New("wyze: command not supported")
 
 // SendControl frames an HL K-command and sends it fire-and-forget.
 func (c *Client) SendControl(cmdID uint16, payload []byte) error {
@@ -273,6 +278,130 @@ func (c *Client) SetMotionTracking(on bool) error {
 	return c.SendControl(KCmdSetMotionTrack, []byte{onOff(on)})
 }
 
+// SetStatusLight turns the network status LED on or off.
+func (c *Client) SetStatusLight(on bool) error {
+	return c.SendControl(KCmdSetStatusLight, []byte{onOff(on)})
+}
+
+// SetMotionDetection turns the camera's motion alarm on or off. The opcode
+// depends on the model; the old set is the same one that uses the K10052
+// resolution layout.
+func (c *Client) SetMotionDetection(on bool) error {
+	cmd := uint16(KCmdSetMotionAlarmNew)
+	if c.useDoorbellResolution() {
+		cmd = KCmdSetMotionAlarmOld
+	}
+	return c.SendControl(cmd, []byte{onOff(on), 0})
+}
+
+// SetMotionTagging turns the box drawn around motion on or off.
+func (c *Client) SetMotionTagging(on bool) error {
+	return c.SendControl(KCmdSetMotionTagging, []byte{onOff(on)})
+}
+
+// SetBitrate sets the encoder bitrate in KB/s (K10052 <HBBBB, zero = no change).
+func (c *Client) SetBitrate(kbps int) error {
+	if err := c.checkVideoParamLayout("bitrate"); err != nil {
+		return err
+	}
+	if kbps < 1 || kbps > 0xFFFF {
+		return fmt.Errorf("wyze: bitrate %d outside [1,65535]", kbps)
+	}
+	p := make([]byte, 6)
+	binary.LittleEndian.PutUint16(p, uint16(kbps))
+	return c.SendControl(KCmdSetBitrate, p)
+}
+
+// SetFPS sets the encoder frame rate (K10052, fps at index [3]).
+func (c *Client) SetFPS(fps int) error {
+	if err := c.checkVideoParamLayout("fps"); err != nil {
+		return err
+	}
+	if fps < 1 || fps > 0xFF {
+		return fmt.Errorf("wyze: fps %d outside [1,255]", fps)
+	}
+	return c.SendControl(KCmdSetFPS, []byte{0, 0, 0, byte(fps), 0, 0})
+}
+
+// checkVideoParamLayout refuses WYZEDB3: its K10052 is the SetResolvingBit
+// layout (bitrate + frame size), and a partial write there is not verified.
+func (c *Client) checkVideoParamLayout(name string) error {
+	if c.model == "WYZEDB3" {
+		return fmt.Errorf("%w: %s on WYZEDB3", ErrNotSupported, name)
+	}
+	return nil
+}
+
+// DefaultParamIDs are the K10020 ids the old bridge read in one call:
+// status light, night vision, bitrate, resolution, fps, hor flip, ver flip,
+// motion detection, motion tagging, IR LED.
+var DefaultParamIDs = []byte{1, 2, 3, 4, 5, 6, 7, 13, 21, 50}
+
+// GetParams reads camera settings with K10020 [count, id...]. The camera
+// answers with a JSON object, one key per id. Firmware 4.50.4 and 4.51-4.53
+// omit bitrate and resolution; use GetVideoParam for those.
+func (c *Client) GetParams(ids []byte) (json.RawMessage, error) {
+	if len(ids) == 0 || len(ids) > 0xFF {
+		return nil, fmt.Errorf("wyze: param id count %d outside [1,255]", len(ids))
+	}
+	c.paramsReadMu.Lock()
+	defer c.paramsReadMu.Unlock()
+
+	req := append([]byte{byte(len(ids))}, ids...)
+	data, err := c.SendControlWait(KCmdCheckCameraParams, KCmdCheckCameraParams+1, req, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return parseParams(c.extractHL(data))
+}
+
+func parseParams(hl []byte) (json.RawMessage, error) {
+	_, payload, ok := tutk.ParseHL(hl)
+	if !ok {
+		return nil, errors.New("wyze: K10021 response is not an HL frame")
+	}
+	payload = bytes.TrimRight(payload, "\x00")
+	if !json.Valid(payload) {
+		return nil, fmt.Errorf("wyze: K10021 response is not JSON: %q", payload)
+	}
+	return json.RawMessage(payload), nil
+}
+
+// VideoParam is the K10051 response (<HBBBB).
+type VideoParam struct {
+	Bitrate uint16 `json:"bitrate"`
+	Res     byte   `json:"res"`
+	FPS     byte   `json:"fps"`
+	HorFlip byte   `json:"hor_flip"`
+	VerFlip byte   `json:"ver_flip"`
+}
+
+// GetVideoParam reads bitrate, resolution, fps and flips with K10050.
+func (c *Client) GetVideoParam() (*VideoParam, error) {
+	c.videoReadMu.Lock()
+	defer c.videoReadMu.Unlock()
+
+	data, err := c.SendControlWait(KCmdGetVideoParam, KCmdGetVideoParam+1, nil, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return parseVideoParam(c.extractHL(data))
+}
+
+func parseVideoParam(hl []byte) (*VideoParam, error) {
+	_, payload, ok := tutk.ParseHL(hl)
+	if !ok || len(payload) < 6 {
+		return nil, fmt.Errorf("wyze: short K10051 response (%d bytes)", len(payload))
+	}
+	return &VideoParam{
+		Bitrate: binary.LittleEndian.Uint16(payload),
+		Res:     payload[2],
+		FPS:     payload[3],
+		HorFlip: payload[4],
+		VerFlip: payload[5],
+	}, nil
+}
+
 func onOff(on bool) byte {
 	if on {
 		return 1
@@ -301,3 +430,12 @@ func (p *Producer) ResetRotation() error                  { return p.client.Rese
 func (p *Producer) GetPTZPosition() (byte, uint16, error) { return p.client.GetPTZPosition() }
 func (p *Producer) SetCruise(on bool) error               { return p.client.SetCruise(on) }
 func (p *Producer) SetMotionTracking(on bool) error       { return p.client.SetMotionTracking(on) }
+func (p *Producer) SetStatusLight(on bool) error          { return p.client.SetStatusLight(on) }
+func (p *Producer) SetMotionDetection(on bool) error      { return p.client.SetMotionDetection(on) }
+func (p *Producer) SetMotionTagging(on bool) error        { return p.client.SetMotionTagging(on) }
+func (p *Producer) SetBitrate(kbps int) error             { return p.client.SetBitrate(kbps) }
+func (p *Producer) SetFPS(fps int) error                  { return p.client.SetFPS(fps) }
+func (p *Producer) GetParams(ids []byte) (json.RawMessage, error) {
+	return p.client.GetParams(ids)
+}
+func (p *Producer) GetVideoParam() (*VideoParam, error) { return p.client.GetVideoParam() }

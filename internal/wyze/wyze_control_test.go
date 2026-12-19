@@ -1,14 +1,19 @@
 package wyze
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/wyze"
 )
 
 // fakeProducer satisfies core.Producer (via the embedded nil interface, whose
@@ -23,6 +28,13 @@ type fakeProducer struct {
 	ptzH      uint16
 	cruise    *bool
 	tracking  *bool
+	light     *bool
+	motion    *bool
+	tagging   *bool
+	bitrate   int
+	fps       int
+	paramIDs  []byte
+	ctrlErr   error
 }
 
 func (f *fakeProducer) SetSpotlight(on bool) error              { f.spotlight = &on; return nil }
@@ -39,6 +51,18 @@ func (f *fakeProducer) ResetRotation() error                    { return nil }
 func (f *fakeProducer) GetPTZPosition() (byte, uint16, error)   { return 12, 345, nil }
 func (f *fakeProducer) SetCruise(on bool) error                 { f.cruise = &on; return nil }
 func (f *fakeProducer) SetMotionTracking(on bool) error         { f.tracking = &on; return nil }
+func (f *fakeProducer) SetStatusLight(on bool) error            { f.light = &on; return nil }
+func (f *fakeProducer) SetMotionDetection(on bool) error        { f.motion = &on; return nil }
+func (f *fakeProducer) SetMotionTagging(on bool) error          { f.tagging = &on; return nil }
+func (f *fakeProducer) SetBitrate(v int) error                  { f.bitrate = v; return f.ctrlErr }
+func (f *fakeProducer) SetFPS(v int) error                      { f.fps = v; return f.ctrlErr }
+func (f *fakeProducer) GetParams(ids []byte) (json.RawMessage, error) {
+	f.paramIDs = ids
+	return json.RawMessage(`{"1":1,"5":20}`), nil
+}
+func (f *fakeProducer) GetVideoParam() (*wyze.VideoParam, error) {
+	return &wyze.VideoParam{Bitrate: 120, Res: 1, FPS: 20, HorFlip: 2, VerFlip: 2}, nil
+}
 
 func seedStream(t *testing.T, name string, prod core.Producer) {
 	s, err := streams.New(name)
@@ -184,5 +208,212 @@ func TestHandleGETPTZState(t *testing.T) {
 	}
 	if got.Vertical != 12 || got.Horizontal != 345 {
 		t.Fatalf("state = %+v, want {Vertical:12 Horizontal:345}", got)
+	}
+}
+
+func TestHandlePOSTSettingToggles(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		got     func(*fakeProducer) *bool
+	}{
+		{"status_light", handlePOSTStatusLight, func(f *fakeProducer) *bool { return f.light }},
+		{"motion_detection", handlePOSTMotionDetection, func(f *fakeProducer) *bool { return f.motion }},
+		{"motion_tagging", handlePOSTMotionTagging, func(f *fakeProducer) *bool { return f.tagging }},
+	}
+	for _, tt := range tests {
+		for _, on := range []bool{true, false} {
+			fake := &fakeProducer{}
+			seedStream(t, "camset", fake)
+			body := fmt.Sprintf(`{"on":%v}`, on)
+			req := httptest.NewRequest("POST", "/api/wyze/"+tt.name+"?src=camset", strings.NewReader(body))
+			w := httptest.NewRecorder()
+			tt.handler(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s %v: status = %d, want %d", tt.name, on, w.Code, http.StatusOK)
+			}
+			if got := tt.got(fake); got == nil || *got != on {
+				t.Fatalf("%s: value = %v, want %v", tt.name, got, on)
+			}
+			streams.Delete("camset")
+		}
+
+		// A missing "on" key must not turn the setting off.
+		fake := &fakeProducer{}
+		seedStream(t, "camset", fake)
+		req := httptest.NewRequest("POST", "/api/wyze/"+tt.name+"?src=camset", strings.NewReader(`{}`))
+		w := httptest.NewRecorder()
+		tt.handler(w, req)
+		if w.Code != http.StatusBadRequest || tt.got(fake) != nil {
+			t.Fatalf("%s {}: status = %d value = %v, want 400 and no call", tt.name, w.Code, tt.got(fake))
+		}
+		streams.Delete("camset")
+	}
+}
+
+func TestHandlePOSTVideoValues(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		body    string
+		code    int
+		want    int
+		got     func(*fakeProducer) int
+	}{
+		{"bitrate", handlePOSTBitrate, `{"value":120}`, http.StatusOK, 120, func(f *fakeProducer) int { return f.bitrate }},
+		{"bitrate", handlePOSTBitrate, `{"value":65535}`, http.StatusOK, 65535, func(f *fakeProducer) int { return f.bitrate }},
+		{"bitrate", handlePOSTBitrate, `{"value":65536}`, http.StatusBadRequest, 0, func(f *fakeProducer) int { return f.bitrate }},
+		{"bitrate", handlePOSTBitrate, `{"value":0}`, http.StatusBadRequest, 0, func(f *fakeProducer) int { return f.bitrate }},
+		{"bitrate", handlePOSTBitrate, `{}`, http.StatusBadRequest, 0, func(f *fakeProducer) int { return f.bitrate }},
+		{"fps", handlePOSTFPS, `{"value":20}`, http.StatusOK, 20, func(f *fakeProducer) int { return f.fps }},
+		{"fps", handlePOSTFPS, `{"value":256}`, http.StatusBadRequest, 0, func(f *fakeProducer) int { return f.fps }},
+	}
+	for _, tt := range tests {
+		fake := &fakeProducer{}
+		seedStream(t, "camvid", fake)
+		req := httptest.NewRequest("POST", "/api/wyze/"+tt.name+"?src=camvid", strings.NewReader(tt.body))
+		w := httptest.NewRecorder()
+		tt.handler(w, req)
+		if w.Code != tt.code || tt.got(fake) != tt.want {
+			t.Fatalf("%s %s: status = %d value = %d, want %d and %d", tt.name, tt.body, w.Code, tt.got(fake), tt.code, tt.want)
+		}
+		streams.Delete("camvid")
+	}
+}
+
+func TestHandlePOSTBitrate_NotSupported(t *testing.T) {
+	seedStream(t, "camdb", &fakeProducer{ctrlErr: fmt.Errorf("%w: bitrate on WYZEDB3", wyze.ErrNotSupported)})
+	req := httptest.NewRequest("POST", "/api/wyze/bitrate?src=camdb", strings.NewReader(`{"value":120}`))
+	w := httptest.NewRecorder()
+	handlePOSTBitrate(w, req)
+	if w.Code != http.StatusNotImplemented {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusNotImplemented)
+	}
+}
+
+func TestHandleGETParams(t *testing.T) {
+	tests := []struct {
+		query string
+		code  int
+		ids   []byte
+	}{
+		{"", http.StatusOK, wyze.DefaultParamIDs},
+		{"&ids=1,21, 50", http.StatusOK, []byte{1, 21, 50}},
+		{"&ids=1,0", http.StatusBadRequest, nil},
+		{"&ids=1,256", http.StatusBadRequest, nil},
+		{"&ids=x", http.StatusBadRequest, nil},
+	}
+	for _, tt := range tests {
+		fake := &fakeProducer{}
+		seedStream(t, "camparams", fake)
+		req := httptest.NewRequest("GET", "/api/wyze/params?src=camparams"+strings.ReplaceAll(tt.query, " ", "%20"), nil)
+		w := httptest.NewRecorder()
+		handleGETParams(w, req)
+		if w.Code != tt.code || !bytes.Equal(fake.paramIDs, tt.ids) {
+			t.Fatalf("%q: status = %d ids = %v, want %d and %v", tt.query, w.Code, fake.paramIDs, tt.code, tt.ids)
+		}
+		if tt.code == http.StatusOK {
+			var got map[string]int
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got["1"] != 1 || got["5"] != 20 {
+				t.Fatalf("%q: body = %q, err = %v", tt.query, w.Body.String(), err)
+			}
+		}
+		streams.Delete("camparams")
+	}
+}
+
+func TestHandleGETVideoParam(t *testing.T) {
+	seedStream(t, "camvp", &fakeProducer{})
+	req := httptest.NewRequest("GET", "/api/wyze/video_param?src=camvp", nil)
+	w := httptest.NewRecorder()
+	handleGETVideoParam(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	var got wyze.VideoParam
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("body %q: %v", w.Body.String(), err)
+	}
+	if got.Bitrate != 120 || got.FPS != 20 {
+		t.Fatalf("video param = %+v, want bitrate 120 fps 20", got)
+	}
+}
+
+// wakeProducer is a dialable fake: the stream gets it from a scheme handler,
+// so it exists only while a consumer holds the stream.
+type wakeProducer struct {
+	*fakeProducer
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+func (p *wakeProducer) GetMedias() []*core.Media {
+	return []*core.Media{{
+		Kind:      core.KindVideo,
+		Direction: core.DirectionRecvonly,
+		Codecs:    []*core.Codec{{Name: core.CodecH264, ClockRate: 90000}},
+	}}
+}
+
+func (p *wakeProducer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, error) {
+	return core.NewReceiver(media, codec), nil
+}
+
+func (p *wakeProducer) Start() error {
+	<-p.done
+	return nil
+}
+
+func (p *wakeProducer) Stop() error {
+	p.stopOnce.Do(func() { close(p.done) })
+	return nil
+}
+
+func TestWakeControl(t *testing.T) {
+	prev := wakeLinger
+	wakeLinger = 0
+	t.Cleanup(func() { wakeLinger = prev })
+
+	prod := &wakeProducer{fakeProducer: &fakeProducer{}, done: make(chan struct{})}
+	streams.HandleFunc("wyzewaketest", func(string) (core.Producer, error) { return prod, nil })
+	if _, err := streams.New("camwake", "wyzewaketest://cam"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete("camwake") })
+
+	h := withWake("POST", handlePOSTStatusLight)
+
+	// No viewer and no wake: the camera is not dialed.
+	req := httptest.NewRequest("POST", "/api/wyze/status_light?src=camwake", strings.NewReader(`{"on":true}`))
+	w := httptest.NewRecorder()
+	h(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("no wake: status = %d, want %d", w.Code, http.StatusNotFound)
+	}
+
+	req = httptest.NewRequest("POST", "/api/wyze/status_light?src=camwake&wake=1", strings.NewReader(`{"on":true}`))
+	w = httptest.NewRecorder()
+	h(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("wake: status = %d, want %d (%s)", w.Code, http.StatusOK, w.Body.String())
+	}
+	if prod.light == nil || !*prod.light {
+		t.Fatalf("status light = %v, want true", prod.light)
+	}
+
+	select {
+	case <-prod.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("woken producer not stopped after linger")
+	}
+}
+
+func TestWakeMethodMismatch(t *testing.T) {
+	h := withWake("POST", handlePOSTStatusLight)
+	req := httptest.NewRequest("GET", "/api/wyze/status_light?src=nope&wake=1", nil)
+	w := httptest.NewRecorder()
+	h(w, req)
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusMethodNotAllowed)
 	}
 }

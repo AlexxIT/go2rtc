@@ -71,6 +71,15 @@ func TestControlPayloads(t *testing.T) {
 		{"cruise_off", func(c *Client) error { return c.SetCruise(false) }, KCmdSetCruise, []byte{2}},
 		{"motion_tracking_on", func(c *Client) error { return c.SetMotionTracking(true) }, KCmdSetMotionTrack, []byte{1}},
 		{"motion_tracking_off", func(c *Client) error { return c.SetMotionTracking(false) }, KCmdSetMotionTrack, []byte{2}},
+		{"status_light_on", func(c *Client) error { return c.SetStatusLight(true) }, KCmdSetStatusLight, []byte{1}},
+		{"status_light_off", func(c *Client) error { return c.SetStatusLight(false) }, KCmdSetStatusLight, []byte{2}},
+		{"motion_detection_on", func(c *Client) error { return c.SetMotionDetection(true) }, KCmdSetMotionAlarmNew, []byte{1, 0}},
+		{"motion_detection_off", func(c *Client) error { return c.SetMotionDetection(false) }, KCmdSetMotionAlarmNew, []byte{2, 0}},
+		{"motion_tagging_on", func(c *Client) error { return c.SetMotionTagging(true) }, KCmdSetMotionTagging, []byte{1}},
+		{"motion_tagging_off", func(c *Client) error { return c.SetMotionTagging(false) }, KCmdSetMotionTagging, []byte{2}},
+		{"bitrate", func(c *Client) error { return c.SetBitrate(0x1234) }, KCmdSetBitrate, []byte{0x34, 0x12, 0, 0, 0, 0}},
+		{"bitrate_max", func(c *Client) error { return c.SetBitrate(65535) }, KCmdSetBitrate, []byte{0xff, 0xff, 0, 0, 0, 0}},
+		{"fps", func(c *Client) error { return c.SetFPS(20) }, KCmdSetFPS, []byte{0, 0, 0, 20, 0, 0}},
 	}
 
 	for _, tt := range tests {
@@ -134,11 +143,88 @@ func TestControlValidation(t *testing.T) {
 		{"RotateByDegree(0, 200, 1)", c.RotateByDegree(0, 200, 1)}, // vDeg outside int8
 		{"SetPTZPosition(181, 0)", c.SetPTZPosition(181, 0)},       // vertical > 180
 		{"SetPTZPosition(0, 360)", c.SetPTZPosition(0, 360)},       // horizontal > 359
+		{"SetBitrate(0)", c.SetBitrate(0)},
+		{"SetBitrate(65536)", c.SetBitrate(65536)},
+		{"SetFPS(0)", c.SetFPS(0)},
+		{"SetFPS(256)", c.SetFPS(256)},
+		{"GetParams(nil)", func() error { _, err := c.GetParams(nil); return err }()},
 	}
 	for _, tt := range tests {
 		if tt.err == nil {
 			t.Errorf("%s: err = nil, want error", tt.name)
 		}
+	}
+}
+
+func TestMotionDetectionOldModels(t *testing.T) {
+	for _, model := range []string{"WYZEDB3", "WVOD1", "HL_WCO2", "WYZEC1"} {
+		rc := &recordingConn{}
+		c := &Client{conn: rc, model: model}
+		if err := c.SetMotionDetection(true); err != nil {
+			t.Fatal(err)
+		}
+		code, payload, _ := tutk.ParseHL(rc.lastWrite)
+		if code != KCmdSetMotionAlarmOld || !bytes.Equal(payload, []byte{1, 0}) {
+			t.Errorf("%s: code %d payload %x, want %d 0100", model, code, payload, KCmdSetMotionAlarmOld)
+		}
+	}
+}
+
+func TestVideoParamDoorbellV1Refused(t *testing.T) {
+	rc := &recordingConn{}
+	c := &Client{conn: rc, model: "WYZEDB3"}
+	for name, err := range map[string]error{"bitrate": c.SetBitrate(120), "fps": c.SetFPS(20)} {
+		if !errors.Is(err, ErrNotSupported) {
+			t.Errorf("%s: err = %v, want %v", name, err, ErrNotSupported)
+		}
+	}
+	if rc.lastWrite != nil {
+		t.Fatalf("wrote %x, want nothing", rc.lastWrite)
+	}
+}
+
+func TestGetParamsRequest(t *testing.T) {
+	rc := &recordingConn{}
+	c := &Client{conn: rc}
+	_, _ = c.GetParams(DefaultParamIDs) // mock returns no reply; only the request is checked
+
+	code, payload, ok := tutk.ParseHL(rc.lastWrite)
+	if !ok || code != KCmdCheckCameraParams {
+		t.Fatalf("code = %d ok = %v, want %d", code, ok, KCmdCheckCameraParams)
+	}
+	want := []byte{10, 1, 2, 3, 4, 5, 6, 7, 13, 21, 50}
+	if !bytes.Equal(payload, want) {
+		t.Fatalf("payload = %v, want %v", payload, want)
+	}
+}
+
+func TestParseParams(t *testing.T) {
+	js := `{"1":1,"2":3,"5":20,"13":1,"21":2}`
+	got, err := parseParams(tutk.HL(KCmdCheckCameraParams+1, []byte(js)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != js {
+		t.Fatalf("params = %s, want %s", got, js)
+	}
+
+	if _, err = parseParams(tutk.HL(KCmdCheckCameraParams+1, []byte("not json"))); err == nil {
+		t.Fatal("non-JSON payload: err = nil, want error")
+	}
+}
+
+func TestParseVideoParam(t *testing.T) {
+	vp, err := parseVideoParam(tutk.HL(KCmdGetVideoParam+1, []byte{0x78, 0x00, 1, 20, 2, 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := VideoParam{Bitrate: 120, Res: 1, FPS: 20, HorFlip: 2, VerFlip: 1}
+	if *vp != want {
+		t.Fatalf("video param = %+v, want %+v", *vp, want)
+	}
+
+	if _, err = parseVideoParam(tutk.HL(KCmdGetVideoParam+1, []byte{1, 2})); err == nil {
+		t.Fatal("short payload: err = nil, want error")
 	}
 }
 
