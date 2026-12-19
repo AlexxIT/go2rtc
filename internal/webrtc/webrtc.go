@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/api/ws"
@@ -22,6 +23,9 @@ func Init() {
 			Candidates []string         `yaml:"candidates"`
 			IceServers []pion.ICEServer `yaml:"ice_servers"`
 			Filters    webrtc.Filters   `yaml:"filters"`
+			// PlayoutDelay is the longest time, in ms, the browser may buffer
+			// video before showing it. Unset keeps the browser's own buffer.
+			PlayoutDelay *int `yaml:"playout_delay"`
 		} `yaml:"webrtc"`
 	}
 
@@ -65,6 +69,15 @@ func Init() {
 			log.Info().Stringer("addr", ln.Addr()).Msg("[webrtc] listen tcp")
 		case *net.UDPConn:
 			log.Info().Stringer("addr", ln.LocalAddr()).Msg("[webrtc] listen udp")
+		}
+	}
+
+	if ms := cfg.Mod.PlayoutDelay; ms != nil {
+		if *ms < 0 || *ms > 40950 {
+			log.Error().Int("playout_delay", *ms).Msg("[webrtc] playout_delay must be 0..40950 ms, ignored")
+		} else {
+			d := time.Duration(*ms) * time.Millisecond
+			webrtc.MaxPlayoutDelay = &d
 		}
 	}
 
