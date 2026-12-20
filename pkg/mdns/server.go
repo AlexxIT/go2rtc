@@ -29,9 +29,9 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 	names := make(map[string]*ServiceEntry, len(entries))
 	for _, entry := range entries {
 		name := entry.instance() + "." + b.Service
-		names[strings.ToLower(name)] = entry
+		names[nameKey(name)] = entry
 		// The host name too: a controller asks for its AAAA before connecting.
-		names[strings.ToLower(entry.name()+".local.")] = entry
+		names[nameKey(entry.name()+".local.")] = entry
 	}
 
 	// A controller that cached an instance at another address only asks again
@@ -72,7 +72,7 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 			// Any question about one of our instances is answered, not only a
 			// browse: a paired controller resolves the instance it knows (SRV,
 			// TXT) and does not browse again.
-			if entry, ok := names[strings.ToLower(q.Name)]; ok {
+			if entry, ok := names[nameKey(q.Name)]; ok {
 				AppendEntry(&res, entry, b.Service, localIP)
 			} else if q.Qtype != dns.TypePTR {
 				continue
@@ -127,6 +127,19 @@ func AppendDNSSD(msg *dns.Msg, service string) {
 			Ptr: service, // _home-assistant._tcp.local.
 		},
 	)
+}
+
+// nameKey is the key a name is matched by: its presentation format as miekg
+// writes it for a received question, which escapes characters our instance()
+// leaves as they are, lowercased because DNS names match case-insensitively.
+func nameKey(name string) string {
+	buf := make([]byte, 256)
+	if off, err := dns.PackDomainName(dns.Fqdn(name), buf, 0, nil, false); err == nil {
+		if s, _, err := dns.UnpackDomainName(buf[:off], 0); err == nil {
+			name = s
+		}
+	}
+	return strings.ToLower(name)
 }
 
 // announce sends every entry unsolicited, twice one second apart, out of each

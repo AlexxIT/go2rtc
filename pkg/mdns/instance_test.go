@@ -61,3 +61,30 @@ func TestHostNameStaysALabel(t *testing.T) {
 	entry := &ServiceEntry{Name: "Hallway 0CCD"}
 	require.Equal(t, "Hallway-0CCD", entry.name())
 }
+
+// Instance names are free UTF-8 text (RFC 6763 4.1.1). A question arrives in
+// miekg's presentation format, which escapes some printable characters and
+// every byte outside ASCII, and must still find its accessory when several
+// accessories are served.
+func TestInstanceQuestionMatchesAnyName(t *testing.T) {
+	names := []string{"Kid's Room", "Living.Room", "Bad_Name (2)", "Café 1", `Back\Door;@"`, "Hallway 0CCD"}
+	keys := map[string]string{}
+	for _, name := range names {
+		entry := &ServiceEntry{Name: name}
+		keys[nameKey(entry.instance()+"."+ServiceHAP)] = name
+	}
+	require.Len(t, keys, len(names))
+
+	for _, name := range names {
+		entry := &ServiceEntry{Name: name}
+		q := new(dns.Msg)
+		q.SetQuestion(entry.instance()+"."+ServiceHAP, dns.TypeSRV)
+		wire, err := q.Pack()
+		require.NoError(t, err)
+		require.True(t, bytes.Contains(wire, append([]byte{byte(len(name))}, name...)), name)
+
+		var got dns.Msg
+		require.NoError(t, got.Unpack(wire))
+		require.Equal(t, name, keys[nameKey(got.Question[0].Name)], "question %q", got.Question[0].Name)
+	}
+}
