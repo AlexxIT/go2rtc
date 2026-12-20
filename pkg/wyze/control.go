@@ -185,12 +185,12 @@ func (c *Client) SetSiren(on bool) error {
 
 // SetHorizontalFlip flips the image horizontally (K10052, h at index [4]).
 func (c *Client) SetHorizontalFlip(on bool) error {
-	return c.SendControl(KCmdSetHFlip, []byte{0, 0, 0, 0, onOff(on), 0})
+	return c.SendControl(KCmdSetHFlip, []byte{0, 0, 0, 0, flipValue(on), 0})
 }
 
 // SetVerticalFlip flips the image vertically (K10052, v at index [5]).
 func (c *Client) SetVerticalFlip(on bool) error {
-	return c.SendControl(KCmdSetVFlip, []byte{0, 0, 0, 0, 0, onOff(on)})
+	return c.SendControl(KCmdSetVFlip, []byte{0, 0, 0, 0, 0, flipValue(on)})
 }
 
 // TakePhoto asks the camera to save a photo to its SD card.
@@ -419,6 +419,15 @@ func parseVideoParam(hl []byte) (*VideoParam, error) {
 		HorFlip: payload[4],
 		VerFlip: payload[5],
 	}, nil
+}
+
+// flipValue is the K10052 and K10050 flip byte: 1 is the normal image,
+// 2 is flipped (V3, V4). The Wyze app's "Rotate 180" sets both to 2.
+func flipValue(on bool) byte {
+	if on {
+		return 2
+	}
+	return 1
 }
 
 func onOff(on bool) byte {
