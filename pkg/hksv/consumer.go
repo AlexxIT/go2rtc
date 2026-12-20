@@ -32,6 +32,11 @@ type HKSVConsumer struct {
 	active   bool
 	start    bool // waiting for first keyframe
 
+	// The H264 sender joins its track only once active, starting at the last
+	// keyframe: packets before that would be dropped, replay included.
+	video      *core.Sender
+	videoTrack *core.Receiver
+
 	// GOP buffer - accumulate moof+mdat pairs, flush on next keyframe
 	fragBuf []byte
 
@@ -145,7 +150,9 @@ func (c *HKSVConsumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Re
 	c.muxer.AddTrack(codec)
 	if track.Codec.Name == core.CodecH264 {
 		track.KeepGOP(h264.KeyframeTest(track.Codec))
-		handler.StartFromKeyframe(track)
+		c.mu.Lock()
+		c.video, c.videoTrack = handler, track
+		c.mu.Unlock()
 	} else {
 		handler.HandleRTP(track)
 	}
@@ -216,7 +223,14 @@ func (c *HKSVConsumer) Activate(session *hds.Session, streamID int) error {
 	c.streamID = streamID
 	c.seqNum = 2
 	c.active = true
+	video, track := c.video, c.videoTrack
+	c.video = nil
 	c.mu.Unlock()
+
+	// Outside c.mu: the replay waits for the sender, whose handler takes it.
+	if video != nil {
+		video.StartFromKeyframe(track)
+	}
 
 	return nil
 }
