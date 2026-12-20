@@ -83,12 +83,17 @@ func registerControlEndpoints() {
 // write; calls inside this window reuse the same session.
 var wakeLinger = 15 * time.Second
 
-// withWake adds the "wake" query option: when set, the stream is held open by
-// a short-lived consumer, so go2rtc dials the camera even with no viewer.
+// withWake adds the "wake" query option. wake=control opens a commands-only
+// session when no viewer holds one (openControl). Any other value holds the
+// stream open with a short-lived consumer, so go2rtc dials the camera's video.
 func withWake(method string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == method && wakeRequested(r) {
-			release, err := wakeCamera(r.URL.Query().Get("src"))
+			wake := wakeCamera
+			if r.URL.Query().Get("wake") == "control" {
+				wake = openControl
+			}
+			release, err := wake(r.URL.Query().Get("src"))
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
@@ -131,10 +136,11 @@ func findWyzeController(src string) (controller, error) {
 	if stream == nil {
 		return nil, fmt.Errorf("wyze camera stream %q not found", src)
 	}
-	for _, p := range stream.Producers() {
-		if c, ok := p.(controller); ok {
-			return c, nil
-		}
+	if c := liveController(stream); c != nil {
+		return c, nil
+	}
+	if c := sessionController(src); c != nil {
+		return c, nil
 	}
 	return nil, fmt.Errorf("stream %q has no active wyze camera", src)
 }

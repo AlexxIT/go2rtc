@@ -65,6 +65,28 @@ func NewProducer(rawURL string) (*Producer, error) {
 	return prod, nil
 }
 
+// DialControl dials the camera for commands only. It does not probe or
+// add media, so it also works on a camera whose TUTK video does not.
+func DialControl(rawURL string) (*Producer, error) {
+	client, err := Dial(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	u, _ := url.Parse(rawURL)
+	return &Producer{
+		Connection: core.Connection{
+			ID:         core.NewID(),
+			FormatName: "wyze",
+			Protocol:   client.Protocol(),
+			RemoteAddr: client.RemoteAddr().String(),
+			Source:     rawURL,
+			Transport:  client,
+		},
+		client: client,
+		model:  u.Query().Get("model"),
+	}, nil
+}
+
 type frameDropser interface{ FrameDrops() uint64 }
 
 func (p *Producer) Start() error {

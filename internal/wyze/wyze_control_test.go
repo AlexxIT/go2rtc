@@ -417,3 +417,71 @@ func TestWakeMethodMismatch(t *testing.T) {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusMethodNotAllowed)
 	}
 }
+
+// controlFake is a commands-only session that records Stop.
+type controlFake struct {
+	*fakeProducer
+	stopped chan struct{}
+}
+
+func (c *controlFake) Stop() error { close(c.stopped); return nil }
+
+func TestWakeControlSession(t *testing.T) {
+	prevLinger, prevDial := wakeLinger, dialControl
+	wakeLinger = 0
+	t.Cleanup(func() { wakeLinger, dialControl = prevLinger, prevDial })
+
+	streams.HandleFunc("wyze", func(string) (core.Producer, error) {
+		return nil, fmt.Errorf("video must not be dialed")
+	})
+	if _, err := streams.New("camctl", "wyze://192.0.2.1?model=HL_BC"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete("camctl") })
+
+	conn := &controlFake{fakeProducer: &fakeProducer{}, stopped: make(chan struct{})}
+	var dialed []string
+	dialControl = func(rawURL string) (controlConn, error) {
+		dialed = append(dialed, rawURL)
+		return conn, nil
+	}
+
+	h := withWake("POST", handlePOSTSpotlight)
+	req := httptest.NewRequest("POST", "/api/wyze/spotlight?src=camctl&wake=control", strings.NewReader(`{"on":true}`))
+	w := httptest.NewRecorder()
+	h(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d (%s)", w.Code, http.StatusOK, w.Body.String())
+	}
+	if conn.spotlight == nil || !*conn.spotlight {
+		t.Fatalf("spotlight = %v, want true", conn.spotlight)
+	}
+	if len(dialed) != 1 || dialed[0] != "wyze://192.0.2.1?model=HL_BC" {
+		t.Fatalf("dialed = %v", dialed)
+	}
+
+	select {
+	case <-conn.stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("control session not stopped after linger")
+	}
+	if sessionController("camctl") != nil {
+		t.Fatal("stopped session still listed")
+	}
+}
+
+func TestWakeControlNoWyzeSource(t *testing.T) {
+	streams.HandleFunc("wyzectltest", func(string) (core.Producer, error) { return nil, fmt.Errorf("no") })
+	if _, err := streams.New("camnotutk", "wyzectltest://cam"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete("camnotutk") })
+
+	h := withWake("POST", handlePOSTSpotlight)
+	req := httptest.NewRequest("POST", "/api/wyze/spotlight?src=camnotutk&wake=control", strings.NewReader(`{"on":true}`))
+	w := httptest.NewRecorder()
+	h(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusNotFound)
+	}
+}
