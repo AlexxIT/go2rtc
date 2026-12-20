@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -132,8 +133,7 @@ func Init() {
 		entry := srv.MDNSEntry()
 		entries = append(entries, entry)
 
-		host := entry.Host(mdns.ServiceHAP)
-		hosts[host] = srv
+		addHost(entry, srv)
 		servers[id] = srv
 
 		log.Trace().Msgf("[homekit] new server: %s", entry)
@@ -345,14 +345,25 @@ func streamHandler(rawURL string) (core.Producer, error) {
 	return client, err
 }
 
+// addHost registers the Host headers a controller may send to an accessory:
+// its advertised host name, and its instance name, which the API listener
+// passes on with DNS escapes rewritten to percent escapes.
+func addHost(entry *mdns.ServiceEntry, srv *hksv.Server) {
+	hosts[strings.ToLower(entry.Host(mdns.ServiceHAP))] = srv
+	hosts[strings.ToLower(entry.Name+"."+strings.TrimSuffix(mdns.ServiceHAP, "."))] = srv
+}
+
 func resolve(host string) *hksv.Server {
 	if len(hosts) == 1 {
 		for _, srv := range hosts {
 			return srv
 		}
 	}
-	if srv, ok := hosts[host]; ok {
+	if srv, ok := hosts[strings.ToLower(host)]; ok {
 		return srv
+	}
+	if name, err := url.PathUnescape(host); err == nil {
+		return hosts[strings.ToLower(name)]
 	}
 	return nil
 }
