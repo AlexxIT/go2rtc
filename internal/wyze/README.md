@@ -56,6 +56,7 @@ wyze://[IP]?uid=[P2P_ID]&enr=[ENR]&mac=[MAC]&model=[MODEL]&subtype=[hd|sd]&dtls=
 | `dtls`       | Enable DTLS encryption (default: true)              |
 | `subtype`    | Camera resolution: `hd` or `sd` (default: `hd`)     |
 | `audio`      | `false`: no audio track and no intercom             |
+| `sweep`      | `true`: find the port of a camera that does not answer on 32761 by a port sweep (DTLS) |
 | `parent_mac` | Base station MAC, for cameras behind a base station |
 | `parent_enr` | Base station ENR, for cameras behind a base station |
 
