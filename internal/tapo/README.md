@@ -38,6 +38,8 @@ resolution (`0` for HD, `1` for VGA); it does not select a lens.
 - Ignore audio - `#media=video` or ignore video - `#media=audio`
 - Ignore two-way audio API - `#backchannel=0`
 - Same params work for `vigi://` sources
+- video codec (H264 or H265) and audio codec (PCMA, PCMU, AAC or Opus) are detected from the stream
+- if the camera sends no stream (privacy mode), the source has no video and audio, so go2rtc takes them from the next source
 
 ```bash
 echo -n "cloud password" | md5 | awk '{print toupper($0)}'
