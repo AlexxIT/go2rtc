@@ -2,6 +2,7 @@ package miss
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,7 @@ import (
 
 // Motor operations. Calibrate and get position were found by @bkulpa on the
 // C300 (https://github.com/korasino/go2rtc/pull/1), with an absolute move (13)
-// that the C200 ignores, so MoveTo steps instead and works on both.
+// that the C200 ignores, so it still uses steps.
 const (
 	motorLeft        = 1 // angle goes up
 	motorRight       = 2
@@ -83,7 +84,7 @@ func (c *Client) position() (angle, elevation int, err error) {
 	}
 }
 
-// MoveTo turns the camera to a position on its own scale by stepping and
+// MoveTo uses native positioning on C300. Other models move by stepping and
 // reading the position back, so it works on cameras that only step. Each axis
 // stops within half a step of the target, or at its end stop.
 func (c *Client) MoveTo(angle, elevation int) error {
@@ -94,6 +95,9 @@ func (c *Client) MoveTo(angle, elevation int) error {
 	c.motorMu.Lock()
 	defer c.motorMu.Unlock()
 
+	if c.nativePTZ() {
+		return c.moveAbsolute(context.Background(), angle, elevation, false)
+	}
 	return stepTo(angle, elevation, c.position, c.step)
 }
 

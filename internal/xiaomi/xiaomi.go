@@ -52,6 +52,7 @@ func Init() {
 	api.HandleFunc("api/xiaomi", apiXiaomi)
 	api.HandleFunc("api/xiaomi/motor", apiMotor)
 	api.HandleFunc("api/xiaomi/motor/position", apiPosition)
+	api.HandleFunc("api/xiaomi/motor/center", apiCenter)
 	api.HandleFunc("api/xiaomi/motor/calibrate", apiCalibrate)
 	api.HandleFunc("api/xiaomi/motor/presets", apiPresets)
 }

@@ -1,6 +1,8 @@
 package xiaomi
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -96,5 +98,34 @@ func apiPresets(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+func apiCenter(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	stream := streams.Get(r.URL.Query().Get("src"))
+	if stream == nil {
+		http.Error(w, "stream not found", http.StatusNotFound)
+		return
+	}
+	unsupported := errors.New("auto-center requires a direct Xiaomi C300 v2")
+	err := stream.WithMotor(streams.MotorHold, func(m streams.Motorer) error {
+		p, ok := m.(interface {
+			SupportsCenter() bool
+			Center(context.Context) error
+		})
+		if !ok || !p.SupportsCenter() {
+			return unsupported
+		}
+		return p.Center(r.Context())
+	})
+	if err == unsupported {
+		http.Error(w, err.Error(), http.StatusNotImplemented)
+	} else if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
 	}
 }

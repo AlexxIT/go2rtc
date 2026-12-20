@@ -78,7 +78,8 @@ Cameras with a motor turn over the stream's own session. If nobody is watching, 
 
 - `POST /api/xiaomi/motor?src=<stream>&operation=<1-4>`: one step left, right, up or down.
 - `GET /api/xiaomi/motor/position?src=<stream>`: where the camera points, `{"angle":54,"elevation":56}`, on the camera's own 1 to 101 scale.
-- `POST /api/xiaomi/motor/position?src=<stream>&angle=<1-101>&elevation=<1-101>`: turn there. go2rtc steps and reads the position back, so it also works on cameras that only step (C200), and stops within half a step.
+- `POST /api/xiaomi/motor/position?src=<stream>&angle=<1-101>&elevation=<1-101>`: turn there. Direct C300 v2 sessions (`xiaomi.camera.c01a01`) use operation 13 with position feedback. Other models retain step-based positioning. This also applies to preset moves.
+- `POST /api/xiaomi/motor/center?src=<stream>`: center a direct C300 v2 at 50/50 in camera units. No move is sent within ±3 pan and ±5 tilt. Native moves require two consecutive readings different from the starting point and within tolerance (±2 per axis for explicit targets, ±3/±5 for centering). An unconfirmed move returns an error without additional motion.
 - `POST /api/xiaomi/motor/calibrate?src=<stream>`: the camera's own calibration, which turns it through its whole range.
 - `GET /api/xiaomi/motor/presets?src=<stream>`: saved positions. `PUT ...&name=door` saves where the camera points now, `POST ...&name=door` turns there, `DELETE ...&name=door` removes it.
 
