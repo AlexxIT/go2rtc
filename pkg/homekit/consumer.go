@@ -202,8 +202,7 @@ func (c *Consumer) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 	// before one, and otherwise waits up to a whole GOP for the next.
 	if codec.Name == core.CodecH264 {
 		track.KeepGOP(h264.KeyframeTest(track.Codec))
-		sender.WithParentFromKeyframe(track)
-		sender.Start()
+		sender.StartFromKeyframe(track)
 	} else {
 		sender.HandleRTP(track)
 	}

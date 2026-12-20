@@ -27,11 +27,10 @@ func collect(t *testing.T, r *Receiver, fromKeyframe bool) (*Sender, func() []ui
 		mu.Unlock()
 	}
 	if fromKeyframe {
-		s.WithParentFromKeyframe(r)
+		s.StartFromKeyframe(r)
 	} else {
-		s.WithParent(r)
+		s.HandleRTP(r)
 	}
-	s.Start()
 	return s, func() []uint16 {
 		s.Close()
 		s.Wait()
@@ -102,4 +101,30 @@ func TestGOPEnabledWhileStreaming(t *testing.T) {
 	_, late := collect(t, r, true)
 	<-done
 	_ = late()
+}
+
+// An AVCC sender buffers only 64 packets, fewer than a long GOP: the replay
+// waits for room instead of dropping the rest of the GOP.
+func TestGOPReplayLongerThanBuffer(t *testing.T) {
+	codec := &Codec{Name: CodecH264, PayloadType: PayloadTypeRAW}
+	r := NewReceiver(nil, codec)
+	r.KeepGOP(isK)
+	r.Input(pkt('K', 0, 0))
+	for i := 1; i < 300; i++ {
+		r.Input(pkt('P', uint32(i), uint16(i)))
+	}
+
+	var got []uint16
+	s := NewSender(nil, codec)
+	s.Handler = func(p *Packet) { got = append(got, p.SequenceNumber) }
+	s.StartFromKeyframe(r)
+	r.Input(pkt('P', 300, 300))
+	s.Close()
+	s.Wait()
+
+	require.Zero(t, s.Drops)
+	require.Len(t, got, 301)
+	for i, seq := range got {
+		require.Equal(t, uint16(i), seq)
+	}
 }

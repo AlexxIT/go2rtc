@@ -35,25 +35,40 @@ func (g *gop) add(packet *Packet) {
 }
 
 // KeepGOP makes the receiver keep its packets since the last keyframe for
-// consumers joining with Sender.WithParentFromKeyframe. Idempotent.
+// consumers joining with Sender.StartFromKeyframe. Idempotent.
 func (r *Receiver) KeepGOP(isKeyframe func(*Packet) bool) {
 	r.gop.CompareAndSwap(nil, &gop{isKeyframe: isKeyframe})
 }
 
-// WithParentFromKeyframe attaches the sender like WithParent, first handing it
-// the receiver's packets since the last keyframe, if it keeps them. The replay
-// and the attach happen under the cache's lock, which Receiver.Input also
-// holds while it caches and dispatches a packet: no packet is lost or doubled.
-func (s *Sender) WithParentFromKeyframe(parent *Receiver) *Sender {
+// StartFromKeyframe starts the sender and attaches it like WithParent, first
+// queueing the receiver's packets since the last keyframe, if it keeps them.
+// A GOP can outnumber the sender's buffer (64 packets for AVCC), so the replay
+// waits for room instead of dropping packets. The replay and the attach happen
+// under the cache's lock, which Receiver.Input also holds while it caches and
+// dispatches a packet: no packet is lost, doubled or reordered.
+func (s *Sender) StartFromKeyframe(parent *Receiver) {
+	s.Start()
+
 	g := parent.gop.Load()
 	if g == nil {
-		return s.WithParent(parent)
+		s.WithParent(parent)
+		return
 	}
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
+	s.mu.Lock()
 	for _, packet := range g.packets {
-		s.Input(packet)
+		if s.buf == nil {
+			break // closed
+		}
+		size := len(packet.Payload) // before the sender's goroutine has it
+		s.buf <- packet
+		s.Bytes += size
+		s.Packets++
 	}
-	return s.WithParent(parent)
+	s.mu.Unlock()
+
+	s.WithParent(parent)
 }

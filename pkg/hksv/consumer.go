@@ -145,8 +145,7 @@ func (c *HKSVConsumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Re
 	c.muxer.AddTrack(codec)
 	if track.Codec.Name == core.CodecH264 {
 		track.KeepGOP(h264.KeyframeTest(track.Codec))
-		handler.WithParentFromKeyframe(track)
-		handler.Start()
+		handler.StartFromKeyframe(track)
 	} else {
 		handler.HandleRTP(track)
 	}
