@@ -86,6 +86,7 @@ type Client struct {
 	ptzReadMu    sync.Mutex          // queues GetPTZPosition callers (one K11006 wait at a time)
 	paramsReadMu sync.Mutex          // queues GetParams callers (one K10020 wait at a time)
 	videoReadMu  sync.Mutex          // queues GetVideoParam callers (one K10050 wait at a time)
+	cruiseReadMu sync.Mutex          // queues GetCruisePoints callers (one K11010 wait at a time)
 	ctrlWaits    map[uint16]struct{} // opcodes with an outstanding SendControlWait
 }
 

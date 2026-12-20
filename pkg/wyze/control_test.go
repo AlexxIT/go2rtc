@@ -339,3 +339,34 @@ func TestSetResolutionDoorbellV1Auto(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCruisePoints(t *testing.T) {
+	hl := tutk.HL(KCmdGetCruisePoints+1, []byte{2, 10, 90, 0, 10, 20, 0x0e, 0x01, 30}) // (10,90,10) (20,270,30)
+	got, err := parseCruisePoints(hl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CruisePoint{{10, 90, 10}, {20, 270, 30}}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("points = %+v, want %+v", got, want)
+	}
+	if _, err = parseCruisePoints(tutk.HL(KCmdGetCruisePoints+1, []byte{2, 10, 90, 0})); err == nil {
+		t.Fatal("short payload: err = nil, want error")
+	}
+}
+
+func TestSetCruisePoints(t *testing.T) {
+	rc := &recordingConn{}
+	c := &Client{conn: rc}
+	if err := c.SetCruisePoints([]CruisePoint{{Vertical: 10, Horizontal: 270}, {Vertical: 20, Horizontal: 90, Time: 30}}); err != nil {
+		t.Fatal(err)
+	}
+	code, payload, _ := tutk.ParseHL(rc.lastWrite)
+	want := []byte{2, 10, 0x0e, 0x01, 10, 20, 90, 0, 30}
+	if code != KCmdSetCruisePoints || !bytes.Equal(payload, want) {
+		t.Fatalf("code %d payload %v, want %d %v", code, payload, KCmdSetCruisePoints, want)
+	}
+	if err := c.SetCruisePoints([]CruisePoint{{Vertical: 200}}); err == nil {
+		t.Fatal("vertical 200: err = nil, want error")
+	}
+}

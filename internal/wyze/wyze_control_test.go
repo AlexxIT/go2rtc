@@ -27,6 +27,7 @@ type fakeProducer struct {
 	ptzV      byte
 	ptzH      uint16
 	cruise    *bool
+	points    []wyze.CruisePoint
 	tracking  *bool
 	light     *bool
 	motion    *bool
@@ -59,6 +60,13 @@ func (f *fakeProducer) SetFPS(v int) error                      { f.fps = v; ret
 func (f *fakeProducer) GetParams(ids []byte) (json.RawMessage, error) {
 	f.paramIDs = ids
 	return json.RawMessage(`{"1":1,"5":20}`), nil
+}
+func (f *fakeProducer) GetCruisePoints() ([]wyze.CruisePoint, error) {
+	return []wyze.CruisePoint{{Vertical: 10, Horizontal: 90, Time: 10}, {Vertical: 20, Horizontal: 270, Time: 30}}, nil
+}
+func (f *fakeProducer) SetCruisePoints(points []wyze.CruisePoint) error {
+	f.points = points
+	return nil
 }
 func (f *fakeProducer) GetVideoParam() (*wyze.VideoParam, error) {
 	return &wyze.VideoParam{Bitrate: 120, Res: 1, FPS: 20, HorFlip: 2, VerFlip: 2}, nil
@@ -483,5 +491,36 @@ func TestWakeControlNoWyzeSource(t *testing.T) {
 	h(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusNotFound)
+	}
+}
+
+func TestHandleCruisePoints(t *testing.T) {
+	fp := &fakeProducer{}
+	seedStream(t, "camcruise", fp)
+
+	w := httptest.NewRecorder()
+	handleCruisePoints(w, httptest.NewRequest("GET", "/api/wyze/cruise_points?src=camcruise", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET status = %d", w.Code)
+	}
+	want := `{"points":[{"vertical":10,"horizontal":90,"time":10},{"vertical":20,"horizontal":270,"time":30}]}`
+	if got := strings.TrimSpace(w.Body.String()); got != want {
+		t.Fatalf("GET body = %s, want %s", got, want)
+	}
+
+	body := `{"points":[{"vertical":5,"horizontal":180,"time":15}]}`
+	w = httptest.NewRecorder()
+	handleCruisePoints(w, httptest.NewRequest("POST", "/api/wyze/cruise_points?src=camcruise", strings.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST status = %d body=%s", w.Code, w.Body.String())
+	}
+	if len(fp.points) != 1 || fp.points[0] != (wyze.CruisePoint{Vertical: 5, Horizontal: 180, Time: 15}) {
+		t.Fatalf("points = %+v", fp.points)
+	}
+
+	w = httptest.NewRecorder()
+	handleCruisePoints(w, httptest.NewRequest("PUT", "/api/wyze/cruise_points?src=camcruise", nil))
+	if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET, POST" {
+		t.Fatalf("PUT status = %d allow=%q", w.Code, w.Header().Get("Allow"))
 	}
 }

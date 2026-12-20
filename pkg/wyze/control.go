@@ -85,15 +85,17 @@ const (
 	KCmdGetRtspParam  = 10604
 
 	// Pan/tilt motor
-	KCmdRotateByDegree = 11000 // <hhB h:i16 v:i16 speed:u8
-	KCmdRotateByAction = 11002 // [dir:1, dir:1, speed:1] (dir duplicated)
-	KCmdResetRotate    = 11004 // [position:1]
-	KCmdGetCurCruise   = 11006 // <I ts; resp <IBH ts + v:u8 + h:u16
-	KCmdGetCruise      = 11014
-	KCmdSetCruise      = 11016 // [value:1] 1=on 2=off
-	KCmdSetPTZPosition = 11018 // <IBH ts_ms + v:u8(0-40) + h:u16(0-350)
-	KCmdGetMotionTrack = 11020
-	KCmdSetMotionTrack = 11022 // [value:1] 1=on 2=off
+	KCmdRotateByDegree  = 11000 // <hhB h:i16 v:i16 speed:u8
+	KCmdRotateByAction  = 11002 // [dir:1, dir:1, speed:1] (dir duplicated)
+	KCmdResetRotate     = 11004 // [position:1]
+	KCmdGetCurCruise    = 11006 // <I ts; resp <IBH ts + v:u8 + h:u16
+	KCmdGetCruisePoints = 11010 // resp [count:1] + count x <BHB v:u8 h:u16 wait:u8
+	KCmdSetCruisePoints = 11012 // [count:1] + count x <BHB v:u8 h:u16 wait:u8
+	KCmdGetCruise       = 11014
+	KCmdSetCruise       = 11016 // [value:1] 1=on 2=off
+	KCmdSetPTZPosition  = 11018 // <IBH ts_ms + v:u8(0-40) + h:u16(0-350)
+	KCmdGetMotionTrack  = 11020
+	KCmdSetMotionTrack  = 11022 // [value:1] 1=on 2=off
 
 	// Doorbell quick-response canned phrases (not siren!)
 	KCmdResponseQuickMessage = 11635 // [value:1] 1-3
@@ -292,6 +294,66 @@ func (c *Client) SetCruise(on bool) error {
 	return c.SendControl(KCmdSetCruise, []byte{onOff(on)})
 }
 
+// CruisePoint is one stop of the pan cruise loop. Time is the wait at
+// the point in seconds.
+type CruisePoint struct {
+	Vertical   byte   `json:"vertical"`
+	Horizontal uint16 `json:"horizontal"`
+	Time       byte   `json:"time"`
+}
+
+// cruisePointWait is the wait the Wyze app uses when none is given.
+const cruisePointWait = 10
+
+// GetCruisePoints reads the stored cruise points with K11010.
+func (c *Client) GetCruisePoints() ([]CruisePoint, error) {
+	c.cruiseReadMu.Lock()
+	defer c.cruiseReadMu.Unlock()
+	data, err := c.SendControlWait(KCmdGetCruisePoints, KCmdGetCruisePoints+1, nil, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return parseCruisePoints(c.extractHL(data))
+}
+
+func parseCruisePoints(hl []byte) ([]CruisePoint, error) {
+	_, payload, ok := tutk.ParseHL(hl)
+	if !ok || len(payload) < 1 {
+		return nil, fmt.Errorf("wyze: short K11011 response (%d bytes)", len(payload))
+	}
+	n := int(payload[0])
+	if len(payload) < 1+4*n {
+		return nil, fmt.Errorf("wyze: K11011 has %d points in %d bytes", n, len(payload))
+	}
+	points := make([]CruisePoint, n)
+	for i := range points {
+		p := payload[1+4*i:]
+		points[i] = CruisePoint{Vertical: p[0], Horizontal: binary.LittleEndian.Uint16(p[1:]), Time: p[3]}
+	}
+	return points, nil
+}
+
+// SetCruisePoints stores the cruise points with K11012. A point with no
+// time waits 10 s.
+func (c *Client) SetCruisePoints(points []CruisePoint) error {
+	if len(points) > 255 {
+		return fmt.Errorf("wyze: %d cruise points, max 255", len(points))
+	}
+	p := make([]byte, 1, 1+4*len(points))
+	p[0] = byte(len(points))
+	for _, pt := range points {
+		if pt.Vertical > 180 || pt.Horizontal > 359 {
+			return fmt.Errorf("wyze: cruise point (%d, %d) outside [0,180] x [0,359]", pt.Vertical, pt.Horizontal)
+		}
+		wait := pt.Time
+		if wait == 0 {
+			wait = cruisePointWait
+		}
+		p = append(p, pt.Vertical, byte(pt.Horizontal), byte(pt.Horizontal>>8), wait)
+	}
+	return c.SendControl(KCmdSetCruisePoints, p)
+}
+
 // SetMotionTracking turns pan motion tracking on or off.
 func (c *Client) SetMotionTracking(on bool) error {
 	return c.SendControl(KCmdSetMotionTrack, []byte{onOff(on)})
@@ -453,16 +515,20 @@ func (p *Producer) RotateByAction(dir, speed byte) error { return p.client.Rotat
 func (p *Producer) RotateByDegree(h, v int16, s byte) error {
 	return p.client.RotateByDegree(h, v, s)
 }
-func (p *Producer) SetPTZPosition(v byte, h uint16) error { return p.client.SetPTZPosition(v, h) }
-func (p *Producer) ResetRotation() error                  { return p.client.ResetRotation() }
-func (p *Producer) GetPTZPosition() (byte, uint16, error) { return p.client.GetPTZPosition() }
-func (p *Producer) SetCruise(on bool) error               { return p.client.SetCruise(on) }
-func (p *Producer) SetMotionTracking(on bool) error       { return p.client.SetMotionTracking(on) }
-func (p *Producer) SetStatusLight(on bool) error          { return p.client.SetStatusLight(on) }
-func (p *Producer) SetMotionDetection(on bool) error      { return p.client.SetMotionDetection(on) }
-func (p *Producer) SetMotionTagging(on bool) error        { return p.client.SetMotionTagging(on) }
-func (p *Producer) SetBitrate(kbps int) error             { return p.client.SetBitrate(kbps) }
-func (p *Producer) SetFPS(fps int) error                  { return p.client.SetFPS(fps) }
+func (p *Producer) SetPTZPosition(v byte, h uint16) error   { return p.client.SetPTZPosition(v, h) }
+func (p *Producer) ResetRotation() error                    { return p.client.ResetRotation() }
+func (p *Producer) GetPTZPosition() (byte, uint16, error)   { return p.client.GetPTZPosition() }
+func (p *Producer) SetCruise(on bool) error                 { return p.client.SetCruise(on) }
+func (p *Producer) GetCruisePoints() ([]CruisePoint, error) { return p.client.GetCruisePoints() }
+func (p *Producer) SetCruisePoints(points []CruisePoint) error {
+	return p.client.SetCruisePoints(points)
+}
+func (p *Producer) SetMotionTracking(on bool) error  { return p.client.SetMotionTracking(on) }
+func (p *Producer) SetStatusLight(on bool) error     { return p.client.SetStatusLight(on) }
+func (p *Producer) SetMotionDetection(on bool) error { return p.client.SetMotionDetection(on) }
+func (p *Producer) SetMotionTagging(on bool) error   { return p.client.SetMotionTagging(on) }
+func (p *Producer) SetBitrate(kbps int) error        { return p.client.SetBitrate(kbps) }
+func (p *Producer) SetFPS(fps int) error             { return p.client.SetFPS(fps) }
 func (p *Producer) GetParams(ids []byte) (json.RawMessage, error) {
 	return p.client.GetParams(ids)
 }

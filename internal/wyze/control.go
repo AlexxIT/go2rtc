@@ -32,6 +32,8 @@ type controller interface {
 	ResetRotation() error
 	GetPTZPosition() (byte, uint16, error)
 	SetCruise(on bool) error
+	GetCruisePoints() ([]wyze.CruisePoint, error)
+	SetCruisePoints(points []wyze.CruisePoint) error
 	SetMotionTracking(on bool) error
 	SetStatusLight(on bool) error
 	SetMotionDetection(on bool) error
@@ -62,6 +64,7 @@ var controlEndpoints = []controlSpec{
 	{"reset_rotation", "POST", handlePOSTResetRotation},
 	{"ptz_state", "GET", handleGETPTZState},
 	{"pan_cruise", "POST", handlePOSTPanCruise},
+	{"cruise_points", "*", handleCruisePoints},
 	{"motion_tracking", "POST", handlePOSTMotionTracking},
 	{"status_light", "POST", handlePOSTStatusLight},
 	{"motion_detection", "POST", handlePOSTMotionDetection},
@@ -88,7 +91,7 @@ var wakeLinger = 15 * time.Second
 // stream open with a short-lived consumer, so go2rtc dials the camera's video.
 func withWake(method string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == method && wakeRequested(r) {
+		if (method == "*" || r.Method == method) && wakeRequested(r) {
 			wake := wakeCamera
 			if r.URL.Query().Get("wake") == "control" {
 				wake = openControl
@@ -394,6 +397,40 @@ func handlePOSTPanCruise(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runControl(w, ctrl.SetCruise(body.On))
+}
+
+// handleCruisePoints reads the stored cruise points (GET) or replaces
+// them (POST {"points":[{"vertical":v,"horizontal":h,"time":s}]}).
+func handleCruisePoints(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "GET" {
+		ctrl, ok := getPreamble(w, r)
+		if !ok {
+			return
+		}
+		points, err := ctrl.GetCruisePoints()
+		if err != nil {
+			http.Error(w, err.Error(), errorStatus(err))
+			return
+		}
+		api.ResponseJSON(w, map[string]any{"points": points})
+		return
+	}
+	if r.Method != "POST" {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "GET or POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Points []wyze.CruisePoint `json:"points"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	runControl(w, ctrl.SetCruisePoints(body.Points))
 }
 
 func handlePOSTMotionTracking(w http.ResponseWriter, r *http.Request) {
