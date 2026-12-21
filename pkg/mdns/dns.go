@@ -54,6 +54,7 @@ type dnsRecord struct {
 }
 
 type dnsMessage struct {
+	id        uint16 // Zero except in legacy unicast exchanges (RFC 6762, Section 18.1).
 	flags     uint16
 	questions []dnsQuestion
 	answers   []dnsRecord
@@ -75,8 +76,8 @@ func packDNSQuery(name string) ([]byte, error) {
 
 // pack writes a DNS header followed by questions and resource records.
 func (msg *dnsMessage) pack() ([]byte, error) {
-	// Leave the multicast query or response ID at zero (RFC 6762, Section 18.1).
-	buf := make([]byte, 2, dnsHeaderSize)
+	buf := make([]byte, 0, dnsHeaderSize)
+	buf = binary.BigEndian.AppendUint16(buf, msg.id)
 	buf = binary.BigEndian.AppendUint16(buf, msg.flags)
 	for _, count := range [...]int{len(msg.questions), len(msg.answers), len(msg.authority), len(msg.extra)} {
 		if count > math.MaxUint16 {
@@ -296,8 +297,10 @@ func unpackDNSMessage(packet []byte) (*dnsMessage, error) {
 		return nil, errors.New("invalid DNS section counts")
 	}
 
-	// Ignore the multicast message ID on receipt (RFC 6762, Section 18.1).
-	msg := &dnsMessage{flags: binary.BigEndian.Uint16(packet[2:4])}
+	msg := &dnsMessage{
+		id:    binary.BigEndian.Uint16(packet[:2]),
+		flags: binary.BigEndian.Uint16(packet[2:4]),
+	}
 	pos := dnsHeaderSize
 	for range questionCount {
 		name, next, err := readDNSName(packet, pos)

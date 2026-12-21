@@ -10,6 +10,8 @@ func Serve(service string, entries []*ServiceEntry) error {
 	if err := b.ListenMulticastUDP(); err != nil {
 		return err
 	}
+	defer b.Close()
+
 	return b.Serve(entries)
 }
 
@@ -22,9 +24,23 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 		names[foldDNSName(name)] = entry
 	}
 
+	// The OS delivers a query sent directly to an interface address
+	// to the send socket bound to that address, not to Recv.
+	for _, send := range b.Sends {
+		if send != b.Recv {
+			go b.serveConn(send, service, names, entries)
+		}
+	}
+
+	b.serveConn(b.Recv, service, names, entries)
+	return nil
+}
+
+// serveConn answers queries from conn until reading from it fails.
+func (b *Browser) serveConn(conn net.PacketConn, service string, names map[string]*ServiceEntry, entries []*ServiceEntry) {
 	buf := make([]byte, mdnsReceiveSize)
 	for {
-		n, addr, err := b.Recv.ReadFrom(buf)
+		n, addr, err := conn.ReadFrom(buf)
 		if err != nil {
 			break
 		}
@@ -34,8 +50,8 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 			continue
 		}
 
-		remoteIP := addr.(*net.UDPAddr).IP
-		localIP := b.MatchLocalIP(remoteIP)
+		remote := addr.(*net.UDPAddr)
+		localIP := b.MatchLocalIP(remote.IP)
 
 		if localIP == nil {
 			continue
@@ -62,9 +78,22 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 			continue
 		}
 
+		// A query from another port comes from a simple DNS client.
+		legacy := remote.Port != MulticastAddr.Port
+		if legacy {
+			makeLegacyResponse(res, req)
+		}
+
 		res.flags = dnsFlagQR | dnsFlagAA
 		data, err := res.pack()
 		if err != nil {
+			continue
+		}
+
+		// These senders may not listen to the multicast group
+		// (RFC 6762, Sections 5.5 and 6.7).
+		if legacy || conn != b.Recv {
+			_, _ = conn.WriteTo(data, addr)
 			continue
 		}
 
@@ -72,8 +101,19 @@ func (b *Browser) Serve(entries []*ServiceEntry) error {
 			_, _ = send.WriteTo(data, MulticastAddr)
 		}
 	}
+}
 
-	return nil
+// makeLegacyResponse turns res into a conventional DNS response to req
+// (RFC 6762, Section 6.7).
+func makeLegacyResponse(res, req *dnsMessage) {
+	res.id = req.id
+	res.questions = req.questions
+	for _, records := range [][]dnsRecord{res.answers, res.extra} {
+		for i := range records {
+			records[i].class = dnsClassIN // Without the cache-flush bit.
+			records[i].ttl = min(records[i].ttl, 10)
+		}
+	}
 }
 
 func (b *Browser) MatchLocalIP(remote net.IP) net.IP {
