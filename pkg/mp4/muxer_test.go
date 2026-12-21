@@ -1,6 +1,8 @@
 package mp4
 
 import (
+	"bytes"
+	"encoding/binary"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -57,5 +59,35 @@ func TestMuxerFLACStereoDuration(t *testing.T) {
 		p.Timestamp = uint32(want)
 		want += uint64(n)
 		h(p)
+	}
+}
+
+func TestMuxerMissingSPSFallbackDimensions(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		box  []byte
+	}{
+		{name: core.CodecH264, box: []byte("avc1")},
+		{name: core.CodecH265, box: []byte("hev1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var m Muxer
+			m.AddTrack(&core.Codec{Name: tc.name, ClockRate: 90000})
+
+			init, err := m.GetInit()
+			if err != nil {
+				t.Fatalf("GetInit: %v", err)
+			}
+
+			idx := bytes.Index(init, tc.box)
+			if idx < 0 || idx+32 > len(init) {
+				t.Fatalf("%s box not found in init segment", tc.box)
+			}
+			w := binary.BigEndian.Uint16(init[idx+28 : idx+30])
+			h := binary.BigEndian.Uint16(init[idx+30 : idx+32])
+			if w != 1920 || h != 1080 {
+				t.Fatalf("%s dimensions = %dx%d, want 1920x1080", tc.box, w, h)
+			}
+		})
 	}
 }
