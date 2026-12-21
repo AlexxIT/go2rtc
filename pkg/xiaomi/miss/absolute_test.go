@@ -40,6 +40,11 @@ func TestC300Absolute(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reads, writes := 0, 0
 			position := func() (int, int, error) {
+				if tc.wantErr && reads >= len(tc.samples) {
+					reads++
+					p := tc.samples[len(tc.samples)-1]
+					return p[0], p[1], nil
+				}
 				if reads >= len(tc.samples) {
 					t.Fatal("unexpected position request")
 				}
@@ -56,7 +61,11 @@ func TestC300Absolute(t *testing.T) {
 				return nil
 			}
 			err := verifyAbsolute(t.Context(), 50, 50, true, position, write, 0)
-			if (err != nil) != tc.wantErr || writes != tc.writes || reads != len(tc.samples) {
+			wantReads := len(tc.samples)
+			if tc.wantErr {
+				wantReads = 9 // initial position plus eight polls
+			}
+			if (err != nil) != tc.wantErr || writes != tc.writes || reads != wantReads {
 				t.Fatalf("err=%v writes=%d reads=%d", err, writes, reads)
 			}
 		})
@@ -85,5 +94,32 @@ func TestC300WriteError(t *testing.T) {
 	}, func([]byte) error { return want }, 0)
 	if !errors.Is(err, want) {
 		t.Fatalf("small correction: %v", err)
+	}
+}
+
+func TestC300DelayedPanConfirmation(t *testing.T) {
+	// Synthetic sequence based on the 60/50 hardware test. The first
+	// two intermediate samples were not captured in the original run.
+	samples := [][2]int{
+		{49, 48}, {49, 48}, {49, 48}, {70, 77}, {59, 77},
+		{59, 48}, {59, 48},
+	}
+	reads, writes := 0, 0
+	err := verifyAbsolute(t.Context(), 60, 50, false, func() (int, int, error) {
+		if reads >= len(samples) {
+			t.Fatal("unexpected position request")
+		}
+		p := samples[reads]
+		reads++
+		return p[0], p[1], nil
+	}, func(data []byte) error {
+		writes++
+		if string(data) != string(absoluteCommand(60, 50)) {
+			t.Fatal("unexpected motor command")
+		}
+		return nil
+	}, 0)
+	if err != nil || writes != 1 || reads != len(samples) {
+		t.Fatalf("err=%v writes=%d reads=%d", err, writes, reads)
 	}
 }

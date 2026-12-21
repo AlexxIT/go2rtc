@@ -69,7 +69,10 @@ func verifyAbsolute(ctx context.Context, angle, elevation int, center bool,
 	// Require two in-range samples to reduce false success from late replies.
 	startA, startE := a, e
 	confirmed := false
-	for range 3 {
+	// A C300 may still report intermediate positions after six seconds.
+	// Allow eight polls, but never send a second move. This bounds poll
+	// count, not the time spent waiting for camera responses.
+	for range 8 {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
