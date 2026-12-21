@@ -34,14 +34,14 @@ func TestKinesisClientTimeout(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	old := kinesisConnectTimeout
-	kinesisConnectTimeout = 200 * time.Millisecond
-	defer func() { kinesisConnectTimeout = old }()
+	old := connectTimeout
+	connectTimeout = 200 * time.Millisecond
+	defer func() { connectTimeout = old }()
 
 	start := time.Now()
 	prod, err := kinesisClient("ws"+strings.TrimPrefix(srv.URL, "http"), url.Values{}, "test", nil)
-	if prod != nil || !errors.Is(err, errKinesisTimeout) {
-		t.Fatalf("kinesisClient = %v, %v; want nil, errKinesisTimeout", prod, err)
+	if prod != nil || !errors.Is(err, errConnectTimeout) {
+		t.Fatalf("kinesisClient = %v, %v; want nil, errConnectTimeout", prod, err)
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("kinesisClient returned after %v", d)
@@ -74,9 +74,9 @@ func TestKinesisClientTimeoutNoLeak(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	old := kinesisConnectTimeout
-	kinesisConnectTimeout = 200 * time.Millisecond
-	defer func() { kinesisConnectTimeout = old }()
+	old := connectTimeout
+	connectTimeout = 200 * time.Millisecond
+	defer func() { connectTimeout = old }()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
 	// One dial first, so lazy package state is not counted as a leak.
@@ -85,8 +85,8 @@ func TestKinesisClientTimeoutNoLeak(t *testing.T) {
 	goroutines, fds := runtime.NumGoroutine(), openFDs(t)
 
 	for range 5 {
-		if _, err := kinesisClient(wsURL, url.Values{}, "test", nil); !errors.Is(err, errKinesisTimeout) {
-			t.Fatalf("kinesisClient err = %v, want errKinesisTimeout", err)
+		if _, err := kinesisClient(wsURL, url.Values{}, "test", nil); !errors.Is(err, errConnectTimeout) {
+			t.Fatalf("kinesisClient err = %v, want errConnectTimeout", err)
 		}
 	}
 

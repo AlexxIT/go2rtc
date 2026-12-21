@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
@@ -74,7 +75,7 @@ func openIPCClient(rawURL string, query url.Values) (core.Producer, error) {
 				Data: msg.ToJSON().Candidate,
 				Req:  "candidate",
 			}
-			if err = conn.WriteJSON(&req); err != nil {
+			if err := conn.WriteJSON(&req); err != nil {
 				connState.Done(err)
 				return
 			}
@@ -150,7 +151,7 @@ func openIPCClient(rawURL string, query url.Values) (core.Producer, error) {
 		connState.Done(err)
 	}()
 
-	if err = connState.Wait(); err != nil {
+	if err = waitConnected(&connState, time.Now().Add(connectTimeout)); err != nil {
 		return nil, err
 	}
 

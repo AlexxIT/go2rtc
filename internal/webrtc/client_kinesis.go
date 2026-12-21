@@ -237,26 +237,12 @@ func kinesisClient(
 		connState.Done(err)
 	}()
 
-	// A camera that is offline can keep its signaling channel open and
-	// never send an answer. The PC then stays in "new" with no deadline.
-	// After a timeout, the deferred closes end the wait goroutine.
-	waitErr := make(chan error, 1)
-	go func() { waitErr <- connState.Wait() }()
-	select {
-	case err = <-waitErr:
-	case <-time.After(kinesisConnectTimeout):
-		err = errKinesisTimeout
-	}
-	if err != nil {
+	if err = waitConnected(&connState, time.Now().Add(connectTimeout)); err != nil {
 		return nil, err
 	}
 
 	return prod, nil
 }
-
-var kinesisConnectTimeout = 20 * time.Second
-
-var errKinesisTimeout = errors.New("webrtc: kinesis: no connection before the timeout")
 
 type wyzeKVS struct {
 	ClientId string          `json:"ClientId"`

@@ -68,6 +68,8 @@ func streamsHandler(rawURL string) (core.Producer, error) {
 // go2rtcClient can connect only to go2rtc server
 // ex: ws://localhost:1984/api/ws?src=camera1
 func go2rtcClient(url string) (core.Producer, error) {
+	deadline := time.Now().Add(connectTimeout)
+
 	// 1. Connect to signalign server
 	conn, err := websocket.Dial(url)
 	if err != nil {
@@ -136,9 +138,11 @@ func go2rtcClient(url string) (core.Producer, error) {
 	connMu.Unlock()
 
 	// 5. Get answer
+	_ = conn.SetReadDeadline(deadline)
 	if err = conn.ReadJSON(msg); err != nil {
 		return nil, err
 	}
+	_ = conn.SetReadDeadline(time.Time{})
 
 	if msg.Type != "webrtc/answer" {
 		err = errors.New("wrong answer: " + msg.String())
@@ -172,7 +176,7 @@ func go2rtcClient(url string) (core.Producer, error) {
 		connState.Done(err)
 	}()
 
-	if err = connState.Wait(); err != nil {
+	if err = waitConnected(&connState, deadline); err != nil {
 		return nil, err
 	}
 
