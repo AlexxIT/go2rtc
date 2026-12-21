@@ -33,7 +33,11 @@ func Init() {
 
 	streams.HandleFunc("wyze", func(rawURL string) (core.Producer, error) {
 		log.Debug().Msgf("wyze: dial %s", rawURL)
-		return wyze.NewProducer(rawURL)
+		prod, err := wyze.NewProducer(rawURL)
+		if err != nil {
+			return nil, err
+		}
+		return prod, nil
 	})
 
 	api.HandleFunc("api/wyze", apiWyze)
