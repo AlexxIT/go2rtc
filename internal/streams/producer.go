@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -38,6 +39,11 @@ type Producer struct {
 	state    state
 	mu       sync.Mutex
 	workerID int
+
+	// failedDials counts the dials that returned an error and dialErr
+	// keeps the last error. Both are written with mu held.
+	failedDials atomic.Uint64
+	dialErr     error
 
 	// infoMu protects url and conn for readers that must not wait for
 	// Dial or reconnect. Connection writes also hold mu.
@@ -101,6 +107,8 @@ func (p *Producer) SetSource(s string) {
 }
 
 func (p *Producer) Dial() error {
+	failed := p.failedDials.Load()
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -110,8 +118,17 @@ func (p *Producer) Dial() error {
 	}
 
 	if p.state == stateNone {
+		// A caller that waited for a dial that failed gets its error. It
+		// does not dial again, so callers cannot queue without limit
+		// behind a slow source that does not answer.
+		if p.failedDials.Load() != failed {
+			return p.dialErr
+		}
+
 		conn, err := GetProducer(p.source())
 		if err != nil {
+			p.dialErr = err
+			p.failedDials.Add(1)
 			return err
 		}
 

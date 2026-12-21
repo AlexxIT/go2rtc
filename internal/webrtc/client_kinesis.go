@@ -131,14 +131,15 @@ func kinesisClient(
 		case *pion.ICECandidate:
 			_ = sendOffer.Wait()
 
-			req.Action = "ICE_CANDIDATE"
-			req.Payload, _ = json.Marshal(msg.ToJSON())
-			if err = conn.WriteJSON(&req); err != nil {
+			cand := req
+			cand.Action = "ICE_CANDIDATE"
+			cand.Payload, _ = json.Marshal(msg.ToJSON())
+			if err := conn.WriteJSON(&cand); err != nil {
 				connState.Done(err)
 				return
 			}
 
-			log.Trace().Msgf("[webrtc] kinesis send: %s", req)
+			log.Trace().Msgf("[webrtc] kinesis send: %s", cand)
 
 		case pion.PeerConnectionState:
 			switch msg {
@@ -236,12 +237,26 @@ func kinesisClient(
 		connState.Done(err)
 	}()
 
-	if err = connState.Wait(); err != nil {
+	// A camera that is offline can keep its signaling channel open and
+	// never send an answer. The PC then stays in "new" with no deadline.
+	// After a timeout, the deferred closes end the wait goroutine.
+	waitErr := make(chan error, 1)
+	go func() { waitErr <- connState.Wait() }()
+	select {
+	case err = <-waitErr:
+	case <-time.After(kinesisConnectTimeout):
+		err = errKinesisTimeout
+	}
+	if err != nil {
 		return nil, err
 	}
 
 	return prod, nil
 }
+
+var kinesisConnectTimeout = 20 * time.Second
+
+var errKinesisTimeout = errors.New("webrtc: kinesis: no connection before the timeout")
 
 type wyzeKVS struct {
 	ClientId string          `json:"ClientId"`
@@ -257,6 +272,7 @@ func wyzeClient(rawURL string, query url.Values) (core.Producer, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer res.Body.Close()
 
 	b, err := io.ReadAll(res.Body)
 	if err != nil {
