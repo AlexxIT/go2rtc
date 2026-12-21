@@ -286,7 +286,7 @@ func (p *Producer) reconnect(workerID, retry int) {
 	p.mu.Lock()
 	if p.workerID != workerID {
 		p.mu.Unlock()
-		if conn != nil {
+		if err == nil && conn != nil {
 			_ = conn.Stop()
 		}
 		return

@@ -300,6 +300,31 @@ func TestStopDuringReconnect(t *testing.T) {
 	}
 }
 
+func TestStopDuringReconnectTypedNilError(t *testing.T) {
+	resetTestStreams(t)
+
+	old := newReconnectTestProducer()
+	p := &Producer{
+		url:      "reconnect:camera",
+		conn:     old,
+		state:    stateStart,
+		workerID: 1,
+	}
+
+	HandleFunc("reconnect", func(string) (core.Producer, error) {
+		p.stopUnused()
+		var typedNil *backchannelTestProducer
+		return typedNil, errors.New("dial failed")
+	})
+
+	// Must not panic by calling Stop() on a typed-nil producer returned with an error.
+	p.reconnect(1, 0)
+
+	if p.conn != nil || p.state != stateNone || p.workerID != 2 {
+		t.Fatal("obsolete reconnect restored a stopped producer")
+	}
+}
+
 func TestStopDuringReconnectBackoff(t *testing.T) {
 	resetTestStreams(t)
 
