@@ -62,7 +62,13 @@ func GetProducer(url string) (core.Producer, error) {
 		}
 
 		if handler, ok := handlers[scheme]; ok {
-			return handler(url)
+			conn, err := handler(url)
+			if err != nil {
+				// Many handlers return their Dial's typed pointer, which
+				// is a non-nil core.Producer even when it is nil.
+				return nil, err
+			}
+			return conn, nil
 		}
 	}
 
