@@ -26,7 +26,7 @@ streams:
 ### Recommendations
 
 - **Amcrest Doorbell** users may want to disable two-way audio, because with an active stream, you won't have a working call button. You need to add `#backchannel=0` to the end of your RTSP link in YAML config file
-- **Dahua Doorbell** users may want to change [audio codec](https://github.com/AlexxIT/go2rtc/issues/49#issuecomment-2127107379) for proper two-way audio. Make sure not to request backchannel multiple times by adding `#backchannel=0` to other stream sources of the same doorbell. The `unicast=true&proto=Onvif` is preferred for two-way audio as this makes the doorbell accept multiple codecs for the incoming audio
+- **Dahua Doorbell** users may want to change [audio codec](https://github.com/AlexxIT/go2rtc/issues/49#issuecomment-2127107379) for proper two-way audio. Make sure not to request backchannel multiple times by adding `#backchannel=0` to other stream sources of the same doorbell. The `unicast=true&proto=Onvif` is preferred for two-way audio as this makes the doorbell accept multiple codecs for the incoming audio. Add `#backchannel=noplay` to that source, so the first talk does not reconnect the stream
 - **Reolink** users may want NOT to use RTSP protocol at all, some camera models have a very awful, unusable stream implementation
 - **Ubiquiti UniFi** users may want to disable HTTPS verification. Use `rtspx://` prefix instead of `rtsps://`. And don't use `?enableSrtp` [suffix](https://github.com/AlexxIT/go2rtc/issues/81)
 - **TP-Link Tapo** users may skip login and password, because go2rtc supports login [without them](https://drmnsamoliu.github.io/video.html)
@@ -42,6 +42,7 @@ Format: `rtsp...#{param1}#{param2}#{param3}`
 - Change keepalive interval `#keepalive=10` (in seconds). Or disable it with `#keepalive=-1`, because some cameras [corrupt the stream](https://github.com/AlexxIT/go2rtc/pull/2746) when they get an `OPTIONS` request while streaming.
 - Ignore audio - `#media=video` or ignore video - `#media=audio`
 - Ignore two-way audio API `#backchannel=0` - important for some glitchy cameras
+- Add two-way audio to the playing stream without a reconnect `#backchannel=noplay`. go2rtc sets up the speaker in the stream that is already playing and sends no new PLAY. Only for cameras that play the backchannel without a new PLAY, like Dahua doorbells. If the camera refuses the SETUP, go2rtc reconnects as without the option. On other cameras the talk usually stays silent, and the video may freeze for several seconds. With UDP transport the option has no effect
 - Use WebSocket transport `#transport=ws...`
 
 ### Keyframes

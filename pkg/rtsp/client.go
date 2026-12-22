@@ -90,7 +90,7 @@ func (c *Conn) Dial() (err error) {
 	c.conn = conn
 	c.reader = bufio.NewReaderSize(conn, core.BufferSize)
 	c.session = ""
-	c.sequence = 0
+	c.sequence.Store(0)
 	c.state.Store(StateConn)
 
 	for _, conn := range c.udpConn {
@@ -181,6 +181,48 @@ func (c *Conn) Do(req *tcp.Request) (*tcp.Response, error) {
 	}
 
 	return res, fmt.Errorf("wrong response on %s", req.Method)
+}
+
+// responseTimeout is how long roundTrip waits for an answer. A camera answers
+// in a few milliseconds, the slowest TEARDOWN answer measured was 241 ms.
+const responseTimeout = time.Second
+
+// roundTrip is Do for a playing session, where Handle reads the socket and
+// passes the responses on. It does not follow a redirect or repeat the request
+// with new credentials. It does not wait while Handle is not reading, because
+// nobody receives the answer then. The caller holds stateMu.
+func (c *Conn) roundTrip(req *tcp.Request) (*tcp.Response, error) {
+	responses := c.responses
+	for len(responses) > 0 {
+		<-responses // answers to earlier requests, ex. keepalive
+	}
+
+	if err := c.WriteRequest(req); err != nil {
+		return nil, err
+	}
+	if responses == nil {
+		return nil, errors.New("rtsp: connection is not read")
+	}
+
+	timeout := time.NewTimer(responseTimeout)
+	defer timeout.Stop()
+
+	for {
+		select {
+		case res, ok := <-responses:
+			switch {
+			case !ok:
+				return nil, errors.New("rtsp: connection closed")
+			case res.Header.Get("CSeq") != req.Header["CSeq"][0]:
+				continue // answer to a keepalive
+			case res.StatusCode != http.StatusOK:
+				return res, fmt.Errorf("wrong response on %s", req.Method)
+			}
+			return res, nil
+		case <-timeout.C:
+			return nil, fmt.Errorf("no response on %s", req.Method)
+		}
+	}
 }
 
 func (c *Conn) Options() error {
@@ -367,7 +409,13 @@ func (c *Conn) setupMedia(media *core.Media) (byte, error) {
 		},
 	}
 
-	res, err := c.Do(req)
+	var res *tcp.Response
+	if c.state.Load() == StatePlay {
+		// Handle reads the socket, ex. a backchannel added with #backchannel=noplay
+		res, err = c.roundTrip(req)
+	} else {
+		res, err = c.Do(req)
+	}
 	if err != nil {
 		if conn1 != nil {
 			_ = conn1.Close()
@@ -466,10 +514,14 @@ func (c *Conn) Teardown() (err error) {
 }
 
 func (c *Conn) Close() error {
-	c.setupChannels = nil
 	if c.mode == core.ModeActiveProducer {
 		_ = c.Teardown()
 	}
+	return c.closeConn()
+}
+
+func (c *Conn) closeConn() error {
+	c.setupChannels = nil
 	for _, conn := range c.udpConn {
 		_ = conn.Close()
 	}
