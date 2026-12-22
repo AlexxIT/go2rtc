@@ -138,7 +138,7 @@ func (s *Stream) stopProducers() {
 	for _, producer := range s.getProducers() {
 		producer.mu.Lock()
 		if s.pending.Load() == 0 {
-			producer.stopUnusedLocked()
+			producer.stopUnusedLocked(s.stopProducers)
 		}
 		producer.mu.Unlock()
 	}

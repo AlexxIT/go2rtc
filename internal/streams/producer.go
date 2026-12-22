@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,11 @@ type Producer struct {
 	// keeps the last error. Both are written with mu held.
 	failedDials atomic.Uint64
 	dialErr     error
+
+	// lingerUntil is when a producer that lost its last consumer stops. It
+	// is zero while the producer has consumers. Written with mu held.
+	lingerUntil time.Time
+	lingerTimer *time.Timer
 
 	// infoMu protects url and conn for readers that must not wait for
 	// Dial or reconnect. Connection writes also hold mu.
@@ -265,6 +271,12 @@ func (p *Producer) worker(conn core.Producer, workerID int) {
 		p.mu.Unlock()
 		return
 	}
+	if !p.lingerUntil.IsZero() && !p.usedLocked() {
+		// The connection ended with no consumer left to reconnect for.
+		p.stopLocked()
+		p.mu.Unlock()
+		return
+	}
 	p.state = stateReconnect
 	p.mu.Unlock()
 
@@ -390,11 +402,12 @@ func (p *Producer) stopUnused() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	p.stopUnusedLocked()
+	p.stopUnusedLocked(p.stopUnused)
 }
 
+// stopUnusedLocked calls recheck when the linger time of the producer ends.
 // Caller holds p.mu.
-func (p *Producer) stopUnusedLocked() {
+func (p *Producer) stopUnusedLocked(recheck func()) {
 	// Clean up disconnected microphones even if the stream still has viewers.
 	p.pruneSenders()
 
@@ -404,16 +417,70 @@ func (p *Producer) stopUnusedLocked() {
 		conn.StopUnusedTracks()
 	}
 
-	// An active backchannel alone is enough to keep the producer running.
-	if len(p.senders) > 0 {
+	if p.usedLocked() {
+		p.stopLingerLocked()
 		return
 	}
 
-	for _, track := range p.receivers {
-		if len(track.Senders()) > 0 {
-			return
-		}
+	if p.lingerLocked(recheck) {
+		return
 	}
+
+	p.stopLocked()
+}
+
+// Caller holds p.mu.
+func (p *Producer) usedLocked() bool {
+	// An active backchannel alone is enough to keep the producer running.
+	if len(p.senders) > 0 {
+		return true
+	}
+
+	return slices.ContainsFunc(p.receivers, func(track *core.Receiver) bool {
+		return len(track.Senders()) > 0
+	})
+}
+
+// lingerLocked reports whether an unused producer keeps its connection for
+// now. Only a running producer lingers. Caller holds p.mu.
+func (p *Producer) lingerLocked(recheck func()) bool {
+	if p.state != stateStart {
+		return false
+	}
+
+	if p.lingerUntil.IsZero() {
+		delay := sourceLinger(p.source())
+		if delay <= 0 {
+			return false
+		}
+		log.Debug().Msgf("[streams] linger %s url=%s", delay, p.source())
+		p.lingerUntil = time.Now().Add(delay)
+		p.lingerTimer = time.AfterFunc(delay, recheck)
+		return true
+	}
+
+	return time.Now().Before(p.lingerUntil)
+}
+
+// Caller holds p.mu.
+func (p *Producer) stopLingerLocked() {
+	if p.lingerTimer != nil {
+		p.lingerTimer.Stop()
+	}
+	p.lingerTimer = nil
+	p.lingerUntil = time.Time{}
+}
+
+// sourceLinger returns the `#linger=` param of a source, in seconds.
+func sourceLinger(source string) time.Duration {
+	_, rawQuery, _ := strings.Cut(source, "#")
+	seconds, _ := strconv.Atoi(ParseQuery(rawQuery).Get("linger"))
+	return time.Duration(seconds) * time.Second
+}
+
+// Caller holds p.mu.
+func (p *Producer) stopLocked() {
+	p.stopLingerLocked()
 
 	switch p.state {
 	case stateExternal:

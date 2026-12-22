@@ -62,6 +62,15 @@ streams:
 - **Telegram Desktop App** > Any public or private channel or group (where you admin) > Live stream > Start with... > Start streaming.
 - **YouTube** > Create > Go live > Stream latency: Ultra low-latency > Copy: Stream URL + Stream key.
 
+## Linger
+
+go2rtc closes a source when its last viewer leaves. With `#linger=15` it keeps the connection for 15 seconds more, so a viewer that comes back in that time gets the stream at once. This is useful for cameras that take a long time to start up. If the connection ends in that time, go2rtc does not reconnect.
+
+```yaml
+streams:
+  camera1: rtsp://192.168.1.100/stream#linger=15
+```
+
 ## Preload stream
 
 [`new in v1.9.11`](https://github.com/AlexxIT/go2rtc/releases/tag/v1.9.11)
