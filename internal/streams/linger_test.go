@@ -129,3 +129,54 @@ func TestSourceLinger(t *testing.T) {
 		}
 	}
 }
+
+// A deleted or replaced stream must close its connection, for example when the
+// camera is stopped or gets a new source.
+func TestLingerEndsWithStream(t *testing.T) {
+	for name, remove := range map[string]func(){
+		"delete":  func() { Delete("camera") },
+		"replace": func() { _, _ = New("camera", "linger:camera2") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			resetTestStreams(t)
+			HandleFunc("linger", nil)
+
+			synctest.Test(t, func(t *testing.T) {
+				s, p, video := lingerTestStream(&testProducer{})
+				streams["camera"] = s
+				streams["alias"] = s
+				s.stopProducers()
+
+				remove()
+				synctest.Wait()
+				if !p.started() {
+					t.Fatal("producer stopped while the stream has another name")
+				}
+
+				Delete("alias")
+				synctest.Wait()
+				if p.started() {
+					t.Fatal("producer lingers without a stream")
+				}
+
+				// A viewer keeps its producer, which then does not linger.
+				streams["camera"] = s
+				s.retired.Store(false)
+				p.mu.Lock()
+				p.state, p.receivers, p.conn = stateStart, []*core.Receiver{video}, &testProducer{}
+				p.mu.Unlock()
+				viewer := core.NewSender(nil, video.Codec).WithParent(video)
+				remove()
+				synctest.Wait()
+				if !p.started() {
+					t.Fatal("producer stopped with a viewer")
+				}
+				viewer.Close()
+				s.stopProducers()
+				if p.started() {
+					t.Fatal("producer of a removed stream lingers")
+				}
+			})
+		})
+	}
+}

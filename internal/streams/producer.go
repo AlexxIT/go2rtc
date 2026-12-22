@@ -406,6 +406,7 @@ func (p *Producer) stopUnused() {
 }
 
 // stopUnusedLocked calls recheck when the linger time of the producer ends.
+// Without recheck the producer does not linger.
 // Caller holds p.mu.
 func (p *Producer) stopUnusedLocked(recheck func()) {
 	// Clean up disconnected microphones even if the stream still has viewers.
@@ -444,7 +445,7 @@ func (p *Producer) usedLocked() bool {
 // lingerLocked reports whether an unused producer keeps its connection for
 // now. Only a running producer lingers. Caller holds p.mu.
 func (p *Producer) lingerLocked(recheck func()) bool {
-	if p.state != stateStart {
+	if p.state != stateStart || recheck == nil {
 		return false
 	}
 
