@@ -101,7 +101,7 @@ func kinesisClient(
 
 			req.Action = "ICE_CANDIDATE"
 			req.Payload, _ = json.Marshal(msg.ToJSON())
-			if err = conn.WriteJSON(&req); err != nil {
+			if err := conn.WriteJSON(&req); err != nil {
 				connState.Done(err)
 				return
 			}
