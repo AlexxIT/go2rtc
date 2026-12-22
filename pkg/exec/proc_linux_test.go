@@ -150,3 +150,29 @@ func TestLinuxExitWithoutGroupCleanup(t *testing.T) {
 		t.Fatalf("descendant %d was stopped: %s (%v)", pid, stat, err)
 	}
 }
+
+func TestLinuxFastExitWithoutDescendants(t *testing.T) {
+	t.Parallel()
+
+	p, err := Start([]string{"sh", "-c", "trap 'exit 0' INT; echo ready; read _"}, Options{
+		Stdin: true, Stdout: true, KillSignal: syscall.SIGINT, KillTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	_ = p.stdout.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err = bufio.NewReader(p).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	_ = p.Close()
+	if err := wait(t, p); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("waited %v despite no surviving descendants", elapsed)
+	}
+}
