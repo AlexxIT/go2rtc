@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,6 +54,17 @@ type fakeCamera struct {
 
 	sdp         string
 	rejectSetup int // session index that fails on SETUP, -1 for none
+
+	// dahua models a Dahua doorbell. The first backchannel DESCRIBE holds the
+	// speaker, and other sessions get 404 until it is released. A session
+	// releases it slowly, only after it answers TEARDOWN.
+	dahua bool
+	// closeOnTeardown closes the connection on TEARDOWN without an answer.
+	closeOnTeardown bool
+	// ignoreTeardown does not answer TEARDOWN and keeps the connection open.
+	ignoreTeardown bool
+
+	holder int // session that holds the speaker, for dahua
 }
 
 func newFakeCamera(t *testing.T, rejectSetup int) *fakeCamera {
@@ -60,12 +72,19 @@ func newFakeCamera(t *testing.T, rejectSetup int) *fakeCamera {
 }
 
 func newFakeCameraWithSDP(t *testing.T, rejectSetup int, sdp string) *fakeCamera {
+	return startFakeCamera(t, &fakeCamera{rejectSetup: rejectSetup, sdp: sdp})
+}
+
+func startFakeCamera(t *testing.T, cam *fakeCamera) *fakeCamera {
 	ln, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cam := &fakeCamera{ln: ln, played: make(chan int, 10), rtp: make(chan fakeRTP, 10), rejectSetup: rejectSetup, sdp: sdp}
+	cam.ln = ln
+	cam.played = make(chan int, 10)
+	cam.rtp = make(chan fakeRTP, 10)
+	cam.holder = -1
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -88,8 +107,28 @@ func (cam *fakeCamera) methods(i int) []string {
 	return append([]string{}, cam.sessions[i]...)
 }
 
+// hold gives the speaker to a session, unless another session holds it.
+func (cam *fakeCamera) hold(i int) bool {
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	if cam.holder >= 0 && cam.holder != i {
+		return false
+	}
+	cam.holder = i
+	return true
+}
+
+func (cam *fakeCamera) release(i int) {
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	if cam.holder == i {
+		cam.holder = -1
+	}
+}
+
 func (cam *fakeCamera) handle(conn net.Conn, i int) {
 	defer conn.Close()
+	defer cam.release(i)
 	r := bufio.NewReader(conn)
 
 	for {
@@ -120,11 +159,22 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 		cam.sessions[i] = append(cam.sessions[i], req.Method)
 		cam.mu.Unlock()
 
+		if req.Method == MethodTeardown && cam.closeOnTeardown {
+			return
+		}
+		if req.Method == MethodTeardown && cam.ignoreTeardown {
+			continue
+		}
+
 		res := "RTSP/1.0 200 OK\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n"
 		switch {
 		case req.Method == MethodSetup && i == cam.rejectSetup:
 			res = "RTSP/1.0 453 Not Enough Bandwidth\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n\r\n"
 		case req.Method == MethodDescribe:
+			if cam.dahua && strings.Contains(req.Header.Get("Require"), "backchannel") && !cam.hold(i) {
+				res = "RTSP/1.0 404 Not Found\r\nCSeq: " + req.Header.Get("CSeq") + "\r\n\r\n"
+				break
+			}
 			res += "Content-Type: application/sdp\r\nContent-Length: " +
 				strconv.Itoa(len(cam.sdp)) + "\r\n\r\n" + cam.sdp
 		case req.Method == MethodSetup:
@@ -134,6 +184,10 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 					strconv.Itoa(fakeBackchannelChannel) + "-" + strconv.Itoa(fakeBackchannelChannel+1)
 			}
 			res += "Session: " + strconv.Itoa(i+1) + ";timeout=60\r\nTransport: " + transport + "\r\n\r\n"
+		case req.Method == MethodTeardown && cam.dahua:
+			time.Sleep(50 * time.Millisecond) // slow to release the speaker
+			cam.release(i)
+			res += "\r\n"
 		default:
 			res += "\r\n"
 		}
@@ -447,6 +501,288 @@ func TestBackchannelFallback(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+}
+
+// TestBackchannelReconnectWaitsTeardown - the camera allows one backchannel
+// session and is slow to release it, so the reconnect must wait for the answer
+// to TEARDOWN before it asks for the backchannel again.
+func TestBackchannelReconnectWaitsTeardown(t *testing.T) {
+	cam := startFakeCamera(t, &fakeCamera{rejectSetup: -1, sdp: backchannelSDP, dahua: true})
+	defer cam.ln.Close()
+
+	client, backchannel := playingClient(t, cam)
+	defer client.Stop()
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+
+	// session 1 is the refused backchannel session, session 2 is the reconnect
+	if got := waitPlayed(t, cam); got != 2 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(2); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(2) = %v, want %v", got, want)
+	}
+	waitBackchannelRTP(t, cam, mic, 2)
+}
+
+// TestGetTrackReconnectWaitsTeardown - a second consumer asks for a track that
+// the first one did not, while the session plays. The reconnect must wait for
+// the answer to TEARDOWN, because the camera allows one backchannel connection
+// and is slow to release it.
+func TestGetTrackReconnectWaitsTeardown(t *testing.T) {
+	sdp := strings.Replace(backchannelSDP, "a=sendonly\r\n", "", 1) // the audio can be read
+	cam := startFakeCamera(t, &fakeCamera{rejectSetup: -1, sdp: sdp, dahua: true})
+	defer cam.ln.Close()
+
+	client, audio := playingClient(t, cam)
+	defer client.Stop()
+
+	if _, err := client.GetTrack(audio, audio.Codecs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitPlayed(t, cam); got != 1 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 1)
+	}
+	if want, got := []string{MethodDescribe, MethodSetup, MethodSetup, MethodPlay}, cam.methods(1); !slices.Equal(got, want) {
+		t.Fatalf("cam.methods(1) = %v, want %v", got, want)
+	}
+}
+
+// TestBackchannelReconnectNoAnswer - a camera that does not answer TEARDOWN must
+// not hold the reconnect: a closed connection ends the wait at once, and a
+// silent camera ends it after a time limit.
+func TestBackchannelReconnectNoAnswer(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		closeOnTeardown bool
+		ignoreTeardown  bool
+		limit           time.Duration
+	}{
+		{"closed", true, false, 500 * time.Millisecond},
+		{"silent", false, true, 2 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cam := startFakeCamera(t, &fakeCamera{
+				rejectSetup: 1, sdp: backchannelSDP,
+				closeOnTeardown: tt.closeOnTeardown, ignoreTeardown: tt.ignoreTeardown,
+			})
+			defer cam.ln.Close()
+
+			client, backchannel := playingClient(t, cam)
+			defer client.Stop()
+
+			mic := core.NewReceiver(
+				&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+				&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+			)
+			start := time.Now()
+			if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(start); d > tt.limit {
+				t.Fatalf("AddTrack took %v, want at most %v", d, tt.limit)
+			}
+
+			if got := waitPlayed(t, cam); got != 2 {
+				t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
+			}
+			waitBackchannelRTP(t, cam, mic, 2)
+		})
+	}
+}
+
+// TestBackchannelReconnectNoReader - Handle has stopped reading the socket, but
+// the state is still PLAY. Nobody receives the answer to TEARDOWN, so the
+// reconnect must not wait for it, but it still sends TEARDOWN.
+func TestBackchannelReconnectNoReader(t *testing.T) {
+	cam := newFakeCamera(t, 1)
+	defer cam.ln.Close()
+
+	client, backchannel := playingClient(t, cam)
+	defer client.Stop()
+
+	// break the read of Handle, the camera stays healthy
+	deadline := time.Now().Add(2 * time.Second)
+	for stopped := false; !stopped; {
+		if !time.Now().Before(deadline) {
+			t.Fatal("Handle did not stop")
+		}
+
+		client.stateMu.Lock()
+		responses := client.responses
+		client.stateMu.Unlock()
+
+		_ = client.conn.SetReadDeadline(time.Now())
+		select {
+		case _, ok := <-responses: // closed when Handle returns
+			stopped = !ok
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	start := time.Now()
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Fatalf("AddTrack took %v, it waited for an answer that nobody reads", d)
+	}
+
+	deadline = time.Now().Add(time.Second)
+	for !slices.Equal(cam.methods(0), []string{MethodDescribe, MethodSetup, MethodPlay, MethodTeardown}) {
+		if !time.Now().Before(deadline) {
+			t.Fatalf("cam.methods(0) = %v, want TEARDOWN at the end", cam.methods(0))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestWriteRequestSequence - the keepalive and other writers send requests at
+// the same time. Every request needs its own CSeq, because roundTrip matches
+// the response by it.
+func TestWriteRequestSequence(t *testing.T) {
+	cam := newFakeCamera(t, -1)
+	defer cam.ln.Close()
+
+	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Stop()
+
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	client.Listen(func(msg any) {
+		if req, ok := msg.(*tcp.Request); ok {
+			mu.Lock()
+			seen[req.Header["CSeq"][0]] = true
+			mu.Unlock()
+		}
+	})
+
+	const writers, requests = 4, 100
+	var wg sync.WaitGroup
+	for range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range requests {
+				if err := client.WriteRequest(&tcp.Request{Method: MethodOptions, URL: client.URL}); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if len(seen) != writers*requests {
+		t.Fatalf("distinct CSeq = %d, want %d", len(seen), writers*requests)
+	}
+}
+
+// TestBackchannelSendCounter - two microphones share one RTSP session and send
+// at the same time, so they must count the sent bytes without a data race.
+func TestBackchannelSendCounter(t *testing.T) {
+	cam := newFakeCamera(t, 1)
+	defer cam.ln.Close()
+
+	client, backchannel := playingClient(t, cam)
+	defer client.Stop()
+
+	mics := []*core.Receiver{
+		core.NewReceiver(nil, backchannel.Codecs[0]),
+		core.NewReceiver(nil, backchannel.Codecs[0]),
+	}
+	for _, mic := range mics {
+		if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the camera played the reconnected main session
+	if got := waitPlayed(t, cam); got != 2 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 2)
+	}
+
+	var wire atomic.Int64 // bytes of the interleaved frames that reached the camera
+	go func() {
+		for frame := range cam.rtp {
+			if frame.session == 2 && frame.channel == fakeBackchannelChannel {
+				wire.Add(int64(4 + len(frame.data)))
+			}
+		}
+	}()
+
+	var wg sync.WaitGroup
+	for _, mic := range mics {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for seq := range uint16(300) {
+				mic.WriteRTP(&rtp.Packet{
+					Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(seq) * 160},
+					Payload: make([]byte, 160),
+				})
+				time.Sleep(time.Millisecond)
+			}
+		}()
+	}
+	wg.Wait()
+
+	// wait until the camera has received everything, and the counter caught up
+	var last int64
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		time.Sleep(100 * time.Millisecond)
+		got := wire.Load()
+		client.writeMu.Lock()
+		sent := client.Send
+		client.writeMu.Unlock()
+		if got > 0 && got == last && int64(sent) == got {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("Send = %d, the camera received %d", sent, got)
+		}
+		last = got
+	}
+}
+
+// playingClient starts the video of the camera and returns its backchannel media.
+func playingClient(t *testing.T, cam *fakeCamera) (*Conn, *core.Media) {
+	t.Helper()
+
+	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+	client.Backchannel = true
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
+
+	video, backchannel := client.GetMedias()[0], client.GetMedias()[1]
+	if _, err := client.GetTrack(video, video.Codecs[0]); err != nil {
+		t.Fatal(err)
+	}
+
+	go func() { _ = client.Start() }()
+
+	if got := waitPlayed(t, cam); got != 0 {
+		t.Fatalf("waitPlayed(t, cam) = %v, want %v", got, 0)
+	}
+	return client, backchannel
 }
 
 // Reconnect must not restore transports for detached senders, even if the
