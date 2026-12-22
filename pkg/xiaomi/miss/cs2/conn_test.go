@@ -19,6 +19,7 @@ func newTestConn(t *testing.T, isTCP bool) (*Conn, net.Conn) {
 	c := &Conn{
 		Conn:  workerEnd,
 		isTCP: isTCP,
+		done:  make(chan struct{}),
 		channels: [4]*dataChannel{
 			newDataChannel(0, 10), nil, newDataChannel(250, 100), nil,
 		},
