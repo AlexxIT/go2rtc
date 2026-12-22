@@ -321,19 +321,24 @@ func (c *Client) GetCharacter(char *Character) error {
 	if err != nil {
 		return err
 	}
+	if len(chars) != 1 || chars[0].IID != char.IID {
+		return errors.New("hap: missing characteristic in read response")
+	}
+	if status := chars[0].Status; status != nil && status != float64(0) {
+		return fmt.Errorf("hap: characteristic %d read status %v", char.IID, status)
+	}
 	char.Value = chars[0].Value
 	return nil
 }
 
 func (c *Client) PutCharacters(characters ...*Character) error {
 	var v JSONCharacters
-	for i, char := range characters {
+	for _, char := range characters {
 		v.Value = append(v.Value, JSONCharacter{
 			AID:   1,
 			IID:   char.IID,
 			Value: char.Value,
 		})
-		characters[i] = char
 	}
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -341,11 +346,31 @@ func (c *Client) PutCharacters(characters ...*Character) error {
 	}
 
 	res, err := c.Put(PathCharacteristics, MimeJSON, bytes.NewReader(body))
+	if res == nil {
+		return err
+	}
+	defer res.Body.Close()
+	data, readErr := io.ReadAll(res.Body) // Consume the body before the next request.
 	if err != nil {
 		return err
 	}
-
-	_, _ = io.ReadAll(res.Body) // important to "clear" body
+	if readErr != nil {
+		return readErr
+	}
+	if res.StatusCode == http.StatusMultiStatus {
+		var result JSONCharacters
+		if err = json.Unmarshal(data, &result); err != nil {
+			return err
+		}
+		if len(result.Value) != len(characters) {
+			return errors.New("hap: incomplete characteristic write response")
+		}
+		for _, item := range result.Value {
+			if status := item.Status; status != float64(0) {
+				return fmt.Errorf("hap: characteristic %d write status %v", item.IID, status)
+			}
+		}
+	}
 
 	return nil
 }
