@@ -137,6 +137,43 @@ func TestInterleavedPacketSize(t *testing.T) {
 	}
 }
 
+// A source can start with a burst larger than the buffer (ex. DVRIP after its
+// probe). Media sent before PLAY would break the response to SETUP.
+func TestNoMediaBeforePlay(t *testing.T) {
+	conn := &interleavedBufferConn{}
+	c := &Conn{conn: conn, mode: core.ModePassiveConsumer}
+	c.state.Store(StateSetup)
+	handler := c.packetWriter(&core.Codec{Name: core.CodecH264, ClockRate: 90000, PayloadType: 96}, 0, 96)
+
+	packet := &rtp.Packet{Header: rtp.Header{Marker: true}, Payload: make([]byte, 1000)}
+	count := 2 * maxBuf / len(packet.Payload)
+	for range count {
+		handler(packet)
+	}
+	if got := conn.buf.Len(); got != 0 {
+		t.Fatalf("%d bytes were written before PLAY", got)
+	}
+
+	// After PLAY the client gets everything, starting from the first packet.
+	c.playOK.Store(true)
+	handler(packet)
+	if got, want := conn.buf.Len(), (count+1)*(intHdr+rtpHdr+len(packet.Payload)); got != want {
+		t.Fatalf("written %d bytes, want %d", got, want)
+	}
+
+	// A client that never sends PLAY can't use more and more memory.
+	conn.buf.Reset()
+	c.playOK.Store(false)
+	for range maxPlayBuf/len(packet.Payload) + 1 {
+		handler(packet)
+	}
+	c.playOK.Store(true)
+	handler(packet)
+	if got := conn.buf.Len(); got == 0 || got > maxPlayBuf {
+		t.Fatalf("written %d bytes, want 1..%d", got, maxPlayBuf)
+	}
+}
+
 func TestWriteInterleavedDataBounds(t *testing.T) {
 	c := &Conn{Transport: "udp"}
 	for _, data := range [][]byte{
