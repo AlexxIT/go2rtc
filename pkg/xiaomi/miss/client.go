@@ -106,6 +106,11 @@ const (
 )
 
 func login(conn Conn, clientPublic, sign string) error {
+	// The camera may accept the connection but never answer the auth request.
+	// Without a deadline it blocks the stream producer until the app restarts.
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	defer conn.SetDeadline(time.Time{})
+
 	s := fmt.Sprintf(`{"public_key":"%s","sign":"%s","uuid":"","support_encrypt":0}`, clientPublic, sign)
 	if err := conn.WriteCommand(cmdAuthReq, []byte(s)); err != nil {
 		return err
