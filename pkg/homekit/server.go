@@ -35,6 +35,12 @@ type ServerAccessory interface {
 	GetImage(conn net.Conn, width, height int) []byte
 }
 
+// ServerEvents is optional: a server that implements it gets characteristic event subscriptions
+// ("ev": true/false in PUT /characteristics) and can push EVENT messages to the conn.
+type ServerEvents interface {
+	SetEvent(conn net.Conn, aid uint8, iid uint64, on bool)
+}
+
 func ServerHandler(server Server) HandlerFunc {
 	return handleRequest(func(conn net.Conn, req *http.Request) (*http.Response, error) {
 		switch req.URL.Path {
@@ -68,13 +74,23 @@ func ServerHandler(server Server) HandlerFunc {
 						AID   uint8  `json:"aid"`
 						IID   uint64 `json:"iid"`
 						Value any    `json:"value"`
+						Event any    `json:"ev"`
 					} `json:"characteristics"`
 				}
 				if err := json.NewDecoder(req.Body).Decode(&v); err != nil {
 					return nil, err
 				}
 
+				events, _ := server.(ServerEvents)
+
 				for _, char := range v.Value {
+					if char.Event != nil && events != nil {
+						on, _ := char.Event.(bool)
+						events.SetEvent(conn, char.AID, char.IID, on)
+						if char.Value == nil {
+							continue // subscription only
+						}
+					}
 					server.SetCharacteristic(conn, char.AID, char.IID, char.Value)
 				}
 

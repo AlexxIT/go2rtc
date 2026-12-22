@@ -1,6 +1,8 @@
 package camera
 
 import (
+	"encoding/json"
+
 	"github.com/AlexxIT/go2rtc/pkg/hap"
 	"github.com/AlexxIT/go2rtc/pkg/hap/tlv8"
 )
@@ -17,6 +19,69 @@ func NewAccessory(manuf, model, name, serial, firmware string) *hap.Accessory {
 	}
 	acc.InitIID()
 	return acc
+}
+
+// AddSpeaker adds the Speaker service, which makes Apple Home show the Talk button.
+// IIDs are derived from service types, so existing IIDs do not change.
+func AddSpeaker(acc *hap.Accessory) {
+	acc.Services = append(acc.Services, ServiceSpeaker())
+	acc.InitIID()
+}
+
+// NullValue is sent as "value": null. Apple Home rejects the whole accessory if a readable
+// characteristic has no "value" key at all, which is what a nil Value gives (omitempty).
+var NullValue = json.RawMessage("null")
+
+const (
+	TypeMotionDetected          = "22"
+	TypeProgrammableSwitchEvent = "73"
+)
+
+// AddMotionSensor adds a Motion Sensor service; Apple Home shows it with the camera
+// and sends activity notifications with a snapshot.
+func AddMotionSensor(acc *hap.Accessory) {
+	acc.Services = append(acc.Services, &hap.Service{
+		Type: "85", // 'Motion Sensor'
+		Characters: []*hap.Character{
+			{
+				Type:   TypeMotionDetected,
+				Format: hap.FormatBool,
+				Value:  0,
+				Perms:  hap.EVPR,
+			},
+		},
+	})
+	acc.InitIID()
+}
+
+// AddDoorbell adds a Doorbell service; a press is sent as a ProgrammableSwitchEvent event.
+func AddDoorbell(acc *hap.Accessory) {
+	acc.Services = append(acc.Services, &hap.Service{
+		Type: "121", // 'Doorbell'
+		Characters: []*hap.Character{
+			{
+				Type:   TypeProgrammableSwitchEvent,
+				Format: hap.FormatUInt8,
+				Value:  NullValue, // reads return null; the press is only an event
+				Perms:  hap.EVPR,
+			},
+		},
+	})
+	acc.InitIID()
+}
+
+func ServiceSpeaker() *hap.Service {
+	return &hap.Service{
+		Type: "113", // 'Speaker'
+		Characters: []*hap.Character{
+			{
+				Type:   "11A", // 'Mute'
+				Format: hap.FormatBool,
+				Value:  0,
+				Perms:  hap.EVPRPW,
+			},
+		},
+	}
 }
 
 func ServiceMicrophone() *hap.Service {

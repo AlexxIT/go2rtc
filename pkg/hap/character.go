@@ -48,6 +48,11 @@ func (c *Character) RemoveListener(w io.Writer) {
 	}
 }
 
+// Listeners returns how many connections subscribed to events of this characteristic.
+func (c *Character) Listeners() int {
+	return len(c.listeners)
+}
+
 func (c *Character) NotifyListeners(ignore io.Writer) error {
 	if c.listeners == nil {
 		return nil
