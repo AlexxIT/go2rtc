@@ -218,13 +218,18 @@ func TestStopStopsActiveProducers(t *testing.T) {
 		stopped = true
 	}}
 	p := &Producer{conn: conn, state: stateStart, workerID: 1}
+	cons := &testConsumer{}
 	s.producers = []*Producer{p}
+	s.consumers = []core.Consumer{cons}
 	streams["test"] = s
 
 	Stop()
 
 	if !stopped {
 		t.Fatal("producer Stop was not called")
+	}
+	if len(s.consumers) != 0 {
+		t.Fatalf("len(consumers) = %d, want 0", len(s.consumers))
 	}
 	if p.state != stateNone {
 		t.Fatalf("producer state = %d, want %d", p.state, stateNone)

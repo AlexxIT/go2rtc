@@ -131,7 +131,12 @@ func (s *Stream) stopProducers() {
 }
 
 func (s *Stream) Stop() {
-	producers, consumers := s.snapshot()
+	s.mu.Lock()
+	producers := slices.Clone(s.producers)
+	consumers := s.consumers
+	s.consumers = nil
+	s.mu.Unlock()
+
 	for _, cons := range consumers {
 		_ = cons.Stop()
 	}
