@@ -64,7 +64,7 @@ streams:
 
 ## Linger
 
-go2rtc closes a source when its last viewer leaves. With `#linger=15` it keeps the connection for 15 seconds more, so a viewer that comes back in that time gets the stream at once. This is useful for cameras that take a long time to start up. If the connection ends in that time, go2rtc does not reconnect. Deleting or replacing the stream over the API ends the linger at once.
+go2rtc closes a source when its last viewer leaves. With `#linger=15` it keeps the connection for 15 seconds more, so a viewer that comes back in that time gets the stream at once. This is useful for cameras that take a long time to start up. If the connection ends or gets no video in that time, go2rtc closes it and does not reconnect. Deleting or replacing the stream over the API ends the linger at once.
 
 ```yaml
 streams:

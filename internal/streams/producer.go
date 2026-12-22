@@ -442,10 +442,37 @@ func (p *Producer) usedLocked() bool {
 	})
 }
 
+const (
+	// lingerCheck is the interval of the checks during a linger.
+	lingerCheck = time.Second
+
+	// lingerStall is how long a lingering producer may receive nothing.
+	lingerStall = 2 * time.Second
+)
+
+// receivingLocked reports whether video arrives, or any media for a producer
+// without video. Caller holds p.mu.
+func (p *Producer) receivingLocked() bool {
+	var video, active, activeVideo bool
+	for _, track := range p.receivers {
+		ok := track.Active(lingerStall)
+		active = active || ok
+		if track.Codec.Kind() == core.KindVideo {
+			video = true
+			activeVideo = activeVideo || ok
+		}
+	}
+	if video {
+		return activeVideo
+	}
+	return active
+}
+
 // lingerLocked reports whether an unused producer keeps its connection for
-// now. Only a running producer lingers. Caller holds p.mu.
+// now. Only a running producer that receives media lingers: a new viewer of a
+// frozen camera needs a new connection. Caller holds p.mu.
 func (p *Producer) lingerLocked(recheck func()) bool {
-	if p.state != stateStart || recheck == nil {
+	if p.state != stateStart || recheck == nil || !p.receivingLocked() {
 		return false
 	}
 
@@ -456,11 +483,18 @@ func (p *Producer) lingerLocked(recheck func()) bool {
 		}
 		log.Debug().Msgf("[streams] linger %s url=%s", delay, p.source())
 		p.lingerUntil = time.Now().Add(delay)
-		p.lingerTimer = time.AfterFunc(delay, recheck)
-		return true
 	}
 
-	return time.Now().Before(p.lingerUntil)
+	left := time.Until(p.lingerUntil)
+	if left <= 0 {
+		return false
+	}
+
+	if p.lingerTimer != nil {
+		p.lingerTimer.Stop()
+	}
+	p.lingerTimer = time.AfterFunc(min(left, lingerCheck), recheck)
+	return true
 }
 
 // Caller holds p.mu.

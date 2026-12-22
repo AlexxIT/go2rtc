@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/pion/rtp"
 )
@@ -19,6 +20,8 @@ type Receiver struct {
 
 	Bytes   int `json:"bytes,omitempty"`
 	Packets int `json:"packets,omitempty"`
+
+	lastPacket time.Time
 }
 
 func NewReceiver(media *Media, codec *Codec) *Receiver {
@@ -30,6 +33,7 @@ func NewReceiver(media *Media, codec *Codec) *Receiver {
 		r.mu.Lock()
 		r.Bytes += len(packet.Payload)
 		r.Packets++
+		r.lastPacket = time.Now()
 		childs := r.childs
 		r.mu.Unlock()
 
@@ -38,6 +42,13 @@ func NewReceiver(media *Media, codec *Codec) *Receiver {
 		}
 	}
 	return r
+}
+
+// Active reports whether the receiver got a packet in the last d.
+func (r *Receiver) Active(d time.Duration) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.lastPacket.IsZero() && time.Since(r.lastPacket) <= d
 }
 
 // Deprecated: should be removed

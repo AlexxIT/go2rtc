@@ -9,7 +9,8 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
-// lingerTestStream is a running producer with one receiver. It lingers 15 s.
+// lingerTestStream is a running producer with one receiver that just got a
+// packet. It lingers 15 s.
 func lingerTestStream(conn core.Producer) (*Stream, *Producer, *core.Receiver) {
 	video := core.NewReceiver(nil, &core.Codec{Name: core.CodecH264, ClockRate: 90000})
 	p := &Producer{
@@ -19,13 +20,33 @@ func lingerTestStream(conn core.Producer) (*Stream, *Producer, *core.Receiver) {
 		workerID:  1,
 		receivers: []*core.Receiver{video},
 	}
+	video.WriteRTP(&core.Packet{})
 	return &Stream{producers: []*Producer{p}}, p, video
+}
+
+// feed sends a packet every half second until the returned func is called.
+func feed(video *core.Receiver) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(500 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				video.WriteRTP(&core.Packet{})
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() { close(done) }
 }
 
 func TestLinger(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var stops atomic.Int32
 		s, p, video := lingerTestStream(&cleanupTestProducer{onStop: func() { stops.Add(1) }})
+		defer feed(video)()
 		check := func(want state, when string) {
 			t.Helper()
 			synctest.Wait()
@@ -63,7 +84,8 @@ func TestLinger(t *testing.T) {
 // The time can end while a new consumer negotiates its tracks.
 func TestLingerPendingConsumer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, p, _ := lingerTestStream(&testProducer{})
+		s, p, video := lingerTestStream(&testProducer{})
+		defer feed(video)()
 		s.stopProducers()
 		s.pending.Add(1)
 		time.Sleep(20 * time.Second)
@@ -87,7 +109,8 @@ func TestLingerDoesNotReconnect(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		conn := &startTestProducer{duration: 5 * time.Second}
-		s, p, _ := lingerTestStream(conn)
+		s, p, video := lingerTestStream(conn)
+		defer feed(video)()
 		dials := 0
 		HandleFunc("linger", func(string) (core.Producer, error) {
 			dials++
@@ -100,6 +123,44 @@ func TestLingerDoesNotReconnect(t *testing.T) {
 		synctest.Wait()
 		if dials != 0 || p.state != stateNone || p.conn != nil {
 			t.Fatalf("dials = %d, state = %d, want a stopped producer", dials, p.state)
+		}
+	})
+}
+
+// A frozen camera needs a new connection, so a viewer that comes back must not
+// join the old one.
+func TestLingerNeedsVideo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, p, video := lingerTestStream(&testProducer{})
+		stop := feed(video)
+		s.stopProducers()
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		if !p.started() {
+			t.Fatal("producer stopped while video arrives")
+		}
+		stop()
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		if p.started() {
+			t.Fatal("frozen producer lingers")
+		}
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		s, p, video := lingerTestStream(&testProducer{})
+		viewer := core.NewSender(nil, video.Codec).WithParent(video)
+
+		// Audio alone does not count for a camera.
+		audio := core.NewReceiver(nil, &core.Codec{Name: core.CodecPCMU, ClockRate: 8000})
+		p.receivers = append(p.receivers, audio)
+		time.Sleep(3 * time.Second)
+		audio.WriteRTP(&core.Packet{})
+
+		viewer.Close()
+		s.stopProducers()
+		if p.started() {
+			t.Fatal("producer that froze before the viewer left lingers")
 		}
 	})
 }

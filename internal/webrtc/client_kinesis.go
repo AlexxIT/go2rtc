@@ -126,6 +126,7 @@ func kinesisClient(
 	prod.Mode = core.ModeActiveProducer
 	prod.Protocol = "ws"
 	prod.URL = rawURL
+	prod.Keyframes = format == "webrtc/wyze"
 	prod.Listen(func(msg any) {
 		switch msg := msg.(type) {
 		case *pion.ICECandidate:
