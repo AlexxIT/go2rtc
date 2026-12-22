@@ -124,4 +124,5 @@ func main() {
 	}
 
 	shell.WaitForSignal()
+	streams.Stop()
 }

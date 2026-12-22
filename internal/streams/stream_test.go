@@ -209,3 +209,30 @@ func TestStopProducersRechecksPending(t *testing.T) {
 		t.Fatal("unused producer was not stopped after negotiation")
 	}
 }
+
+func TestStopStopsActiveProducers(t *testing.T) {
+	resetTestStreams(t)
+	s := NewStream(nil)
+	var stopped bool
+	conn := &cleanupTestProducer{onStop: func() {
+		stopped = true
+	}}
+	p := &Producer{conn: conn, state: stateStart, workerID: 1}
+	s.producers = []*Producer{p}
+	streams["test"] = s
+
+	Stop()
+
+	if !stopped {
+		t.Fatal("producer Stop was not called")
+	}
+	if p.state != stateNone {
+		t.Fatalf("producer state = %d, want %d", p.state, stateNone)
+	}
+	if p.workerID != 2 {
+		t.Fatalf("producer workerID = %d, want 2", p.workerID)
+	}
+	if p.conn != nil {
+		t.Fatal("producer conn was not cleared")
+	}
+}

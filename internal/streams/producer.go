@@ -421,3 +421,26 @@ func (p *Producer) stopUnusedLocked() {
 	p.receivers = nil
 	p.senders = nil
 }
+
+func (p *Producer) stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	switch p.state {
+	case stateExternal, stateNone:
+		return
+	case stateStart, stateReconnect:
+		p.workerID++
+	}
+
+	log.Debug().Msgf("[streams] stop producer url=%s", p.source())
+
+	if p.conn != nil {
+		_ = p.conn.Stop()
+		p.setConnection(nil)
+	}
+
+	p.state = stateNone
+	p.receivers = nil
+	p.senders = nil
+}

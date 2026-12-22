@@ -130,6 +130,16 @@ func (s *Stream) stopProducers() {
 	}
 }
 
+func (s *Stream) Stop() {
+	producers, consumers := s.snapshot()
+	for _, cons := range consumers {
+		_ = cons.Stop()
+	}
+	for _, prod := range producers {
+		prod.stop()
+	}
+}
+
 func (s *Stream) MarshalJSON() ([]byte, error) {
 	producers, consumers := s.snapshot()
 	var info = struct {

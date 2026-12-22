@@ -191,3 +191,15 @@ func GetAllSources() map[string][]string {
 	}
 	return sources
 }
+
+func Stop() {
+	var wg sync.WaitGroup
+	for _, stream := range snapshot() {
+		wg.Add(1)
+		go func(s *Stream) {
+			defer wg.Done()
+			s.Stop()
+		}(stream)
+	}
+	wg.Wait()
+}
