@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -467,4 +468,258 @@ func TestStopDuringStartFailureBackoff(t *testing.T) {
 			t.Fatal("reconnect continued after stop")
 		}
 	})
+}
+
+type reconnectConn struct {
+	core.Connection
+	startCh chan struct{}
+	stopCh  chan error
+	stopped atomic.Bool
+	started atomic.Bool
+}
+
+func newReconnectConn(codecs ...string) *reconnectConn {
+	medias := make([]*core.Media, 0, len(codecs))
+	for _, name := range codecs {
+		kind := core.KindVideo
+		if name == core.CodecPCMA || name == core.CodecOpus {
+			kind = core.KindAudio
+		}
+		medias = append(medias, &core.Media{
+			Kind:      kind,
+			Direction: core.DirectionRecvonly,
+			Codecs:    []*core.Codec{{Name: name}},
+		})
+	}
+	return &reconnectConn{
+		Connection: core.Connection{Medias: medias},
+		startCh:    make(chan struct{}, 1),
+		stopCh:     make(chan error, 1),
+	}
+}
+
+func (c *reconnectConn) Start() error {
+	c.started.Store(true)
+	select {
+	case c.startCh <- struct{}{}:
+	default:
+	}
+	return <-c.stopCh
+}
+
+func (c *reconnectConn) disconnect(err error) {
+	if c.stopped.CompareAndSwap(false, true) {
+		c.stopCh <- err
+		close(c.stopCh)
+	}
+}
+
+func (c *reconnectConn) Stop() error {
+	c.disconnect(nil)
+	return c.Connection.Stop()
+}
+
+type recordedRetry struct {
+	delay time.Duration
+	fn    func()
+}
+
+func stubReconnectTimers(t *testing.T) <-chan recordedRetry {
+	t.Helper()
+	prev := afterFunc
+	ch := make(chan recordedRetry, 8)
+	afterFunc = func(d time.Duration, f func()) *time.Timer {
+		ch <- recordedRetry{delay: d, fn: f}
+		return &time.Timer{}
+	}
+	t.Cleanup(func() { afterFunc = prev })
+	return ch
+}
+
+func setupStartedProducer(t *testing.T, url string, initial *reconnectConn) (*Producer, *core.Receiver, *core.Receiver) {
+	t.Helper()
+	HandleFunc("testsrc", func(string) (core.Producer, error) {
+		return initial, nil
+	})
+	t.Cleanup(func() { delete(handlers, "testsrc") })
+
+	p := NewProducer(url)
+	if err := p.Dial(); err != nil {
+		t.Fatalf("Dial() error = %v", err)
+	}
+
+	medias := p.GetMedias()
+	if len(medias) != 2 {
+		t.Fatalf("len(medias) = %d, want 2", len(medias))
+	}
+
+	videoRecv, err := p.GetTrack(medias[0], medias[0].Codecs[0])
+	if err != nil {
+		t.Fatalf("GetTrack(video) error = %v", err)
+	}
+	audioRecv, err := p.GetTrack(medias[1], medias[1].Codecs[0])
+	if err != nil {
+		t.Fatalf("GetTrack(audio) error = %v", err)
+	}
+
+	// Attach dummy consumer senders so Replace() / Senders() are exercised.
+	videoSender := core.NewSender(medias[0], medias[0].Codecs[0])
+	videoSender.HandleRTP(videoRecv)
+	audioSender := core.NewSender(medias[1], medias[1].Codecs[0])
+	audioSender.HandleRTP(audioRecv)
+
+	p.start()
+	<-initial.startCh
+	t.Cleanup(func() {
+		videoSender.Close()
+		audioSender.Close()
+		p.stopUnused()
+	})
+
+	return p, videoRecv, audioRecv
+}
+
+func producerSnapshot(p *Producer) (core.Producer, []*core.Receiver) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	recvs := append([]*core.Receiver(nil), p.receivers...)
+	return p.conn, recvs
+}
+
+func TestReconnectDelay(t *testing.T) {
+	for _, tt := range []struct {
+		retry int
+		want  time.Duration
+	}{
+		{0, time.Second},
+		{4, time.Second},
+		{5, 5 * time.Second},
+		{9, 5 * time.Second},
+		{10, 10 * time.Second},
+		{19, 10 * time.Second},
+		{20, time.Minute},
+	} {
+		if got := reconnectDelay(tt.retry); got != tt.want {
+			t.Fatalf("reconnectDelay(%d) = %v, want %v", tt.retry, got, tt.want)
+		}
+	}
+}
+
+func TestProducerReconnectPartialTracksRetriesWithBackoff(t *testing.T) {
+	retries := stubReconnectTimers(t)
+	initial := newReconnectConn(core.CodecH264, core.CodecPCMA)
+	p, videoRecv, audioRecv := setupStartedProducer(t, "testsrc://partial", initial)
+
+	// Reconnected source changed video H264 -> H265 while audio PCMA still matches.
+	partial := newReconnectConn(core.CodecH265, core.CodecPCMA)
+	HandleFunc("testsrc", func(string) (core.Producer, error) {
+		return partial, nil
+	})
+
+	initial.disconnect(errors.New("EOF"))
+	retry := <-retries
+
+	if !partial.stopped.Load() {
+		t.Fatal("incomplete reconnect conn should be stopped")
+	}
+	if partial.started.Load() {
+		t.Fatal("incomplete reconnect conn must not start worker")
+	}
+	if retry.delay != time.Second {
+		t.Fatalf("retry.delay = %v, want %v", retry.delay, time.Second)
+	}
+
+	conn, recvs := producerSnapshot(p)
+	if conn != initial {
+		t.Fatal("expected producer conn to remain initial")
+	}
+	if !slices.Equal(recvs, []*core.Receiver{videoRecv, audioRecv}) {
+		t.Fatalf("receivers = %v, want [%v %v]", recvs, videoRecv, audioRecv)
+	}
+	if len(videoRecv.Senders()) != 1 {
+		t.Fatalf("len(videoRecv.Senders()) = %d, want 1", len(videoRecv.Senders()))
+	}
+	if len(audioRecv.Senders()) != 1 {
+		t.Fatalf("len(audioRecv.Senders()) = %d, want 1", len(audioRecv.Senders()))
+	}
+
+	// Next retry matches all tracks and swaps cleanly.
+	full := newReconnectConn(core.CodecH264, core.CodecPCMA)
+	HandleFunc("testsrc", func(string) (core.Producer, error) {
+		return full, nil
+	})
+
+	retry.fn()
+	<-full.startCh
+
+	conn, recvs = producerSnapshot(p)
+	if conn != full {
+		t.Fatal("expected producer conn to swap to full")
+	}
+	if len(recvs) != 2 {
+		t.Fatalf("len(recvs) = %d, want 2", len(recvs))
+	}
+	if recvs[0] == videoRecv {
+		t.Fatal("expected video receiver to be replaced")
+	}
+	if recvs[1] == audioRecv {
+		t.Fatal("expected audio receiver to be replaced")
+	}
+	if len(recvs[0].Senders()) != 1 {
+		t.Fatalf("len(recvs[0].Senders()) = %d, want 1", len(recvs[0].Senders()))
+	}
+	if len(recvs[1].Senders()) != 1 {
+		t.Fatalf("len(recvs[1].Senders()) = %d, want 1", len(recvs[1].Senders()))
+	}
+	if len(retries) != 0 {
+		t.Fatalf("expected no queued retries, got %d", len(retries))
+	}
+}
+
+func TestProducerReconnectZeroTracksBacksOffInsteadOfResettingRetry(t *testing.T) {
+	retries := stubReconnectTimers(t)
+	initial := newReconnectConn(core.CodecH264, core.CodecPCMA)
+	p, videoRecv, audioRecv := setupStartedProducer(t, "testsrc://zero", initial)
+
+	empty := newReconnectConn()
+	HandleFunc("testsrc", func(string) (core.Producer, error) {
+		return empty, nil
+	})
+
+	initial.disconnect(errors.New("EOF"))
+
+	// Walk 6 failed retries cleanly and verify retry count advances to the 5s tier.
+	var delays []time.Duration
+	for i := 0; i < 6; i++ {
+		r := <-retries
+		delays = append(delays, r.delay)
+		HandleFunc("testsrc", func(string) (core.Producer, error) {
+			return newReconnectConn(), nil
+		})
+		r.fn()
+	}
+	last := <-retries
+	delays = append(delays, last.delay)
+
+	if !empty.stopped.Load() {
+		t.Fatal("empty reconnect conn should be stopped")
+	}
+	if empty.started.Load() {
+		t.Fatal("empty reconnect conn must not start worker")
+	}
+	wantDelays := []time.Duration{
+		time.Second, time.Second, time.Second, time.Second, time.Second,
+		5 * time.Second, 5 * time.Second,
+	}
+	if !slices.Equal(delays, wantDelays) {
+		t.Fatalf("delays = %v, want %v", delays, wantDelays)
+	}
+
+	conn, recvs := producerSnapshot(p)
+	if conn != initial {
+		t.Fatal("expected producer conn to remain initial")
+	}
+	if !slices.Equal(recvs, []*core.Receiver{videoRecv, audioRecv}) {
+		t.Fatalf("receivers = %v, want [%v %v]", recvs, videoRecv, audioRecv)
+	}
 }
