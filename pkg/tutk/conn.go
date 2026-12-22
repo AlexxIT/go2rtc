@@ -40,20 +40,29 @@ func Dial(host, uid, username, password string) (*Conn, error) {
 		return nil, err
 	}
 
-	if c.ver[0] >= 25 {
-		c.session = NewSession25(c, sid)
-	} else {
-		c.session = NewSession16(c, sid)
-	}
+	// Both session types send the same login.
+	c.session = NewSession16(c, sid)
 
 	if err = c.clientStart(username, password); err != nil {
 		_ = c.Close()
 		return nil, err
 	}
 
+	if useSession25(c.ver[0], c.login) {
+		c.session = NewSession25(c, sid)
+	}
+
 	go c.worker()
 
 	return c, nil
+}
+
+// useSession25 picks the session from the login reply. clientStart sends an
+// old login (0x0000) and a new one (0x0020). A camera that answers the new one
+// (0x0021) uses the Session25 commands, also below version 25: TUTK/23 SDK
+// 3.1.10 ignores Session16 commands.
+func useSession25(ver byte, login []byte) bool {
+	return ver >= 25 || len(login) > 29 && login[28] == 0 && login[29] == 0x21
 }
 
 type Conn struct {

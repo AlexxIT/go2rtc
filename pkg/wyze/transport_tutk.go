@@ -150,9 +150,9 @@ func (t *tutkTransport) AVRecvFrameData() (*tutk.Packet, error) {
 		return nil, err
 	}
 
-	// The session layer already reassembled the frame; hdr ends with the
-	// 40-byte Wyze FrameInfo trailer.
-	fi := tutk.ParseFrameInfo(hdr)
+	// The session layer already reassembled the frame; hdr is the Wyze
+	// FrameInfo trailer of 40 or 48 bytes.
+	fi := tutk.ParseFrameInfoSize(hdr, len(hdr))
 	if fi == nil || len(payload) == 0 {
 		return nil, nil // skip uninterpretable frames
 	}

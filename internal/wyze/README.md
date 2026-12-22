@@ -104,7 +104,7 @@ Two-way audio (intercom) is supported automatically. When a consumer sends audio
 | Wyze Cam Pan v3             | HL_PAN3        |              | TUTK     |            |            |       |
 | Wyze Cam Pan v2             | HL_PAN2        |              | TUTK     |            |            |       |
 | Wyze Cam Pan Pro            | HL_PANP        |              | TUTK     |            |            |       |
-| Wyze Cam Pan v1             | WYZECP1_JEF    |              | TUTK     |            |            | `dtls=false`. On TUTK SDK 3.1.10 the camera answers K10000 with a message that is not handled, so no stream yet |
+| Wyze Cam Pan v1             | WYZECP1_JEF    |              | TUTK     |            |            | `dtls=false`. TUTK SDK 3.1.10 uses the Session25 commands. Not confirmed on hardware |
 | Wyze Cam OG                 | GW_GC1         |              | Gwell*   |            |            |       |
 | Wyze Cam OG Telephoto       | GW_GC2         |              | Gwell*   |            |            |       |
 | Wyze Cam OG (2025)          |                |              | Gwell*   |            |            |       |

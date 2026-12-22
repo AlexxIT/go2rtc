@@ -70,18 +70,20 @@ func (s *Session25) SendFrameData(frameInfo, frameData []byte) []byte {
 }
 
 func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
-	if chID != 0 {
-		if len(cmd) < cmdHdrSize {
-			return msgUnknown
-		}
-		return s.handleCh1(cmd)
+	// Only some messages have the full header: counters are 24 bytes, 0a08
+	// is 16.
+	if len(cmd) < 16 {
+		return msgUnknown
 	}
-	if len(cmd) < cmdHdrSize25 {
-		return msgMediaLost
+	if chID != 0 {
+		return s.handleCh1(cmd)
 	}
 
 	switch cmd[0] {
 	case 0x03, 0x05, 0x07:
+		if len(cmd) < cmdHdrSize25 {
+			return msgMediaLost
+		}
 		for i := 0; cmd != nil; i++ {
 			res = s.handleChunk(cmd, i == 0)
 			cmd = s.rb.Pop()
@@ -98,6 +100,10 @@ func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
 		case 0x21:
 			return msgClientStartAck2
 		case 0x70:
+			// RecvIOCtrl expects at least a uint32 control type.
+			if len(cmd) < cmdHdrSize25+4 {
+				return msgUnknown
+			}
 			s.queueIOCtrl(cmd[28:]) // cmd aliases the worker read buffer
 			return msgCommand       // cmd from camera
 		case 0x71:
@@ -192,8 +198,7 @@ func (s *Session25) handleChunk(cmd []byte, checkSeq bool) int {
 	s.seqRecvPkt1 = seq
 	_ = s.SessionWrite(0, s.msgAckCounters())
 
-	// The last 32 bytes are the frame info.
-	n := len(s.waitData) - 32
+	n := len(s.waitData) - frameInfoSize25(cmd2)
 	if n < 0 {
 		return msgMediaLost
 	}
@@ -205,6 +210,20 @@ func (s *Session25) handleChunk(cmd []byte, checkSeq bool) int {
 		return msgError
 	}
 	return msgMediaFrame
+}
+
+// frameInfoSize25 returns the size of the frame info at the end of a frame.
+// The last chunk has this size in place of its chunk seq: 0x20, or 0x28 and
+// 0x30 on Wyze cameras.
+func frameInfoSize25(cmd2 []byte) int {
+	chunks := binary.LittleEndian.Uint16(cmd2[4:])
+	switch size := binary.LittleEndian.Uint16(cmd2[6:]); size {
+	case 0x28, 0x30:
+		if size+1 != chunks { // else it can be a real chunk seq
+			return int(size)
+		}
+	}
+	return 32
 }
 
 func (s *Session25) msgAckCounters() []byte {
@@ -248,6 +267,9 @@ func (s *Session25) handleCh1(cmd []byte) int {
 		_ = s.SessionWrite(1, s.msgAck0007(cmd))
 		return msgUnknown0007
 	case "\x00\x20": // client start2
+		if len(cmd) < cmdHdrSize {
+			return msgUnknown
+		}
 		_ = s.SessionWrite(1, s.msgAck0020(cmd))
 		return msgClientStart2
 	case "\x09\x00":
