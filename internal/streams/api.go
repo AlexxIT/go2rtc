@@ -57,8 +57,9 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// the stream already works, so a config that can't be saved is not a request error
 		if err := app.PatchConfig([]string{"streams", name}, query["src"]); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			log.Warn().Err(err).Msg("[streams] can't save config")
 		}
 
 	case "PATCH":
@@ -101,7 +102,7 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 		Delete(src)
 
 		if err := app.PatchConfig([]string{"streams", src}, nil); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			log.Warn().Err(err).Msg("[streams] can't save config")
 		}
 	}
 }
