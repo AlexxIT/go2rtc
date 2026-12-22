@@ -72,6 +72,25 @@ streams:
 
 Two-way audio (intercom) is supported automatically. When a consumer sends audio to the stream, it will be transmitted to the camera's speaker.
 
+### Pan and Tilt API
+
+For an active Wyze Pan stream, read its native position or send a bounded
+relative movement through the existing authenticated camera session:
+
+```
+GET  /api/wyze/position?src=wyze_cam
+POST /api/wyze/ptz?src=wyze_cam&horizontal=10&vertical=0&speed=1
+```
+
+The movement endpoint accepts horizontal values from -50 to 50, vertical values
+from -30 to 30, and speeds from 1 to 10. A successful response confirms that the
+command was sent; clients can use the position endpoint for closed-loop
+verification. Both endpoints return `409 Conflict` until the stream is active.
+
+These endpoints use the same security boundary as the rest of the go2rtc API.
+Because port 1984 is unauthenticated by default, restrict it to trusted clients
+before enabling remote access.
+
 ## Camera Compatibility
 
 | Name                        | Model          | Firmware     | Protocol | Encryption | Codecs     |
