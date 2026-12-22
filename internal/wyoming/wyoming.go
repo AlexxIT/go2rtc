@@ -79,7 +79,9 @@ func serve(srv *wyoming.Server, mode, address string) {
 	}
 
 	for {
-		conn, err := ln.Accept()
+		conn, err := core.Accept(ln, func(err error) {
+			log.Warn().Err(err).Msg("[wyoming] accept")
+		})
 		if err != nil {
 			return
 		}
