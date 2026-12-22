@@ -4,7 +4,6 @@
 
 | name                                          | year | model                                          | proto             | codecs     | quality             |
 |-----------------------------------------------|------|------------------------------------------------|-------------------|------------|---------------------|
-| Xiaomi Smart Camera PTZ Version               | 2018 | chuangmi.camera.ipc009                         | ?                 |            |                     |
 | Xiaomi Smart Camera PTZ Version               | 2019 | chuangmi.camera.ipc019 / MJSXJ05CM             | cs2+tcp           | hevc, pcma |                     |
 | Mi 360 Home Security Camera 2K                | 2020 | chuangmi.camera.029a02 / MJSXJ09C / BHR4457GL  | сs2               | hevc, pcma |                     |
 | Mi 360 Home Security Camera 2K Pro            | 2020 | chuangmi.camera.021a04 / MJSXJ06CM / BHR4193GL | сs2               | hevc, pcma |                     |
@@ -70,6 +69,7 @@
 | Xiaomi Dafang 1080p (fw 5.5.1_1025)       | 2017 | isa.camera.df3                     | xiaomi/miss   | TUTK/18 SDK 3.0.1.50 | h264, pcma | 1920x1080, 640x360           |
 | Xiaomi Dafang 1080p (fw 5.5.1.194)        | 2017 | isa.camera.df3                     | xiaomi/legacy | TUTK/16              | h264, pcml | 1920x1080                    |
 | Xiaofang Smart Camera                     | 2017 | isa.camera.isc5                    | xiaomi/legacy | TUTK/16              | h264, pcml | 1920x1080                    |
+| Xiaomi Smart Camera PTZ Version           | 2018 | chuangmi.camera.ipc009             | xiaomi/miss   | TUTK/25 SDK 3.3.0.4  | hevc, pcma | 1920x1080                    |
 | IMILAB Home Security Camera Basic         | 2018 | chuangmi.camera.ipc016             | xiaomi/miss   | TUTK/25 SDK 3.3.0.4  | hevc, pcma |                              |
 | Xiaofang Smart Camera                     | 2018 | isa.camera.isc5c1                  | xiaomi/miss   | TUTK/18              | h264, pcma | 1920x1080, 640x360           |
 | Xiaomi Mijia Smart Camera                 | 2018 | mijia.camera.v3                    | xiaomi/miss   | TUTK/25 SDK 3.3.0.5  | h264, pcma | 1920x1080, 640x360           |
