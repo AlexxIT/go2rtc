@@ -22,6 +22,7 @@ import (
 //  2. go2rtc:  webrtc:ws://192.168.1.123:1984/api/ws?src=camera1
 //  3. Wyze:    webrtc:http://192.168.1.123:5000/signaling/camera1?kvs#format=wyze
 //  4. Kinesis: webrtc:wss://...amazonaws.com/?...#format=kinesis#client_id=...#ice_servers=[{...},{...}]
+//  5. Lake:    webrtc:ws://127.0.0.1:5080/internal/wyze/lake/camera1#format=lake
 func streamsHandler(rawURL string) (core.Producer, error) {
 	var query url.Values
 	if i := strings.IndexByte(rawURL, '#'); i > 0 {
@@ -45,6 +46,8 @@ func streamsHandler(rawURL string) (core.Producer, error) {
 				return openIPCClient(rawURL, query)
 			} else if format == "switchbot" {
 				return switchbotClient(rawURL, query)
+			} else if format == "lake" {
+				return lakeClient(rawURL)
 			} else {
 				return go2rtcClient(rawURL)
 			}

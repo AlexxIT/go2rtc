@@ -19,6 +19,11 @@ type Conn struct {
 
 	Mode core.Mode `json:"mode"`
 
+	// Reorder puts received video packets in sequence order before the track
+	// gets them, for a source that sends repairs late. Set it before the
+	// connection starts.
+	Reorder bool
+
 	pc *webrtc.PeerConnection
 
 	offer    string
@@ -102,6 +107,11 @@ func NewConn(pc *webrtc.PeerConnection) *Conn {
 			}()
 		}
 
+		var reorder *reorderBuffer
+		if c.Reorder && remote.Kind() == webrtc.RTPCodecTypeVideo {
+			reorder = &reorderBuffer{}
+		}
+
 		for {
 			b := make([]byte, ReceiveMTU)
 			n, _, err := remote.Read(b)
@@ -114,6 +124,17 @@ func NewConn(pc *webrtc.PeerConnection) *Conn {
 			packet := &rtp.Packet{}
 			if err := packet.Unmarshal(b[:n]); err != nil {
 				return
+			}
+
+			// Before the check for an empty payload: padding packets use
+			// sequence numbers too.
+			if reorder != nil {
+				for _, packet = range reorder.push(packet, time.Now()) {
+					if len(packet.Payload) != 0 {
+						track.WriteRTP(packet)
+					}
+				}
+				continue
 			}
 
 			if len(packet.Payload) == 0 {
