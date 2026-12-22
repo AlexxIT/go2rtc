@@ -24,6 +24,10 @@ type Conn struct {
 	// connection starts.
 	Reorder bool
 
+	// Keyframes asks the remote peer for a keyframe when a consumer joins a
+	// running video track. Set it before the connection starts.
+	Keyframes bool
+
 	pc *webrtc.PeerConnection
 
 	offer    string
@@ -105,6 +109,12 @@ func NewConn(pc *webrtc.PeerConnection) *Conn {
 					}
 				}
 			}()
+		}
+
+		if c.Keyframes && remote.Kind() == webrtc.RTPCodecTypeVideo {
+			track.OnKeyframe(func() {
+				_ = pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(remote.SSRC())}})
+			})
 		}
 
 		var reorder *reorderBuffer

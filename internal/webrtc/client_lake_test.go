@@ -12,6 +12,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
 	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	pion "github.com/pion/webrtc/v4"
 )
@@ -23,6 +24,7 @@ type lakeShim struct {
 	track  *pion.TrackLocalStaticRTP
 	conn   chan *websocket.Conn
 	closed chan struct{} // go2rtc closed the websocket
+	pli    chan struct{} // go2rtc asked for a keyframe
 }
 
 func newLakeShim(t *testing.T) *lakeShim {
@@ -41,7 +43,7 @@ func newLakeShim(t *testing.T) *lakeShim {
 	}
 	t.Cleanup(func() { _ = pc.Close() })
 
-	shim := &lakeShim{track: track, conn: make(chan *websocket.Conn, 1), closed: make(chan struct{})}
+	shim := &lakeShim{track: track, conn: make(chan *websocket.Conn, 1), closed: make(chan struct{}), pli: make(chan struct{}, 1)}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Upgrade(w, r, nil)
 		if err != nil {
@@ -58,10 +60,27 @@ func newLakeShim(t *testing.T) *lakeShim {
 			t.Errorf("remote description: %v", err)
 			return
 		}
-		if _, err = pc.AddTrack(track); err != nil {
+		sender, err := pc.AddTrack(track)
+		if err != nil {
 			t.Errorf("add track: %v", err)
 			return
 		}
+		go func() {
+			for {
+				pkts, _, err := sender.ReadRTCP()
+				if err != nil {
+					return
+				}
+				for _, pkt := range pkts {
+					if _, ok := pkt.(*rtcp.PictureLossIndication); ok {
+						select {
+						case shim.pli <- struct{}{}:
+						default:
+						}
+					}
+				}
+			}
+		}()
 		answer, err := pc.CreateAnswer(nil)
 		if err != nil {
 			t.Errorf("answer: %v", err)
@@ -151,6 +170,10 @@ func TestLakeClientReordersLatePackets(t *testing.T) {
 			t.Fatalf("no packet %d", want)
 		}
 	}
+
+	// A viewer that joins later gets a keyframe.
+	recv.RequestKeyframe()
+	waitClosed(t, shim.pli, "wait for a keyframe request")
 
 	// go2rtc stops the producer: the shim must see it.
 	_ = prod.Stop()

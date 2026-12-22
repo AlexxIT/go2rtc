@@ -81,11 +81,11 @@ streams:
 
 #### Lake
 
-Wyze Lake (Agora) cameras, through the signaling shim of [docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge). The signaling WebSocket stays open as long as the stream. Received video goes through a reorder buffer, because the Agora gateway sends repairs late.
+Wyze Lake (Agora) cameras, through the signaling shim of [docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge). The signaling WebSocket stays open as long as the stream. Received video goes through a reorder buffer, because the Agora gateway sends repairs late. A Lake session takes some seconds to start, so [`#linger=15`](../streams/README.md#linger) is useful here.
 
 ```yaml
 streams:
-  webrtc-lake:      webrtc:ws://127.0.0.1:5080/internal/wyze/lake/camera1#format=lake
+  webrtc-lake:      webrtc:ws://127.0.0.1:5080/internal/wyze/lake/camera1#format=lake#linger=15
 ```
 
 ## WebRTC Server

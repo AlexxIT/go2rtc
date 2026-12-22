@@ -57,6 +57,7 @@ func lakeClient(url string) (_ core.Producer, err error) {
 	prod.Protocol = "ws"
 	prod.URL = url
 	prod.Reorder = true
+	prod.Keyframes = true
 	prod.Listen(func(msg any) {
 		if state, ok := msg.(pion.PeerConnectionState); ok {
 			switch state {
