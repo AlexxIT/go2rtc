@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -205,6 +207,110 @@ func TestServerAnnounce(t *testing.T) {
 			if got := server.Receivers[1].ID; got != byte(2) {
 				t.Fatalf("server.Receivers[1].ID = %v, want %v", got, byte(2))
 			}
+		})
+	}
+}
+
+// A keyframe requested on DESCRIBE is lost: the server drops packets until
+// SETUP. The server requests it after PLAY, only for a configured video track.
+func TestServerKeyframeOnPlay(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup []int // SETUP track IDs, nil - the client closes after DESCRIBE
+		want  int32
+	}{
+		{name: "describe only", want: 0},
+		{name: "audio only", setup: []int{1}, want: 0},
+		{name: "video", setup: []int{0}, want: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				peer, conn := net.Pipe()
+				defer peer.Close()
+				defer conn.Close()
+
+				var requests atomic.Int32
+				server := NewServer(conn)
+				server.mode = core.ModePassiveConsumer
+				server.Listen(func(msg any) {
+					if msg != MethodDescribe {
+						return
+					}
+					// add tracks of a running source, as streams.AddConsumer does
+					codecs := []*core.Codec{
+						{Name: core.CodecH264, ClockRate: 90000, PayloadType: 96},
+						{Name: core.CodecPCMA, ClockRate: 8000, PayloadType: 8},
+					}
+					for _, codec := range codecs {
+						media := &core.Media{Kind: core.GetKind(codec.Name), Direction: core.DirectionSendonly, Codecs: []*core.Codec{codec}}
+						track := core.NewReceiver(media, codec)
+						track.OnKeyframe(func() {
+							if !server.playOK.Load() {
+								t.Error("keyframe requested before PLAY")
+							}
+							requests.Add(1)
+						})
+						if err := server.AddTrack(media, codec, track); err != nil {
+							t.Error(err)
+						}
+						if media.Kind == core.KindVideo {
+							server.DeferKeyframe(media, track)
+						}
+					}
+				})
+				defer func() {
+					for _, sender := range server.Senders {
+						sender.Close()
+					}
+				}()
+
+				done := make(chan error, 1)
+				go func() { done <- server.Accept() }()
+
+				reader := bufio.NewReader(peer)
+				request := func(format string, args ...any) *tcp.Response {
+					t.Helper()
+					if _, err := fmt.Fprintf(peer, format, args...); err != nil {
+						t.Fatal(err)
+					}
+					response, err := tcp.ReadResponse(reader)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := response.StatusCode; got != 200 {
+						t.Fatalf("response.StatusCode = %v, want %v", got, 200)
+					}
+					return response
+				}
+
+				request("DESCRIBE rtsp://camera.test/stream RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+				var session string
+				for i, id := range test.setup {
+					response := request("SETUP rtsp://camera.test/stream/trackID=%d RTSP/1.0\r\nCSeq: %d\r\nTransport: RTP/AVP/TCP;unicast;interleaved=%d-%d\r\nSession: %s\r\n\r\n", id, i+2, 2*id, 2*id+1, session)
+					session, _, _ = strings.Cut(response.Header.Get("Session"), ";")
+				}
+
+				synctest.Wait()
+				if got := requests.Load(); got != 0 {
+					t.Fatalf("keyframe requests before PLAY = %d, want 0", got)
+				}
+
+				if test.setup != nil {
+					request("PLAY rtsp://camera.test/stream RTSP/1.0\r\nCSeq: 9\r\nSession: %s\r\n\r\n", session)
+					if err := <-done; err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					_ = peer.Close()
+					<-done
+				}
+
+				synctest.Wait()
+				if got := requests.Load(); got != test.want {
+					t.Fatalf("keyframe requests = %d, want %d", got, test.want)
+				}
+			})
 		})
 	}
 }
