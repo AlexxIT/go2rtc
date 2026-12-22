@@ -28,7 +28,7 @@ func AddSecret(value string) {
 var secrets []string
 var secretsMu sync.Mutex
 var secretsReplacer *strings.Replacer
-var userinfoRegexp *regexp.Regexp
+var userinfoRegexp, userinfoLastAtRegexp *regexp.Regexp
 
 func getReplacer() *strings.Replacer {
 	secretsMu.Lock()
@@ -49,6 +49,8 @@ func getReplacer() *strings.Replacer {
 
 	if userinfoRegexp == nil {
 		userinfoRegexp = regexp.MustCompile(`://[` + userinfo + `]+@`)
+		// url.Parse splits userinfo at the last @, so a password may contain @
+		userinfoLastAtRegexp = regexp.MustCompile(`://[` + userinfo + `@]+@`)
 	}
 
 	return secretsReplacer
@@ -65,7 +67,9 @@ const (
 func SecretString(s string) string {
 	re := getReplacer()
 	s = userinfoRegexp.ReplaceAllString(s, `://***@`)
-	return re.Replace(s)
+	s = re.Replace(s)
+	// after the secrets, so the wider match can't cut a registered secret in half
+	return userinfoLastAtRegexp.ReplaceAllString(s, `://***@`)
 }
 
 func SecretWrite(w io.Writer, s string) (n int, err error) {
