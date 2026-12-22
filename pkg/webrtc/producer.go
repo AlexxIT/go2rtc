@@ -98,3 +98,19 @@ func (c *Conn) Start() error {
 	c.closed.Wait()
 	return nil
 }
+
+// Stop overrides core.Connection.Stop, because OnTrack can still be adding
+// receivers in GetTrack while the connection is stopping.
+func (c *Conn) Stop() error {
+	c.receiverMu.Lock()
+	receivers := append([]*core.Receiver(nil), c.Receivers...)
+	c.receiverMu.Unlock()
+
+	for _, receiver := range receivers {
+		receiver.Close()
+	}
+	for _, sender := range c.Senders {
+		sender.Close()
+	}
+	return c.pc.Close()
+}
