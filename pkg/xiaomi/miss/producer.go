@@ -2,7 +2,9 @@ package miss
 
 import (
 	"fmt"
+	"math"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -15,6 +17,10 @@ import (
 type Producer struct {
 	core.Connection
 	client *Client
+
+	// StartMedia arguments, sent again to ask the camera for a keyframe
+	channel, quality, audio string
+	keyframeNext            atomic.Int64
 }
 
 func Dial(rawURL string) (core.Producer, error) {
@@ -48,8 +54,49 @@ func Dial(rawURL string) (core.Producer, error) {
 			Medias:     medias,
 			Transport:  client,
 		},
-		client: client,
+		client:  client,
+		channel: query.Get("channel"),
+		quality: query.Get("subtype"),
+		audio:   query.Get("audio"),
 	}, nil
+}
+
+// GetTrack adds a keyframe handler to the video track. Streams calls it when a new
+// consumer joins a running stream, and WebRTC on a PLI/FIR, so the viewer does not
+// wait for the camera's next scheduled keyframe (up to a full GOP).
+func (p *Producer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, error) {
+	track, err := p.Connection.GetTrack(media, codec)
+	if err == nil && media.Kind == core.KindVideo && p.keyframeSupported() {
+		track.OnKeyframe(p.RequestKeyframe)
+	}
+	return track, err
+}
+
+// keyframeSupported is false for untested start paths: hub cameras and Dafang/Xiaofang
+// (their start sends a quality command too).
+func (p *Producer) keyframeSupported() bool {
+	if p.client.subdid != "" {
+		return false
+	}
+	switch p.client.model {
+	case ModelDafang, ModelXiaofang:
+		return false
+	}
+	return true
+}
+
+const keyframeInterval = time.Second
+
+// RequestKeyframe sends the video start command again. Tested camera (chuangmi.camera.077ac1)
+// answers with a keyframe in 50-400 ms. At most one request per keyframeInterval, like the RTSP source.
+func (p *Producer) RequestKeyframe() {
+	now := time.Now().UnixNano()
+	next := p.keyframeNext.Load()
+	if now < next || !p.keyframeNext.CompareAndSwap(next, math.MaxInt64) {
+		return
+	}
+	_ = p.client.StartMedia(p.channel, p.quality, p.audio)
+	p.keyframeNext.Store(time.Now().Add(keyframeInterval).UnixNano())
 }
 
 func probe(client *Client, audio bool) ([]*core.Media, error) {
