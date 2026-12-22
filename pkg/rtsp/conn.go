@@ -3,6 +3,7 @@ package rtsp
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -31,7 +32,8 @@ type Conn struct {
 	PacketSize  uint16
 	SessionName string
 	Timeout     time.Duration
-	Transport   string // custom transport support, ex. RTSP over WebSocket
+	TLSConfig   *tls.Config // optional certificate policy for direct RTSPS
+	Transport   string      // custom transport support, ex. RTSP over WebSocket
 
 	URL *url.URL
 
