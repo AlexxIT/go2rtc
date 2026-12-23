@@ -7,6 +7,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/wyoming"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/rs/zerolog"
 )
 
@@ -76,10 +77,13 @@ func serve(srv *wyoming.Server, mode, address string) {
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
 		log.Warn().Err(err).Msgf("[wyoming] listen")
+		return
 	}
 
 	for {
-		conn, err := ln.Accept()
+		conn, err := xnet.Accept(ln, func(err error) {
+			log.Error().Err(err).Msg("[wyoming] accept")
+		})
 		if err != nil {
 			return
 		}

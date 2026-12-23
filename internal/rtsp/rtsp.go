@@ -13,6 +13,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/rtsp"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/rs/zerolog"
 )
 
@@ -67,7 +68,9 @@ func Init() {
 
 	go func() {
 		for {
-			conn, err := ln.Accept()
+			conn, err := xnet.Accept(ln, func(err error) {
+				log.Error().Err(err).Msg("[rtsp] accept")
+			})
 			if err != nil {
 				return
 			}
