@@ -7,6 +7,20 @@ import (
 )
 
 func (c *Conn) CreateOffer(medias []*core.Media) (string, error) {
+	return c.createOffer(medias, nil)
+}
+
+// CreateTrickleOffer works like CreateOffer, but the offer also advertises
+// trickle ICE support (a=ice-options:trickle, RFC 8838). Use it only when the
+// caller sends its own candidates separately and accepts remote candidates
+// after the offer.
+func (c *Conn) CreateTrickleOffer(medias []*core.Media) (string, error) {
+	return c.createOffer(medias, &webrtc.OfferOptions{
+		OfferAnswerOptions: webrtc.OfferAnswerOptions{ICETricklingSupported: true},
+	})
+}
+
+func (c *Conn) createOffer(medias []*core.Media, options *webrtc.OfferOptions) (string, error) {
 	// 1. Create transeivers with proper kind and direction
 	for _, media := range medias {
 		var err error
@@ -35,7 +49,7 @@ func (c *Conn) CreateOffer(medias []*core.Media) (string, error) {
 	}
 
 	// 2. Create local offer
-	desc, err := c.pc.CreateOffer(nil)
+	desc, err := c.pc.CreateOffer(options)
 	if err != nil {
 		return "", err
 	}

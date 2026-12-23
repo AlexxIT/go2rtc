@@ -127,9 +127,10 @@ func kinesisClient(
 			{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
 		}
 
-		// 4. Create offer
+		// 4. Create offer. Candidates are sent separately, so advertise
+		// trickle ICE and let the remote answer before it has gathered its own
 		var offer string
-		if offer, err = prod.CreateOffer(medias); err != nil {
+		if offer, err = prod.CreateTrickleOffer(medias); err != nil {
 			return nil, err
 		}
 
