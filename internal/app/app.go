@@ -3,10 +3,12 @@ package app
 import (
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
 	"runtime/debug"
+	"sync"
 )
 
 var (
@@ -15,8 +17,24 @@ var (
 	UserAgent  string
 	ConfigPath string
 	Output     string
-	Info       = make(map[string]any)
+	info       = make(map[string]any)
+	infoMu     sync.Mutex
 )
+
+// SetInfo adds a value to the /api response. The API server can already accept
+// requests while other modules are starting.
+func SetInfo(key string, value any) {
+	infoMu.Lock()
+	info[key] = value
+	infoMu.Unlock()
+}
+
+// GetInfo returns a copy, so the caller can change it.
+func GetInfo() map[string]any {
+	infoMu.Lock()
+	defer infoMu.Unlock()
+	return maps.Clone(info)
+}
 
 const usage = `Usage of go2rtc:
 
@@ -72,8 +90,8 @@ func Init() {
 
 	UserAgent = "go2rtc/" + Version
 
-	Info["version"] = Version
-	Info["revision"] = revision
+	SetInfo("version", Version)
+	SetInfo("revision", revision)
 
 	if Output != "" {
 		// Disable the default listeners, but keep the source modules available.

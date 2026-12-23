@@ -1,10 +1,60 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+
+	"github.com/AlexxIT/go2rtc/internal/app"
 )
+
+func TestAPIHandlerParallel(t *testing.T) {
+	app.SetInfo("version", "test")
+
+	var wg sync.WaitGroup
+
+	// Modules can add info while the API already serves requests
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 1000 {
+			app.SetInfo("test", i)
+		}
+	}()
+
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
+			host := fmt.Sprintf("host%d", i)
+			for range 1000 {
+				r := httptest.NewRequest("GET", "/api", nil)
+				r.Host = host
+				w := httptest.NewRecorder()
+				apiHandler(w, r)
+
+				var info map[string]any
+				if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil {
+					t.Error(err)
+					return
+				}
+				if info["host"] != host || info["version"] != "test" {
+					t.Errorf("info = %v, want host %q and version test", info, host)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if _, ok := app.GetInfo()["host"]; ok {
+		t.Error("shared info was changed by a request")
+	}
+}
 
 func TestMiddlewareAuth(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
