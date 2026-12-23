@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 
 	"github.com/pion/rtp"
 )
@@ -19,6 +20,8 @@ type Receiver struct {
 
 	Bytes   int `json:"bytes,omitempty"`
 	Packets int `json:"packets,omitempty"`
+
+	gop *gopCache // nil if GOPCache is off or the codec is not supported
 }
 
 func NewReceiver(media *Media, codec *Codec) *Receiver {
@@ -26,10 +29,18 @@ func NewReceiver(media *Media, codec *Codec) *Receiver {
 		Node:  Node{id: NewID(), Codec: codec},
 		Media: media,
 	}
+	if GOPCache {
+		r.gop = newGOPCache(codec)
+	}
 	r.Input = func(packet *Packet) {
 		r.mu.Lock()
 		r.Bytes += len(packet.Payload)
 		r.Packets++
+		// Update the cache and read the children under one lock, so a sender
+		// attached with ReplayGOP gets each packet exactly once.
+		if r.gop != nil {
+			r.gop.add(packet)
+		}
 		childs := r.childs
 		r.mu.Unlock()
 
@@ -75,8 +86,15 @@ type Sender struct {
 	Packets int `json:"packets,omitempty"`
 	Drops   int `json:"drops,omitempty"`
 
-	buf  chan *Packet
-	done chan struct{}
+	// ReplayGOP asks for the parent's cached GOP (see GOPCache) before live
+	// packets. Set it before WithParent. Use it only in consumers that wait
+	// for a keyframe: replayed packets are older than live ones.
+	ReplayGOP bool `json:"-"`
+
+	buf       chan *Packet
+	done      chan struct{}
+	replay    []*Packet
+	replaying atomic.Bool
 }
 
 func NewSender(media *Media, codec *Codec) *Sender {
@@ -130,8 +148,36 @@ func (s *Sender) Bind(parent *Receiver) {
 }
 
 func (s *Sender) WithParent(parent *Receiver) *Sender {
-	s.Node.WithParent(&parent.Node)
+	if !s.ReplayGOP {
+		s.Node.WithParent(&parent.Node)
+		return s
+	}
+
+	// Take the snapshot and join the children under one lock: every packet is
+	// either in the snapshot or delivered live, never both and never neither.
+	parent.mu.Lock()
+	var replay []*Packet
+	if parent.gop != nil {
+		replay = parent.gop.snapshot()
+	}
+	parent.childs = append(parent.childs, &s.Node)
+	parent.mu.Unlock()
+
+	s.mu.Lock()
+	s.parent = &parent.Node
+	s.replay = replay
+	for _, packet := range replay {
+		s.Bytes += len(packet.Payload)
+		s.Packets++
+	}
+	s.mu.Unlock()
 	return s
+}
+
+// Replaying reports whether the sender is passing cached packets to Output.
+// Output calls are serial, so this is exact when called from Output.
+func (s *Sender) Replaying() bool {
+	return s.replaying.Load()
 }
 
 func (s *Sender) Start() {
@@ -143,8 +189,19 @@ func (s *Sender) Start() {
 	}
 	s.done = make(chan struct{})
 
+	replay := s.replay
+	s.replay = nil
+
 	// pass buf directly so that it's impossible for buf to be nil
 	go func(buf chan *Packet) {
+		// The replay comes first: live packets wait in buf meanwhile.
+		if len(replay) > 0 {
+			s.replaying.Store(true)
+			for _, packet := range replay {
+				s.Output(packet)
+			}
+			s.replaying.Store(false)
+		}
 		for packet := range buf {
 			s.Output(packet)
 		}
