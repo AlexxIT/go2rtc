@@ -69,7 +69,7 @@ const (
 
 	// Night mode auto-switch threshold (dusk vs dark)
 	KCmdGetAutoSwitchNightType = 10624
-	KCmdSetAutoSwitchNightType = 10626 // [type:1] 1=Dusk 2=Dark
+	KCmdSetAutoSwitchNightType = 10626 // [type:1] 1=dusk 2=dark
 
 	// Alarm / siren — fires siren + flashing LED together
 	KCmdSetAlarmFlashing = 10630 // [v:1, v:1] value duplicated
@@ -175,8 +175,8 @@ type IRGroups struct {
 	Near bool `json:"near"`
 }
 
-// irGroupsTimeout is short: a camera with one IR group does not answer.
-const irGroupsTimeout = 3 * time.Second
+// optionalTimeout is short: a camera without the setting does not answer.
+const optionalTimeout = 3 * time.Second
 
 // GetIRGroups reads the far and near IR LEDs with K10620.
 func (c *Client) GetIRGroups() (*IRGroups, error) {
@@ -199,7 +199,7 @@ func (c *Client) SetIRGroups(far, near bool) error {
 func (c *Client) irGroups(cmdID uint16, payload []byte) (*IRGroups, error) {
 	c.irMu.Lock()
 	defer c.irMu.Unlock()
-	data, err := c.SendControlWait(cmdID, cmdID+1, payload, irGroupsTimeout)
+	data, err := c.SendControlWait(cmdID, cmdID+1, payload, optionalTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +225,52 @@ func parseIRGroups(hl []byte) (*IRGroups, error) {
 		return nil, fmt.Errorf("%w: camera has no far and near IR LEDs", ErrNotSupported)
 	}
 	return &IRGroups{Far: far, Near: near}, nil
+}
+
+// When the auto mode of night vision switches on.
+const (
+	NightTriggerDusk byte = 1
+	NightTriggerDark byte = 2
+)
+
+// GetNightTrigger reads when automatic night vision switches on (K10624):
+// NightTriggerDusk or NightTriggerDark.
+func (c *Client) GetNightTrigger() (byte, error) {
+	c.nightMu.Lock()
+	defer c.nightMu.Unlock()
+	data, err := c.SendControlWait(KCmdGetAutoSwitchNightType, KCmdGetAutoSwitchNightType+1, nil, optionalTimeout)
+	if err != nil {
+		return 0, err
+	}
+	return parseNightTrigger(c.extractHL(data))
+}
+
+// SetNightTrigger selects when automatic night vision switches on (K10626).
+func (c *Client) SetNightTrigger(v byte) error {
+	if v != NightTriggerDusk && v != NightTriggerDark {
+		return fmt.Errorf("wyze: night trigger %d outside [1,2]", v)
+	}
+	c.nightMu.Lock()
+	defer c.nightMu.Unlock()
+	hl, err := c.SendControlWait(KCmdSetAutoSwitchNightType, KCmdSetAutoSwitchNightType+1, []byte{v}, optionalTimeout)
+	if err != nil {
+		return err
+	}
+	if _, payload, ok := tutk.ParseHL(c.extractHL(hl)); !ok || len(payload) < 1 || payload[0] != 1 {
+		return fmt.Errorf("wyze: night trigger not set, reply %x", payload)
+	}
+	return nil
+}
+
+func parseNightTrigger(hl []byte) (byte, error) {
+	_, payload, ok := tutk.ParseHL(hl)
+	if !ok || len(payload) < 1 {
+		return 0, fmt.Errorf("wyze: short night trigger response (%d bytes)", len(payload))
+	}
+	if v := payload[0]; v == NightTriggerDusk || v == NightTriggerDark {
+		return v, nil
+	}
+	return 0, fmt.Errorf("%w: night trigger is %d", ErrNotSupported, payload[0])
 }
 
 // SetSpotlight toggles the spotlight. On=1, Off=2 on the wire. A camera with
@@ -580,6 +626,8 @@ func (p *Producer) SetNightVision(mode byte) error       { return p.client.SetNi
 func (p *Producer) SetIRLED(mode byte) error             { return p.client.SetIRLED(mode) }
 func (p *Producer) GetIRGroups() (*IRGroups, error)      { return p.client.GetIRGroups() }
 func (p *Producer) SetIRGroups(far, near bool) error     { return p.client.SetIRGroups(far, near) }
+func (p *Producer) GetNightTrigger() (byte, error)       { return p.client.GetNightTrigger() }
+func (p *Producer) SetNightTrigger(v byte) error         { return p.client.SetNightTrigger(v) }
 func (p *Producer) SetSpotlight(on bool) error           { return p.client.SetSpotlight(on) }
 func (p *Producer) SetSiren(on bool) error               { return p.client.SetSiren(on) }
 func (p *Producer) SetHorizontalFlip(on bool) error      { return p.client.SetHorizontalFlip(on) }

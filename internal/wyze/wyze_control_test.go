@@ -36,6 +36,7 @@ type fakeProducer struct {
 	fps       int
 	paramIDs  []byte
 	ir        *wyze.IRGroups
+	night     byte
 	ctrlErr   error
 }
 
@@ -43,6 +44,8 @@ func (f *fakeProducer) SetSpotlight(on bool) error              { f.spotlight = 
 func (f *fakeProducer) SetIRLED(byte) error                     { return nil }
 func (f *fakeProducer) GetIRGroups() (*wyze.IRGroups, error)    { return f.ir, f.ctrlErr }
 func (f *fakeProducer) SetNightVision(byte) error               { return nil }
+func (f *fakeProducer) GetNightTrigger() (byte, error)          { return f.night, f.ctrlErr }
+func (f *fakeProducer) SetNightTrigger(v byte) error            { f.night = v; return f.ctrlErr }
 func (f *fakeProducer) SetSiren(bool) error                     { return nil }
 func (f *fakeProducer) SetHorizontalFlip(bool) error            { return nil }
 func (f *fakeProducer) SetVerticalFlip(bool) error              { return nil }
@@ -119,6 +122,35 @@ func TestHandleIRGroups(t *testing.T) {
 	}
 	if w := do("POST", `{"far":true}`); w.Code != http.StatusBadRequest || !fake.ir.Near {
 		t.Fatalf("POST without near = %d, groups %+v", w.Code, fake.ir)
+	}
+	if w := do("DELETE", ""); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE = %d", w.Code)
+	}
+	fake.ctrlErr = wyze.ErrNotSupported
+	if w := do("GET", ""); w.Code != http.StatusNotImplemented {
+		t.Fatalf("not supported = %d, want 501", w.Code)
+	}
+}
+
+func TestHandleNightTrigger(t *testing.T) {
+	fake := &fakeProducer{}
+	seedStream(t, "nightcam", fake)
+	do := func(method, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handleNightTrigger(w, httptest.NewRequest(method, "/api/wyze/night_trigger?src=nightcam", strings.NewReader(body)))
+		return w
+	}
+	for name, want := range map[string]byte{"dusk": 1, "dark": 2} {
+		body := `{"trigger":"` + name + `"}`
+		if w := do("POST", body); w.Code != http.StatusOK || fake.night != want {
+			t.Fatalf("POST %s = %d, sent %d, want %d", name, w.Code, fake.night, want)
+		}
+		if w := do("GET", ""); strings.TrimSpace(w.Body.String()) != body {
+			t.Fatalf("GET = %d %s, want %s", w.Code, w.Body, body)
+		}
+	}
+	if w := do("POST", `{"trigger":"noon"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("POST noon = %d", w.Code)
 	}
 	if w := do("DELETE", ""); w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("DELETE = %d", w.Code)

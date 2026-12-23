@@ -392,6 +392,33 @@ func TestSetIRGroups(t *testing.T) {
 	}
 }
 
+func TestNightTrigger(t *testing.T) {
+	for _, v := range []byte{NightTriggerDusk, NightTriggerDark} {
+		if got, err := parseNightTrigger(tutk.HL(KCmdGetAutoSwitchNightType+1, []byte{v})); err != nil || got != v {
+			t.Errorf("parse %d = %d, %v", v, got, err)
+		}
+	}
+	if _, err := parseNightTrigger(tutk.HL(KCmdGetAutoSwitchNightType+1, []byte{0})); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("value 0: err = %v, want ErrNotSupported", err)
+	}
+	if _, err := parseNightTrigger(tutk.HL(KCmdGetAutoSwitchNightType+1, nil)); err == nil || errors.Is(err, ErrNotSupported) {
+		t.Errorf("empty payload: err = %v, want a plain error", err)
+	}
+
+	rc := &recordingConn{}
+	c := &Client{conn: rc}
+	if err := c.SetNightTrigger(NightTriggerDark); err == nil {
+		t.Error("no reply: err = nil, want error")
+	}
+	if want := tutk.HL(KCmdSetAutoSwitchNightType, []byte{2}); !bytes.Equal(rc.lastWrite, want) {
+		t.Errorf("sent %x, want %x", rc.lastWrite, want)
+	}
+	rc.lastWrite = nil
+	if err := c.SetNightTrigger(3); err == nil || rc.lastWrite != nil {
+		t.Errorf("value 3: err = %v, sent %x", err, rc.lastWrite)
+	}
+}
+
 func TestParseCruisePoints(t *testing.T) {
 	hl := tutk.HL(KCmdGetCruisePoints+1, []byte{2, 10, 90, 0, 10, 20, 0x0e, 0x01, 30}) // (10,90,10) (20,270,30)
 	got, err := parseCruisePoints(hl)

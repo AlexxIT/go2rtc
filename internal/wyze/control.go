@@ -31,6 +31,8 @@ type controller interface {
 	SetPTZPosition(v byte, h uint16) error
 	GetIRGroups() (*wyze.IRGroups, error)
 	SetIRGroups(far, near bool) error
+	GetNightTrigger() (byte, error)
+	SetNightTrigger(v byte) error
 	ResetRotation() error
 	GetPTZPosition() (byte, uint16, error)
 	SetCruise(on bool) error
@@ -57,6 +59,7 @@ var controlEndpoints = []controlSpec{
 	{"ir_led", "POST", handlePOSTIRLED},
 	{"ir_groups", "*", handleIRGroups},
 	{"night_vision", "POST", handlePOSTNightVision},
+	{"night_trigger", "*", handleNightTrigger},
 	{"siren", "POST", handlePOSTSiren},
 	{"hor_flip", "POST", handlePOSTHFlip},
 	{"ver_flip", "POST", handlePOSTVFlip},
@@ -315,6 +318,52 @@ func handlePOSTNightVision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runControl(w, ctrl.SetNightVision(body.Mode))
+}
+
+// handleNightTrigger reads or selects when automatic night vision switches on:
+// {"trigger":"dusk"} or {"trigger":"dark"}.
+func handleNightTrigger(w http.ResponseWriter, r *http.Request) {
+	type trigger struct {
+		Trigger string `json:"trigger"`
+	}
+	if r.Method == "GET" {
+		ctrl, ok := getPreamble(w, r)
+		if !ok {
+			return
+		}
+		v, err := ctrl.GetNightTrigger()
+		if err != nil {
+			http.Error(w, err.Error(), errorStatus(err))
+			return
+		}
+		name := "dusk"
+		if v == wyze.NightTriggerDark {
+			name = "dark"
+		}
+		api.ResponseJSON(w, trigger{name})
+		return
+	}
+	if r.Method != "POST" {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "GET or POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	var body trigger
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	switch body.Trigger {
+	case "dusk":
+		runControl(w, ctrl.SetNightTrigger(wyze.NightTriggerDusk))
+	case "dark":
+		runControl(w, ctrl.SetNightTrigger(wyze.NightTriggerDark))
+	default:
+		http.Error(w, `"trigger" is "dusk" or "dark"`, http.StatusBadRequest)
+	}
 }
 
 func handlePOSTSiren(w http.ResponseWriter, r *http.Request) {
