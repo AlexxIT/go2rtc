@@ -229,7 +229,7 @@ func (s *server) GetAccessories(_ net.Conn) []*hap.Accessory {
 	return []*hap.Accessory{s.accessory}
 }
 
-func (s *server) GetCharacteristic(conn net.Conn, aid uint8, iid uint64) any {
+func (s *server) GetCharacteristic(conn net.Conn, aid, iid uint64) any {
 	log.Trace().Str("stream", s.stream).Msgf("[homekit] get char aid=%d iid=0x%x", aid, iid)
 
 	char := s.accessory.GetCharacterByID(iid)
@@ -257,7 +257,7 @@ func (s *server) GetCharacteristic(conn net.Conn, aid uint8, iid uint64) any {
 	return char.Value
 }
 
-func (s *server) SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value any) {
+func (s *server) SetCharacteristic(conn net.Conn, aid, iid uint64, value any) {
 	log.Trace().Str("stream", s.stream).Msgf("[homekit] set char aid=%d iid=0x%x value=%v", aid, iid, value)
 
 	char := s.accessory.GetCharacterByID(iid)

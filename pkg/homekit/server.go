@@ -30,8 +30,8 @@ type ServerPair interface {
 
 type ServerAccessory interface {
 	GetAccessories(conn net.Conn) []*hap.Accessory
-	GetCharacteristic(conn net.Conn, aid uint8, iid uint64) any
-	SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value any)
+	GetCharacteristic(conn net.Conn, aid, iid uint64) any
+	SetCharacteristic(conn net.Conn, aid, iid uint64, value any)
 	GetImage(conn net.Conn, width, height int) []byte
 }
 
@@ -53,11 +53,11 @@ func ServerHandler(server Server) HandlerFunc {
 				id := req.URL.Query().Get("id")
 				for _, id = range strings.Split(id, ",") {
 					s1, s2, _ := strings.Cut(id, ".")
-					aid, _ := strconv.Atoi(s1)
+					aid, _ := strconv.ParseUint(s1, 10, 64)
 					iid, _ := strconv.ParseUint(s2, 10, 64)
-					val := server.GetCharacteristic(conn, uint8(aid), iid)
+					val := server.GetCharacteristic(conn, aid, iid)
 
-					v.Value = append(v.Value, hap.JSONCharacter{AID: uint8(aid), IID: iid, Value: val})
+					v.Value = append(v.Value, hap.JSONCharacter{AID: aid, IID: iid, Value: val})
 				}
 
 				return makeResponse(hap.MimeJSON, v)
@@ -65,7 +65,7 @@ func ServerHandler(server Server) HandlerFunc {
 			case "PUT":
 				var v struct {
 					Value []struct {
-						AID   uint8  `json:"aid"`
+						AID   uint64 `json:"aid"`
 						IID   uint64 `json:"iid"`
 						Value any    `json:"value"`
 					} `json:"characteristics"`
