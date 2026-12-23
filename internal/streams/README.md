@@ -84,6 +84,20 @@ streams:
     - ffmpeg:camera3#video=h264#audio=opus#hardware
 ```
 
+## GOP cache
+
+With `gop_cache: true`, go2rtc keeps the latest GOP (the last keyframe and every frame after it, up to 10 MiB) of each running H264/H265 stream. A new viewer then starts at once instead of waiting for the camera's next keyframe, which can be several seconds away:
+
+- MSE (WebSocket) viewers get the cached GOP first, with each cached frame 1 ms long, so the player shows the keyframe immediately and reaches live within a few frames. Audio starts where the cached frames end.
+- `frame.jpeg` and `frame.mp4` snapshots use the cached keyframe.
+- HLS, `stream.mp4`, RTSP and WebRTC are unchanged.
+
+Only streams that are already running have a cache: the first viewer of an idle stream still waits for a keyframe. Use [preload](#preload-stream) to keep a stream running.
+
+```yaml
+gop_cache: true
+```
+
 ## Examples
 
 ```yaml
