@@ -11,13 +11,20 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/app"
 )
 
-// Parallel requests must not write to the shared app.Info
 func TestAPIHandlerParallel(t *testing.T) {
-	saved := app.Info
-	app.Info = map[string]any{"version": "test"}
-	t.Cleanup(func() { app.Info = saved })
+	app.SetInfo("version", "test")
 
 	var wg sync.WaitGroup
+
+	// Modules can add info while the API already serves requests
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 1000 {
+			app.SetInfo("test", i)
+		}
+	}()
+
 	for i := range 8 {
 		wg.Add(1)
 		go func() {
@@ -44,8 +51,8 @@ func TestAPIHandlerParallel(t *testing.T) {
 	}
 	wg.Wait()
 
-	if _, ok := app.Info["host"]; ok {
-		t.Error("app.Info was changed by a request")
+	if _, ok := app.GetInfo()["host"]; ok {
+		t.Error("shared info was changed by a request")
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -261,8 +260,7 @@ func middlewareCORS(next http.Handler) http.Handler {
 }
 
 func apiHandler(w http.ResponseWriter, r *http.Request) {
-	// app.Info is shared between requests, so never write to it here
-	info := maps.Clone(app.Info)
+	info := app.GetInfo()
 	info["host"] = r.Host
 
 	ResponseJSON(w, info)
