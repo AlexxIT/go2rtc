@@ -7,13 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -260,14 +260,12 @@ func middlewareCORS(next http.Handler) http.Handler {
 	})
 }
 
-var mu sync.Mutex
-
 func apiHandler(w http.ResponseWriter, r *http.Request) {
-	mu.Lock()
-	app.Info["host"] = r.Host
-	mu.Unlock()
+	// app.Info is shared between requests, so never write to it here
+	info := maps.Clone(app.Info)
+	info["host"] = r.Host
 
-	ResponseJSON(w, app.Info)
+	ResponseJSON(w, info)
 }
 
 func exitHandler(w http.ResponseWriter, r *http.Request) {
