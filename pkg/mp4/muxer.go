@@ -127,14 +127,14 @@ func (m *Muxer) GetPayloadFast(trackID byte, packet *rtp.Packet) []byte {
 	return m.getPayload(trackID, packet, true)
 }
 
-// SyncTrack starts track dst at the current time of track src, if dst has no
+// SyncTrack starts track dst at time srcDTS of track src, if dst has no
 // samples yet. Tracks start at zero, so without it dst would be ahead of src
 // by the time src was replayed from the GOP cache.
-func (m *Muxer) SyncTrack(dst, src byte) {
+func (m *Muxer) SyncTrack(dst, src byte, srcDTS uint64) {
 	if m.dts[dst] != 0 || m.codecs[src].ClockRate == 0 {
 		return
 	}
-	m.dts[dst] = m.dts[src] * uint64(m.codecs[dst].ClockRate) / uint64(m.codecs[src].ClockRate)
+	m.dts[dst] = srcDTS * uint64(m.codecs[dst].ClockRate) / uint64(m.codecs[src].ClockRate)
 }
 
 func (m *Muxer) GetPayload(trackID byte, packet *rtp.Packet) []byte {

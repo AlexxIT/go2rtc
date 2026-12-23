@@ -22,7 +22,9 @@ type Consumer struct {
 
 	video      *core.Sender // the first video track, nil without video
 	videoTrack byte
-	fastStart  bool // video started from the receiver's GOP cache
+	fastStart  bool   // video started from the receiver's GOP cache
+	replayEnd  uint64 // video DTS where the replay ended, valid if replayDone
+	replayDone bool
 
 	// FastStart makes the first video track start from the receiver's GOP
 	// cache (core.GOPCache), for live players (MSE). Set it before AddTrack.
@@ -153,8 +155,12 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 				return
 			}
 			if c.fastStart {
-				// Start audio where the replayed video caught up with live.
-				c.muxer.SyncTrack(trackID, c.videoTrack)
+				// Start audio where the replayed video caught up with live,
+				// not later: live video muxed since then would leave the
+				// start of the timeline without audio (a gap Safari may not
+				// skip) and would not improve A/V sync.
+				c.markReplayEnd()
+				c.muxer.SyncTrack(trackID, c.videoTrack, c.replayEnd)
 			}
 			b := c.muxer.GetPayload(trackID, packet)
 			if n, err := c.wr.Write(b); err == nil {
@@ -244,11 +250,25 @@ func (c *Consumer) addVideo(handler *core.Sender, trackID byte) {
 // cached GOP in real time and staying up to one GOP behind.
 // Call it with c.mu locked.
 func (c *Consumer) videoPayload(handler *core.Sender, trackID byte, packet *rtp.Packet) []byte {
-	if handler == c.video && handler.Replaying() {
-		c.fastStart = true
-		return c.muxer.GetPayloadFast(trackID, packet)
+	if handler == c.video {
+		if handler.Replaying() {
+			c.fastStart = true
+			return c.muxer.GetPayloadFast(trackID, packet)
+		}
+		if c.fastStart {
+			c.markReplayEnd()
+		}
 	}
 	return c.muxer.GetPayload(trackID, packet)
+}
+
+// markReplayEnd records the video DTS once, when the first live video frame
+// or the first audio frame after the replay is muxed. Call with c.mu locked.
+func (c *Consumer) markReplayEnd() {
+	if !c.replayDone {
+		c.replayDone = true
+		c.replayEnd = c.muxer.dts[c.videoTrack]
+	}
 }
 
 func (c *Consumer) WriteTo(wr io.Writer) (int64, error) {

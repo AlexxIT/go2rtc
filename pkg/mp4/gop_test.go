@@ -141,14 +141,14 @@ func TestMuxerSyncTrack(t *testing.T) {
 	m.AddTrack(&core.Codec{Name: core.CodecAAC, ClockRate: 16000})
 	m.dts[0] = 90000 // 1 s
 
-	m.SyncTrack(1, 0)
+	m.SyncTrack(1, 0, m.dts[0])
 	if m.dts[1] != 16000 {
 		t.Fatalf("dts %d", m.dts[1])
 	}
 
 	// A track with samples is never moved.
 	m.dts[0] = 180000
-	m.SyncTrack(1, 0)
+	m.SyncTrack(1, 0, m.dts[0])
 	if m.dts[1] != 16000 {
 		t.Fatalf("dts %d", m.dts[1])
 	}
@@ -211,5 +211,78 @@ func TestConsumerGOPNoFastStart(t *testing.T) {
 	c.mu.Unlock()
 	if n != 0 || c.Senders[0].ReplayGOP {
 		t.Fatalf("replayed %d samples without FastStart", n)
+	}
+}
+
+// Audio that arrives after live video frames still starts where the replay
+// ended: starting it later would leave the start of the timeline without
+// audio, and Safari's buffered range is the intersection of the tracks.
+func TestConsumerGOPAudioStartsAtReplayEnd(t *testing.T) {
+	prev := core.GOPCache
+	core.GOPCache = true
+	defer func() { core.GOPCache = prev }()
+
+	audioCodec := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 48000, 1, false))
+	video := core.NewReceiver(nil, &core.Codec{Name: core.CodecH264, ClockRate: 90000, PayloadType: 96})
+	audio := core.NewReceiver(nil, audioCodec)
+
+	var seq uint16
+	var ts uint32
+	send := func(payload []byte) {
+		video.Input(&rtp.Packet{Header: rtp.Header{Marker: true, SequenceNumber: seq, Timestamp: ts}, Payload: payload})
+		seq++
+		ts += 3000
+	}
+	const frames = 5
+	send([]byte{0x65, 0x88, 0x84, 0x00})
+	for i := 1; i < frames; i++ {
+		send([]byte{0x41, 0x9a, 0x02, 0x00})
+	}
+
+	c := NewConsumer(nil)
+	c.FastStart = true
+	defer c.Stop()
+	if err := c.AddTrack(c.Medias[0], nil, video); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddTrack(c.Medias[1], audioCodec, audio); err != nil {
+		t.Fatal(err)
+	}
+
+	wait := func(cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+			c.mu.Lock()
+			ok := cond()
+			c.mu.Unlock()
+			if ok {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timeout")
+			}
+		}
+	}
+
+	wait(func() bool { return c.muxer.index == frames && !c.Senders[0].Replaying() })
+	// Two live frames (100 ms of video) before any audio.
+	send([]byte{0x41, 0x9a, 0x02, 0x00})
+	send([]byte{0x41, 0x9a, 0x02, 0x00})
+	wait(func() bool { return c.muxer.index == frames+2 })
+
+	audio.Input(&rtp.Packet{Payload: []byte{0x21, 0x10}})
+	wait(func() bool { return c.muxer.dts[1] != 0 })
+
+	const minDuration = 90000/1000 + 1
+	c.mu.Lock()
+	got := c.muxer.dts[1]
+	c.mu.Unlock()
+	if want := uint64(frames*minDuration*48000/90000 + 1024); got != want {
+		t.Fatalf("audio dts %d, want %d (replay end), not after the live frames", got, want)
+	}
+
+	for _, s := range c.Senders {
+		s.Close()
+		s.Wait()
 	}
 }
