@@ -382,6 +382,7 @@ func isSD(sps *h264.SPS) bool {
 	if sps == nil {
 		return false
 	}
+	// 360p, or 640x480 on WYZEDB3.
 	_, height := sps.Size()
-	return height <= 360
+	return height <= 480
 }

@@ -333,14 +333,15 @@ func TestAdvertisesAudio(t *testing.T) {
 	}
 }
 
-func TestSetResolutionDoorbellV1Auto(t *testing.T) {
+func TestSetResolutionDoorbellV1(t *testing.T) {
 	tests := []struct {
 		quality   byte
 		frameSize byte // byte 18 of K10052 is frameSize+1
 		bitrate   uint16
 	}{
-		{0, 3 + 1, 0xB4}, // auto: fixed WYZEDB3 pair
-		{FrameSize360P, FrameSize360P + 1, BitrateSD}, // explicit quality passes through
+		{0, 2 + 1, BitrateMax},             // 1728x1296
+		{FrameSize360P, 3 + 1, 0x78},       // 640x480
+		{FrameSize720P, 2 + 1, BitrateMax}, // other qualities pass through
 	}
 	for _, tt := range tests {
 		rc := &recordingConn{}
