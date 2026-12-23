@@ -357,6 +357,41 @@ func TestSetResolutionDoorbellV1Auto(t *testing.T) {
 	}
 }
 
+func TestParseIRGroups(t *testing.T) {
+	for _, tt := range []struct {
+		payload []byte
+		want    IRGroups
+	}{
+		{[]byte{2, 1, 1, 2, 2}, IRGroups{Far: true}},
+		{[]byte{2, 1, 2, 2, 1}, IRGroups{Near: true}},
+		{[]byte{2, 1, 2, 2, 2}, IRGroups{}},
+	} {
+		got, err := parseIRGroups(tutk.HL(KCmdGetIRGroups+1, tt.payload))
+		if err != nil || *got != tt.want {
+			t.Errorf("%v = %+v, %v, want %+v", tt.payload, got, err, tt.want)
+		}
+	}
+	if _, err := parseIRGroups(tutk.HL(KCmdGetIRGroups+1, []byte{1, 1, 1})); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("one group: err = %v, want ErrNotSupported", err)
+	}
+	for _, short := range [][]byte{nil, {2, 1, 1}} {
+		if _, err := parseIRGroups(tutk.HL(KCmdGetIRGroups+1, short)); err == nil || errors.Is(err, ErrNotSupported) {
+			t.Errorf("short payload %v: err = %v, want a plain error", short, err)
+		}
+	}
+}
+
+func TestSetIRGroups(t *testing.T) {
+	rc := &recordingConn{}
+	c := &Client{conn: rc}
+	if err := c.SetIRGroups(false, true); err == nil {
+		t.Error("no reply: err = nil, want error")
+	}
+	if want := tutk.HL(KCmdSetIRGroups, []byte{2, 1, 2, 2, 1}); !bytes.Equal(rc.lastWrite, want) {
+		t.Errorf("sent %x, want %x", rc.lastWrite, want)
+	}
+}
+
 func TestParseCruisePoints(t *testing.T) {
 	hl := tutk.HL(KCmdGetCruisePoints+1, []byte{2, 10, 90, 0, 10, 20, 0x0e, 0x01, 30}) // (10,90,10) (20,270,30)
 	got, err := parseCruisePoints(hl)

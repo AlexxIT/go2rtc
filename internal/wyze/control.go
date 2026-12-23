@@ -29,6 +29,8 @@ type controller interface {
 	RotateByAction(dir, speed byte) error
 	RotateByDegree(h, v int16, s byte) error
 	SetPTZPosition(v byte, h uint16) error
+	GetIRGroups() (*wyze.IRGroups, error)
+	SetIRGroups(far, near bool) error
 	ResetRotation() error
 	GetPTZPosition() (byte, uint16, error)
 	SetCruise(on bool) error
@@ -53,6 +55,7 @@ type controlSpec struct {
 var controlEndpoints = []controlSpec{
 	{"spotlight", "POST", handlePOSTSpotlight},
 	{"ir_led", "POST", handlePOSTIRLED},
+	{"ir_groups", "*", handleIRGroups},
 	{"night_vision", "POST", handlePOSTNightVision},
 	{"siren", "POST", handlePOSTSiren},
 	{"hor_flip", "POST", handlePOSTHFlip},
@@ -261,6 +264,45 @@ func handlePOSTIRLED(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runControl(w, ctrl.SetIRLED(body.Mode))
+}
+
+// handleIRGroups reads or switches the far and near IR LEDs:
+// {"far":bool,"near":bool}. Both keys are required in a POST.
+func handleIRGroups(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "GET" {
+		ctrl, ok := getPreamble(w, r)
+		if !ok {
+			return
+		}
+		groups, err := ctrl.GetIRGroups()
+		if err != nil {
+			http.Error(w, err.Error(), errorStatus(err))
+			return
+		}
+		api.ResponseJSON(w, groups)
+		return
+	}
+	if r.Method != "POST" {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "GET or POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	ctrl, ok := controlPreamble(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Far  *bool `json:"far"`
+		Near *bool `json:"near"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if body.Far == nil || body.Near == nil {
+		http.Error(w, `"far" and "near" required`, http.StatusBadRequest)
+		return
+	}
+	runControl(w, ctrl.SetIRGroups(*body.Far, *body.Near))
 }
 
 func handlePOSTNightVision(w http.ResponseWriter, r *http.Request) {

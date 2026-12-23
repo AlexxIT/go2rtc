@@ -30,8 +30,13 @@ const (
 	KCmdSetNightVision = 10042 // [status:1] 1=on 2=off 3=auto
 
 	// IR LED
-	KCmdGetIRLED = 10044
-	KCmdSetIRLED = 10046 // [status:1] 1=on (far LEDs) 2=off
+	KCmdGetIRLED = 10044 // 1=any IR LED on 2=all off
+	KCmdSetIRLED = 10046 // [status:1] 1=on 2=off, the far LEDs only
+
+	// IR groups of a camera with far and near LEDs: [count:1] + count x
+	// [id:1 state:1], id 1=far 2=near, state 1=on 2=off.
+	KCmdGetIRGroups = 10620
+	KCmdSetIRGroups = 10622
 
 	// Video params (K10052 is multiplexed — subclasses share the opcode)
 	KCmdGetVideoParam   = 10050
@@ -63,7 +68,6 @@ const (
 	KCmdTakePhoto = 10058 // [1]
 
 	// Night mode auto-switch threshold (dusk vs dark)
-	KCmdCheckNight             = 10620
 	KCmdGetAutoSwitchNightType = 10624
 	KCmdSetAutoSwitchNightType = 10626 // [type:1] 1=Dusk 2=Dark
 
@@ -156,12 +160,71 @@ func (c *Client) SetNightVision(mode byte) error {
 	return c.SendControl(KCmdSetNightVision, []byte{mode})
 }
 
-// SetIRLED switches the IR LEDs: 1=on (far LEDs), 2=off.
+// SetIRLED switches the IR LEDs: 1=on, 2=off. The near LEDs of a camera with
+// two IR groups do not change; use SetIRGroups there.
 func (c *Client) SetIRLED(mode byte) error {
 	if mode < 1 || mode > 2 {
 		return fmt.Errorf("wyze: ir_led mode %d outside [1,2]", mode)
 	}
 	return c.SendControl(KCmdSetIRLED, []byte{mode})
+}
+
+// IRGroups is the state of the far and near IR LEDs.
+type IRGroups struct {
+	Far  bool `json:"far"`
+	Near bool `json:"near"`
+}
+
+// irGroupsTimeout is short: a camera with one IR group does not answer.
+const irGroupsTimeout = 3 * time.Second
+
+// GetIRGroups reads the far and near IR LEDs with K10620.
+func (c *Client) GetIRGroups() (*IRGroups, error) {
+	return c.irGroups(KCmdGetIRGroups, nil)
+}
+
+// SetIRGroups switches the far and near IR LEDs with K10622. The reply
+// repeats the payload.
+func (c *Client) SetIRGroups(far, near bool) error {
+	got, err := c.irGroups(KCmdSetIRGroups, []byte{2, 1, onOff(far), 2, onOff(near)})
+	if err != nil {
+		return err
+	}
+	if want := (IRGroups{Far: far, Near: near}); *got != want {
+		return fmt.Errorf("wyze: ir groups are %+v, want %+v", *got, want)
+	}
+	return nil
+}
+
+func (c *Client) irGroups(cmdID uint16, payload []byte) (*IRGroups, error) {
+	c.irMu.Lock()
+	defer c.irMu.Unlock()
+	data, err := c.SendControlWait(cmdID, cmdID+1, payload, irGroupsTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return parseIRGroups(c.extractHL(data))
+}
+
+func parseIRGroups(hl []byte) (*IRGroups, error) {
+	_, payload, ok := tutk.ParseHL(hl)
+	if !ok || len(payload) < 1 {
+		return nil, fmt.Errorf("wyze: short ir groups response (%d bytes)", len(payload))
+	}
+	n := int(payload[0])
+	if len(payload) < 1+2*n {
+		return nil, fmt.Errorf("wyze: response has %d ir groups in %d bytes", n, len(payload))
+	}
+	states := map[byte]bool{}
+	for i := range n {
+		states[payload[1+2*i]] = payload[2+2*i] == 1
+	}
+	far, hasFar := states[1]
+	near, hasNear := states[2]
+	if !hasFar || !hasNear {
+		return nil, fmt.Errorf("%w: camera has no far and near IR LEDs", ErrNotSupported)
+	}
+	return &IRGroups{Far: far, Near: near}, nil
 }
 
 // SetSpotlight toggles the spotlight. On=1, Off=2 on the wire. A camera with
@@ -515,6 +578,8 @@ func (p *Producer) Control(cmdID uint16, payload []byte) error {
 }
 func (p *Producer) SetNightVision(mode byte) error       { return p.client.SetNightVision(mode) }
 func (p *Producer) SetIRLED(mode byte) error             { return p.client.SetIRLED(mode) }
+func (p *Producer) GetIRGroups() (*IRGroups, error)      { return p.client.GetIRGroups() }
+func (p *Producer) SetIRGroups(far, near bool) error     { return p.client.SetIRGroups(far, near) }
 func (p *Producer) SetSpotlight(on bool) error           { return p.client.SetSpotlight(on) }
 func (p *Producer) SetSiren(on bool) error               { return p.client.SetSiren(on) }
 func (p *Producer) SetHorizontalFlip(on bool) error      { return p.client.SetHorizontalFlip(on) }

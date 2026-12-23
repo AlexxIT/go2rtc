@@ -35,11 +35,13 @@ type fakeProducer struct {
 	bitrate   int
 	fps       int
 	paramIDs  []byte
+	ir        *wyze.IRGroups
 	ctrlErr   error
 }
 
 func (f *fakeProducer) SetSpotlight(on bool) error              { f.spotlight = &on; return nil }
 func (f *fakeProducer) SetIRLED(byte) error                     { return nil }
+func (f *fakeProducer) GetIRGroups() (*wyze.IRGroups, error)    { return f.ir, f.ctrlErr }
 func (f *fakeProducer) SetNightVision(byte) error               { return nil }
 func (f *fakeProducer) SetSiren(bool) error                     { return nil }
 func (f *fakeProducer) SetHorizontalFlip(bool) error            { return nil }
@@ -57,6 +59,10 @@ func (f *fakeProducer) SetMotionDetection(on bool) error        { f.motion = &on
 func (f *fakeProducer) SetMotionTagging(on bool) error          { f.tagging = &on; return nil }
 func (f *fakeProducer) SetBitrate(v int) error                  { f.bitrate = v; return f.ctrlErr }
 func (f *fakeProducer) SetFPS(v int) error                      { f.fps = v; return f.ctrlErr }
+func (f *fakeProducer) SetIRGroups(far, near bool) error {
+	f.ir = &wyze.IRGroups{Far: far, Near: near}
+	return f.ctrlErr
+}
 func (f *fakeProducer) GetParams(ids []byte) (json.RawMessage, error) {
 	f.paramIDs = ids
 	return json.RawMessage(`{"1":1,"5":20}`), nil
@@ -94,6 +100,32 @@ func TestHandlePOSTSpotlight(t *testing.T) {
 	}
 	if fake.spotlight == nil || !*fake.spotlight {
 		t.Fatalf("spotlight = %v, want true", fake.spotlight)
+	}
+}
+
+func TestHandleIRGroups(t *testing.T) {
+	fake := &fakeProducer{}
+	seedStream(t, "ircam", fake)
+	do := func(method, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handleIRGroups(w, httptest.NewRequest(method, "/api/wyze/ir_groups?src=ircam", strings.NewReader(body)))
+		return w
+	}
+	if w := do("POST", `{"far":false,"near":true}`); w.Code != http.StatusOK || *fake.ir != (wyze.IRGroups{Near: true}) {
+		t.Fatalf("POST status %d, groups %+v", w.Code, fake.ir)
+	}
+	if w := do("GET", ""); strings.TrimSpace(w.Body.String()) != `{"far":false,"near":true}` {
+		t.Fatalf("GET = %d %s", w.Code, w.Body)
+	}
+	if w := do("POST", `{"far":true}`); w.Code != http.StatusBadRequest || !fake.ir.Near {
+		t.Fatalf("POST without near = %d, groups %+v", w.Code, fake.ir)
+	}
+	if w := do("DELETE", ""); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE = %d", w.Code)
+	}
+	fake.ctrlErr = wyze.ErrNotSupported
+	if w := do("GET", ""); w.Code != http.StatusNotImplemented {
+		t.Fatalf("not supported = %d, want 501", w.Code)
 	}
 }
 
