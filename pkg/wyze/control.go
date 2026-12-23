@@ -80,6 +80,11 @@ const (
 	KCmdGetFloodlight = 10788
 	KCmdSetFloodlight = 10790
 
+	// Built-in light of the HL_CAM4. JSON payload; the read gives realSwitch,
+	// 1=on 2=off. The names and temSwitch are from the Wyze app.
+	KCmdGetWhiteLight = 10820
+	KCmdSetWhiteLight = 10822
+
 	// RTSP switch
 	KCmdSetRtspSwitch = 10600 // [value:1]
 	KCmdGetRtspParam  = 10604
@@ -160,10 +165,14 @@ func (c *Client) SetIRLED(mode byte) error {
 }
 
 // SetSpotlight toggles the spotlight. On=1, Off=2 on the wire. A camera with
-// an integrated light takes K10790; it ignores K10646.
+// an integrated light takes K10790 and the HL_CAM4 takes K10822; they ignore
+// K10646.
 func (c *Client) SetSpotlight(on bool) error {
 	if c.hasIntegratedLight() {
 		return c.SendControl(KCmdSetFloodlight, floodlightPayload(on))
+	}
+	if c.model == "HL_CAM4" {
+		return c.SendControl(KCmdSetWhiteLight, fmt.Appendf(nil, `{"whiteLightInfo":{"temSwitch":%d}}`, onOff(on)))
 	}
 	return c.SendControl(KCmdSetSpotlight, []byte{onOff(on)})
 }

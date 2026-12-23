@@ -96,6 +96,7 @@ Two-way audio (intercom) is supported automatically. When a consumer sends audio
 |-----------------------------|----------------|--------------|----------|------------|------------|-------|
 | Wyze Cam v4                 | HL_CAM4        | 4.52.9.4188  | TUTK     | TransCode  | h264, aac  |       |
 |                             |                | 4.52.9.5332  | TUTK     | HMAC-SHA1  | h264, aac  |       |
+|                             |                | 4.52.17.26   | TUTK     |            |            | Light: K10822 |
 | Wyze Cam v3 Pro             | HL_CAM3P       |              | TUTK     |            |            |       |
 | Wyze Cam v3                 | WYZE_CAKP2JFUS | 4.36.14.3497 | TUTK     | TransCode  | h264, pcm  |       |
 | Wyze Cam v2                 | WYZEC1-JZ      | 4.9.9.3006   | TUTK     | TransCode  | h264, pcmu |       |

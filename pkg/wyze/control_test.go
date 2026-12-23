@@ -173,6 +173,23 @@ func TestSpotlightIntegratedLight(t *testing.T) {
 	}
 }
 
+func TestSpotlightV4(t *testing.T) {
+	for on, want := range map[bool]string{
+		true:  `{"whiteLightInfo":{"temSwitch":1}}`,
+		false: `{"whiteLightInfo":{"temSwitch":2}}`,
+	} {
+		rc := &recordingConn{}
+		c := &Client{conn: rc, model: "HL_CAM4"}
+		if err := c.SetSpotlight(on); err != nil {
+			t.Fatal(err)
+		}
+		code, payload, _ := tutk.ParseHL(rc.lastWrite)
+		if code != KCmdSetWhiteLight || string(payload) != want {
+			t.Errorf("on=%v: code %d payload %s, want %d %s", on, code, payload, KCmdSetWhiteLight, want)
+		}
+	}
+}
+
 func TestMotionDetectionOldModels(t *testing.T) {
 	for _, model := range []string{"WYZEDB3", "WVOD1", "HL_WCO2", "WYZEC1"} {
 		rc := &recordingConn{}
