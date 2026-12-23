@@ -53,6 +53,8 @@ type fakeCamera struct {
 
 	sdp         string
 	rejectSetup int // session index that fails on SETUP, -1 for none
+
+	backchannelTransport string // SETUP response, a channel pair by default
 }
 
 func newFakeCamera(t *testing.T, rejectSetup int) *fakeCamera {
@@ -130,8 +132,10 @@ func (cam *fakeCamera) handle(conn net.Conn, i int) {
 		case req.Method == MethodSetup:
 			transport := req.Header.Get("Transport")
 			if strings.HasSuffix(req.URL.Path, "trackID=1") {
-				transport = "RTP/AVP/TCP;unicast;interleaved=" +
-					strconv.Itoa(fakeBackchannelChannel) + "-" + strconv.Itoa(fakeBackchannelChannel+1)
+				if transport = cam.backchannelTransport; transport == "" {
+					transport = "RTP/AVP/TCP;unicast;interleaved=" +
+						strconv.Itoa(fakeBackchannelChannel) + "-" + strconv.Itoa(fakeBackchannelChannel+1)
+				}
 			}
 			res += "Session: " + strconv.Itoa(i+1) + ";timeout=60\r\nTransport: " + transport + "\r\n\r\n"
 		default:
@@ -185,6 +189,38 @@ func waitBackchannelRTP(t *testing.T, cam *fakeCamera, mic *core.Receiver, sessi
 		}
 	}
 	t.Fatal("backchannel RTP timeout")
+}
+
+// TestBackchannelSingleChannel - Akuvox intercoms answer SETUP with one channel
+// instead of an RTP/RTCP pair
+func TestBackchannelSingleChannel(t *testing.T) {
+	cam := newFakeCamera(t, -1)
+	defer cam.ln.Close()
+	cam.backchannelTransport = "RTP/AVP;interleaved=" + strconv.Itoa(fakeBackchannelChannel) + `;mode="PLAY"`
+
+	client := NewClient("rtsp://" + cam.ln.Addr().String() + "/stream")
+	client.Backchannel = true
+
+	if err := client.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Describe(); err != nil {
+		t.Fatal(err)
+	}
+	backchannel := client.GetMedias()[1]
+
+	mic := core.NewReceiver(
+		&core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+		&core.Codec{Name: core.CodecPCMU, ClockRate: 8000, PayloadType: 0},
+	)
+	if err := client.AddTrack(backchannel, backchannel.Codecs[0], mic); err != nil {
+		t.Fatal(err)
+	}
+
+	go func() { _ = client.Start() }()
+	defer client.Stop()
+
+	waitBackchannelRTP(t, cam, mic, waitPlayed(t, cam))
 }
 
 // TestBackchannelSeparateSession - adding a backchannel to a playing stream
