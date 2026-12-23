@@ -12,116 +12,126 @@ import (
 // A consumer that joins a running H264 stream starts from the cached GOP:
 // the replayed frames get the minimal duration (fast start), and audio
 // starts where the replay ended instead of at zero.
+// H265 matters for iPhone Safari: it plays HEVC over (Managed)MediaSource,
+// where desktop Chrome on Linux falls back to audio only.
 func TestConsumerGOPFastStart(t *testing.T) {
-	for _, cache := range []bool{true, false} {
-		name := "cache off"
-		if cache {
-			name = "cache on"
+	for _, tc := range []struct {
+		codec  string
+		idr, p []byte
+	}{
+		{core.CodecH264, []byte{0x65, 0x88, 0x84, 0x00}, []byte{0x41, 0x9a, 0x02, 0x00}},
+		{core.CodecH265, []byte{19 << 1, 1, 0xaf, 0x00}, []byte{1 << 1, 1, 0xd0, 0x00}},
+	} {
+		for _, cache := range []bool{true, false} {
+			name := tc.codec + " cache off"
+			if cache {
+				name = tc.codec + " cache on"
+			}
+			t.Run(name, func(t *testing.T) {
+				prev := core.GOPCache
+				core.GOPCache = cache
+				defer func() { core.GOPCache = prev }()
+
+				videoCodec := &core.Codec{Name: tc.codec, ClockRate: 90000, PayloadType: 96}
+				audioCodec := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 48000, 1, false))
+				video := core.NewReceiver(nil, videoCodec)
+				audio := core.NewReceiver(nil, audioCodec)
+
+				// One IDR and 9 P frames at 30 fps, single NAL unit packets.
+				const frames = 10
+				var seq uint16
+				var ts uint32
+				send := func(payload []byte) {
+					video.Input(&rtp.Packet{
+						Header:  rtp.Header{Marker: true, SequenceNumber: seq, Timestamp: ts},
+						Payload: payload,
+					})
+					seq++
+					ts += 3000
+				}
+				send(tc.idr)
+				for i := 1; i < frames; i++ {
+					send(tc.p)
+				}
+
+				c := NewConsumer(nil)
+				c.FastStart = true
+				defer c.Stop()
+				if err := c.AddTrack(c.Medias[0], nil, video); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.AddTrack(c.Medias[1], audioCodec, audio); err != nil {
+					t.Fatal(err)
+				}
+
+				samples := func() (uint32, uint64, uint64) {
+					c.mu.Lock()
+					defer c.mu.Unlock()
+					return c.muxer.index, c.muxer.dts[0], c.muxer.dts[1]
+				}
+
+				if !cache {
+					// Without the cache nothing plays until the next keyframe.
+					time.Sleep(50 * time.Millisecond)
+					if n, _, _ := samples(); n != 0 {
+						t.Fatalf("%d samples before a live keyframe", n)
+					}
+					return
+				}
+
+				deadline := time.Now().Add(time.Second)
+				for {
+					if n, _, _ := samples(); n == frames && !c.Senders[0].Replaying() {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("replay did not finish")
+					}
+					time.Sleep(time.Millisecond)
+				}
+
+				const minDuration = 90000/1000 + 1
+				_, videoDTS, _ := samples()
+				if videoDTS != frames*minDuration || !c.fastStart {
+					t.Fatalf("video dts %d, want %d (fast start)", videoDTS, frames*minDuration)
+				}
+
+				audio.Input(&rtp.Packet{Header: rtp.Header{Timestamp: 123456}, Payload: []byte{0x21, 0x10}})
+				for {
+					if _, _, audioDTS := samples(); audioDTS != 0 {
+						// The first audio sample starts at the video time, then lasts 1024.
+						if want := uint64(frames*minDuration*48000/90000 + 1024); audioDTS != want {
+							t.Fatalf("audio dts %d, want %d", audioDTS, want)
+						}
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("audio not muxed")
+					}
+					time.Sleep(time.Millisecond)
+				}
+
+				// A live frame after the replay gets its real duration back.
+				send(tc.p)
+				for {
+					if _, dts, _ := samples(); dts != videoDTS {
+						if dts-videoDTS != 3000 {
+							t.Fatalf("live frame duration %d, want 3000", dts-videoDTS)
+						}
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("live frame not muxed")
+					}
+					time.Sleep(time.Millisecond)
+				}
+
+				for _, s := range c.Senders {
+					s.Close()
+					s.Wait()
+				}
+			})
 		}
-		t.Run(name, func(t *testing.T) {
-			prev := core.GOPCache
-			core.GOPCache = cache
-			defer func() { core.GOPCache = prev }()
-
-			videoCodec := &core.Codec{Name: core.CodecH264, ClockRate: 90000, PayloadType: 96}
-			audioCodec := aac.ConfigToCodec(aac.EncodeConfig(aac.TypeAACLC, 48000, 1, false))
-			video := core.NewReceiver(nil, videoCodec)
-			audio := core.NewReceiver(nil, audioCodec)
-
-			// One IDR and 9 P frames at 30 fps, single NAL unit packets.
-			const frames = 10
-			var seq uint16
-			var ts uint32
-			send := func(payload []byte) {
-				video.Input(&rtp.Packet{
-					Header:  rtp.Header{Marker: true, SequenceNumber: seq, Timestamp: ts},
-					Payload: payload,
-				})
-				seq++
-				ts += 3000
-			}
-			send([]byte{0x65, 0x88, 0x84, 0x00})
-			for i := 1; i < frames; i++ {
-				send([]byte{0x41, 0x9a, 0x02, 0x00})
-			}
-
-			c := NewConsumer(nil)
-			c.FastStart = true
-			defer c.Stop()
-			if err := c.AddTrack(c.Medias[0], nil, video); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.AddTrack(c.Medias[1], audioCodec, audio); err != nil {
-				t.Fatal(err)
-			}
-
-			samples := func() (uint32, uint64, uint64) {
-				c.mu.Lock()
-				defer c.mu.Unlock()
-				return c.muxer.index, c.muxer.dts[0], c.muxer.dts[1]
-			}
-
-			if !cache {
-				// Without the cache nothing plays until the next keyframe.
-				time.Sleep(50 * time.Millisecond)
-				if n, _, _ := samples(); n != 0 {
-					t.Fatalf("%d samples before a live keyframe", n)
-				}
-				return
-			}
-
-			deadline := time.Now().Add(time.Second)
-			for {
-				if n, _, _ := samples(); n == frames && !c.Senders[0].Replaying() {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("replay did not finish")
-				}
-				time.Sleep(time.Millisecond)
-			}
-
-			const minDuration = 90000/1000 + 1
-			_, videoDTS, _ := samples()
-			if videoDTS != frames*minDuration || !c.fastStart {
-				t.Fatalf("video dts %d, want %d (fast start)", videoDTS, frames*minDuration)
-			}
-
-			audio.Input(&rtp.Packet{Header: rtp.Header{Timestamp: 123456}, Payload: []byte{0x21, 0x10}})
-			for {
-				if _, _, audioDTS := samples(); audioDTS != 0 {
-					// The first audio sample starts at the video time, then lasts 1024.
-					if want := uint64(frames*minDuration*48000/90000 + 1024); audioDTS != want {
-						t.Fatalf("audio dts %d, want %d", audioDTS, want)
-					}
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("audio not muxed")
-				}
-				time.Sleep(time.Millisecond)
-			}
-
-			// A live frame after the replay gets its real duration back.
-			send([]byte{0x41, 0x9a, 0x02, 0x00})
-			for {
-				if _, dts, _ := samples(); dts != videoDTS {
-					if dts-videoDTS != 3000 {
-						t.Fatalf("live frame duration %d, want 3000", dts-videoDTS)
-					}
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("live frame not muxed")
-				}
-				time.Sleep(time.Millisecond)
-			}
-
-			for _, s := range c.Senders {
-				s.Close()
-				s.Wait()
-			}
-		})
 	}
 }
 
