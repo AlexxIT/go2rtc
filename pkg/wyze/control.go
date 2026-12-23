@@ -31,7 +31,7 @@ const (
 
 	// IR LED
 	KCmdGetIRLED = 10044
-	KCmdSetIRLED = 10046 // [status:1] 1=850nm long-range 2=940nm short-range
+	KCmdSetIRLED = 10046 // [status:1] 1=on (far LEDs) 2=off
 
 	// Video params (K10052 is multiplexed — subclasses share the opcode)
 	KCmdGetVideoParam   = 10050
@@ -81,7 +81,7 @@ const (
 	KCmdSetFloodlight = 10790
 
 	// Built-in light of the HL_CAM4. JSON payload; the read gives realSwitch,
-	// 1=on 2=off. The names and temSwitch are from the Wyze app.
+	// 1=on 2=off. The write takes temSwitch.
 	KCmdGetWhiteLight = 10820
 	KCmdSetWhiteLight = 10822
 
@@ -156,7 +156,7 @@ func (c *Client) SetNightVision(mode byte) error {
 	return c.SendControl(KCmdSetNightVision, []byte{mode})
 }
 
-// SetIRLED picks illuminator: 1=850nm long-range, 2=940nm short-range.
+// SetIRLED switches the IR LEDs: 1=on (far LEDs), 2=off.
 func (c *Client) SetIRLED(mode byte) error {
 	if mode < 1 || mode > 2 {
 		return fmt.Errorf("wyze: ir_led mode %d outside [1,2]", mode)
