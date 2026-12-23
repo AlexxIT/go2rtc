@@ -34,6 +34,11 @@ func (k kinesisResponse) String() string {
 	return fmt.Sprintf("type=%s, payload=%s", k.Type, k.Payload)
 }
 
+// A remote gathers a few candidates per network interface and ICE server.
+// This is far above that, and stops a remote that never answers from growing
+// the queue of early candidates without limit.
+const maxEarlyCandidates = 64
+
 func kinesisClient(
 	rawURL string, query url.Values, format string,
 	sdpOffer func(prod *webrtc.Conn, query url.Values) (any, error),
@@ -157,6 +162,7 @@ func kinesisClient(
 
 	go func() {
 		var err error
+		var early []string // remote candidates that came before the answer
 
 		// will be closed when conn will be closed
 		for {
@@ -183,10 +189,27 @@ func kinesisClient(
 					break
 				}
 
+				// candidates that came before the answer can be added now
+				for _, candidate := range early {
+					_ = prod.AddCandidate(candidate)
+				}
+				early = nil
+
 			case "ICE_CANDIDATE":
 				// 7. Continue to receiving candidates
 				var ci pion.ICECandidateInit
 				if err = json.Unmarshal(res.Payload, &ci); err != nil {
+					break
+				}
+
+				// with trickle ICE the remote can send candidates before its
+				// answer, and pion refuses them until it has the answer
+				if pc.RemoteDescription() == nil {
+					if len(early) == maxEarlyCandidates {
+						connState.Done(errors.New("webrtc: kinesis: too many candidates before answer"))
+						return
+					}
+					early = append(early, ci.Candidate)
 					break
 				}
 

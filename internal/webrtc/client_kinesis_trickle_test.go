@@ -73,7 +73,7 @@ func startKinesisClient(t *testing.T, rawURL string, closeSignaling func()) <-ch
 			if last.prod != nil {
 				_ = last.prod.Stop()
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(2 * time.Second):
 			t.Error("kinesisClient did not return after its signalling connection closed")
 		}
 	})
@@ -180,6 +180,67 @@ func TestKinesisOfferAdvertisesTrickle(t *testing.T) {
 // client's candidates, so only the client can start the connectivity checks,
 // and only with the trickled candidates.
 func TestKinesisTrickledAnswerConnects(t *testing.T) {
+	connectWithAnswerer(t, answerWithTrickle)
+}
+
+// Candidates that the remote sends before its answer must not be lost. The
+// answerer sends all of its candidates before the answer, so the client can
+// only connect if it keeps them until the answer arrives. They are exactly
+// maxEarlyCandidates, the most the client accepts, and the usable ones sit
+// between an unusable first, a malformed second and an unusable last. A
+// rejected answer comes before the real one.
+func TestKinesisEarlyCandidatesAreKept(t *testing.T) {
+	connectWithAnswerer(t, answerWithEarlyCandidates)
+}
+
+// A remote that keeps sending candidates and never answers must make the
+// client fail, not hold every candidate while it waits.
+func TestKinesisTooManyEarlyCandidates(t *testing.T) {
+	serverErr := make(chan error, 1)
+	rawURL, closeSignaling := kinesisSignaling(t, func(ws *websocket.Conn) {
+		_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, err := readOffer(ws)
+		for i := 0; err == nil && i <= maxEarlyCandidates; i++ {
+			err = writeCandidate(ws, unusableCandidate(i))
+		}
+		serverErr <- err
+		if err != nil {
+			return
+		}
+		// keep the connection open, so only the overflow can end the client
+		_ = ws.SetReadDeadline(time.Time{})
+		drainKinesis(ws)
+	})
+
+	results := startKinesisClient(t, rawURL, closeSignaling)
+
+	var res kinesisResult
+	select {
+	case res = <-results:
+	case <-time.After(2 * time.Second):
+		t.Fatal("kinesisClient did not return after too many early candidates")
+	}
+
+	select {
+	case err := <-serverErr:
+		if err != nil {
+			t.Fatal(err)
+		}
+	default:
+	}
+
+	if res.err == nil || !strings.Contains(res.err.Error(), "too many candidates before answer") {
+		t.Fatalf("err = %v, want too many candidates before answer", res.err)
+	}
+	if res.prod != nil {
+		t.Fatal("kinesisClient returned a producer with its error")
+	}
+}
+
+// connectWithAnswerer runs kinesisClient against a pion answerer that answers
+// the offer with answer, and requires both ends to reach connected.
+func connectWithAnswerer(t *testing.T, answer func(ws *websocket.Conn, answerer *pion.PeerConnection, deadline time.Time) error) {
+	t.Helper()
 	skipWithoutNetwork(t)
 
 	api, err := webrtc.NewAPI()
@@ -201,20 +262,17 @@ func TestKinesisTrickledAnswerConnects(t *testing.T) {
 		}
 	})
 
+	// one deadline for every wait, to stay inside the package test timeout
+	deadline := time.Now().Add(3 * time.Second)
+
 	serverErr := make(chan error, 1)
 	rawURL, closeSignaling := kinesisSignaling(t, func(ws *websocket.Conn) {
-		err := answerWithTrickle(ws, answerer)
+		err := answer(ws, answerer, deadline)
 		serverErr <- err
 		if err != nil {
 			return // closing the connection ends the client's wait
 		}
-		// ignore the client's own candidates until it hangs up
-		for {
-			var req kinesisRequest
-			if ws.ReadJSON(&req) != nil {
-				return
-			}
-		}
+		drainKinesis(ws)
 	})
 
 	results := startKinesisClient(t, rawURL, closeSignaling)
@@ -222,7 +280,7 @@ func TestKinesisTrickledAnswerConnects(t *testing.T) {
 	var res kinesisResult
 	select {
 	case res = <-results:
-	case <-time.After(4 * time.Second):
+	case <-time.After(time.Until(deadline)):
 		t.Fatal("kinesisClient did not connect in time")
 	}
 
@@ -232,7 +290,7 @@ func TestKinesisTrickledAnswerConnects(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(time.Until(deadline)):
 		t.Fatal("answerer did not finish its answer")
 	}
 
@@ -245,17 +303,99 @@ func TestKinesisTrickledAnswerConnects(t *testing.T) {
 
 	select {
 	case <-connected:
-	case <-time.After(4 * time.Second):
+	case <-time.After(time.Until(deadline)):
 		t.Fatal("answerer did not reach connected")
 	}
 }
 
-func answerWithTrickle(ws *websocket.Conn, answerer *pion.PeerConnection) error {
-	_ = ws.SetReadDeadline(time.Now().Add(4 * time.Second))
+// answerWithTrickle sends the answer first, then the answerer's candidates.
+func answerWithTrickle(ws *websocket.Conn, answerer *pion.PeerConnection, deadline time.Time) error {
+	answer, err := prepareAnswer(ws, answerer, deadline)
+	if err != nil {
+		return err
+	}
+	if err = writeKinesis(ws, "SDP_ANSWER", answer); err != nil {
+		return err
+	}
+
+	// gathering starts only now, after the answer has gone
+	answerer.OnICECandidate(func(c *pion.ICECandidate) {
+		if c != nil {
+			_ = writeKinesis(ws, "ICE_CANDIDATE", c.ToJSON())
+		}
+	})
+	return answerer.SetLocalDescription(answer)
+}
+
+// answerWithEarlyCandidates sends maxEarlyCandidates candidates, the
+// answerer's own among them, then an answer the client rejects, and only
+// then the real answer.
+func answerWithEarlyCandidates(ws *websocket.Conn, answerer *pion.PeerConnection, deadline time.Time) error {
+	answer, err := prepareAnswer(ws, answerer, deadline)
+	if err != nil {
+		return err
+	}
+
+	// pion ends gathering with a nil candidate; closing the channel after the
+	// last append makes own safe to read once it is closed
+	var own []string
+	gathered := make(chan struct{})
+	answerer.OnICECandidate(func(c *pion.ICECandidate) {
+		if c == nil {
+			close(gathered)
+			return
+		}
+		own = append(own, c.ToJSON().Candidate)
+	})
+	if err = answerer.SetLocalDescription(answer); err != nil {
+		return err
+	}
+	select {
+	case <-gathered:
+	case <-time.After(time.Until(deadline)):
+		return errors.New("answerer did not finish gathering")
+	}
+
+	if len(own) == 0 {
+		return errors.New("answerer gathered no candidates")
+	}
+
+	padding := maxEarlyCandidates - len(own) - 3
+	if padding < 0 {
+		return fmt.Errorf("answerer gathered %d candidates, too many to send %d", len(own), maxEarlyCandidates)
+	}
+
+	candidates := []string{unusableCandidate(0), "candidate:not-a-candidate"}
+	for i := 1; i <= padding; i++ {
+		candidates = append(candidates, unusableCandidate(i))
+	}
+	candidates = append(candidates, own...)
+	candidates = append(candidates, unusableCandidate(padding+1))
+
+	for _, candidate := range candidates {
+		if err = writeCandidate(ws, candidate); err != nil {
+			return err
+		}
+	}
+
+	// an answer the client rejects must not cost it the candidates it holds
+	bad := pion.SessionDescription{Type: pion.SDPTypeAnswer, SDP: "not an answer"}
+	if err = writeKinesis(ws, "SDP_ANSWER", bad); err != nil {
+		return err
+	}
+
+	// the answer from CreateAnswer, which carries no candidates
+	return writeKinesis(ws, "SDP_ANSWER", answer)
+}
+
+// prepareAnswer reads the client's offer, drops the candidates it carries,
+// and returns an answer that carries none either.
+func prepareAnswer(ws *websocket.Conn, answerer *pion.PeerConnection, deadline time.Time) (pion.SessionDescription, error) {
+	_ = ws.SetReadDeadline(deadline)
 
 	offer, err := readOffer(ws)
 	if err != nil {
-		return err
+		return pion.SessionDescription{}, err
 	}
 	_ = ws.SetReadDeadline(time.Time{})
 
@@ -271,27 +411,37 @@ func answerWithTrickle(ws *websocket.Conn, answerer *pion.PeerConnection) error 
 		Type: pion.SDPTypeOffer, SDP: strings.Join(lines, ""),
 	})
 	if err != nil {
-		return err
+		return pion.SessionDescription{}, err
 	}
 
 	answer, err := answerer.CreateAnswer(nil)
 	if err != nil {
-		return err
+		return pion.SessionDescription{}, err
 	}
 	if strings.Contains(answer.SDP, "a=candidate:") {
-		return errors.New("answer already carries candidates")
+		return pion.SessionDescription{}, errors.New("answer already carries candidates")
 	}
-	if err = writeKinesis(ws, "SDP_ANSWER", answer); err != nil {
-		return err
-	}
+	return answer, nil
+}
 
-	// gathering starts only now, after the answer has gone
-	answerer.OnICECandidate(func(c *pion.ICECandidate) {
-		if c != nil {
-			_ = writeKinesis(ws, "ICE_CANDIDATE", c.ToJSON())
+// unusableCandidate is a valid host candidate in TEST-NET-1 (RFC 5737), which
+// is never reachable
+func unusableCandidate(i int) string {
+	return fmt.Sprintf("candidate:%d 1 udp 2130706431 192.0.2.1 %d typ host", 1000+i, 10000+i)
+}
+
+func writeCandidate(ws *websocket.Conn, candidate string) error {
+	return writeKinesis(ws, "ICE_CANDIDATE", pion.ICECandidateInit{Candidate: candidate})
+}
+
+// drainKinesis ignores the client's messages until it hangs up
+func drainKinesis(ws *websocket.Conn) {
+	for {
+		var req kinesisRequest
+		if ws.ReadJSON(&req) != nil {
+			return
 		}
-	})
-	return answerer.SetLocalDescription(answer)
+	}
 }
 
 // sessionTrickle reports whether the session section has exactly
