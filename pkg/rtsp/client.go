@@ -442,7 +442,10 @@ func (c *Conn) setupMedia(media *core.Media) (byte, error) {
 		// Transport: RTP/AVP/TCP;ssrc=22345682;interleaved=0-1
 		// Escam Q6 has a bug:
 		// Transport: RTP/AVP;unicast;destination=192.168.1.111;source=192.168.1.222;interleaved=0-1
-		s := core.Between(transport, "interleaved=", "-")
+		// Akuvox answers with a single channel for the backchannel:
+		// Transport: RTP/AVP;interleaved=3;mode="PLAY"
+		s := core.Between(transport, "interleaved=", ";")
+		s, _, _ = strings.Cut(s, "-")
 		i, err := strconv.Atoi(s)
 		if err != nil {
 			return 0, fmt.Errorf("wrong transport: %s", transport)
