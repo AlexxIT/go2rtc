@@ -22,14 +22,22 @@ type gopCache struct {
 	isKeyframe func(payload []byte) bool
 	isParamSet func(payload []byte) bool
 
+	rtp bool // RTP packets: an access unit can span many packets
+
 	packets []*Packet
 	size    int
 	ts      uint32 // timestamp of the keyframe that starts the GOP
 	valid   bool   // packets start with a keyframe
+
+	// prev is the previous GOP while the new keyframe is still arriving.
+	// A big keyframe (1 MB for 4K H265) can take a camera hundreds of
+	// milliseconds to send; a viewer that joins meanwhile gets prev and the
+	// partial keyframe, so it doesn't wait for the rest.
+	prev []*Packet
 }
 
 func newGOPCache(codec *Codec) *gopCache {
-	g := &gopCache{}
+	g := &gopCache{rtp: codec.IsRTP()}
 
 	switch codec.Name {
 	case CodecH264:
@@ -52,6 +60,10 @@ func newGOPCache(codec *Codec) *gopCache {
 }
 
 func (g *gopCache) add(packet *Packet) {
+	if g.prev != nil && packet.Timestamp != g.ts {
+		g.prev = nil // the keyframe access unit is complete
+	}
+
 	if g.isKeyframe(packet.Payload) && !(g.valid && packet.Timestamp == g.ts) {
 		// A new keyframe starts a new GOP. Keep the packets of the same
 		// access unit that came before it (SPS, PPS, SEI) and parameter sets
@@ -59,6 +71,13 @@ func (g *gopCache) add(packet *Packet) {
 		i := len(g.packets)
 		for i > 0 && (g.packets[i-1].Timestamp == packet.Timestamp || g.isParamSet(g.packets[i-1].Payload)) {
 			i--
+		}
+
+		// Keep the old GOP until the keyframe is complete. Its backing array
+		// is never appended to again: g.packets gets a new one below.
+		g.prev = nil
+		if g.valid && g.rtp && !packet.Marker && i > 0 {
+			g.prev = g.packets[:i]
 		}
 
 		// A new slice, so the old GOP can be freed (snapshots hold their own).
@@ -81,12 +100,17 @@ func (g *gopCache) add(packet *Packet) {
 	g.packets = append(g.packets, packet)
 	g.size += len(packet.Payload)
 
+	if g.prev != nil && packet.Marker {
+		g.prev = nil // the last packet of the keyframe access unit
+	}
+
 	if g.size > GOPCacheMaxSize {
 		g.reset()
 	}
 }
 
 func (g *gopCache) reset() {
+	g.prev = nil
 	g.packets = nil
 	g.size = 0
 	g.valid = false
@@ -96,6 +120,10 @@ func (g *gopCache) reset() {
 func (g *gopCache) snapshot() []*Packet {
 	if !g.valid {
 		return nil
+	}
+	if g.prev != nil {
+		// The new keyframe is incomplete: start from the previous one.
+		return append(slices.Clip(slices.Clone(g.prev)), g.packets...)
 	}
 	return slices.Clone(g.packets)
 }

@@ -308,10 +308,11 @@ func TestGOPCacheParamSetsOtherTimestamp(t *testing.T) {
 	r.Input(pkt(5, 400, rtpP))
 	r.Input(pkt(6, 500, rtpSPS))
 	r.Input(pkt(7, 600, rtpIDRStart))
+	r.Input(pkt(8, 700, rtpP)) // completes the keyframe access unit
 
 	got := seqs(r.gop.snapshot())
-	if len(got) != 2 || got[0] != 6 || got[1] != 7 {
-		t.Fatalf("got %v, want [6 7]", got)
+	if !equal(got, []uint16{6, 7, 8}) {
+		t.Fatalf("got %v, want [6 7 8]", got)
 	}
 }
 
@@ -336,4 +337,58 @@ func TestIsParamSet(t *testing.T) {
 			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
 		}
 	}
+}
+
+// A big keyframe arrives over hundreds of milliseconds. Until its last packet
+// (RTP marker) or the next access unit arrives, a snapshot starts from the
+// previous keyframe, so a new viewer doesn't wait for the rest.
+func TestGOPCacheIncompleteKeyframe(t *testing.T) {
+	withGOPCache(t)
+	r := h264RTPReceiver()
+	var seq uint16
+	var ts uint32
+	gop(r, &seq, &ts, 2) // seq 0..5, complete
+
+	marker := func(p *Packet) *Packet { p.Marker = true; return p }
+	r.Input(pkt(6, ts, rtpSPS))
+	r.Input(pkt(7, ts, rtpPPS))
+	r.Input(pkt(8, ts, rtpIDRStart))
+	r.Input(pkt(9, ts, []byte{0x7c, 0x05, 0xcc})) // FU-A middle
+
+	want := []uint16{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+	if got := seqs(r.gop.snapshot()); !equal(got, want) {
+		t.Fatalf("mid-keyframe: got %v, want %v", got, want)
+	}
+
+	r.Input(marker(pkt(10, ts, rtpIDREnd)))
+	if got := seqs(r.gop.snapshot()); !equal(got, []uint16{6, 7, 8, 9, 10}) {
+		t.Fatalf("after marker: got %v", got)
+	}
+
+	// Without a marker, the next timestamp completes the keyframe.
+	ts += 3000
+	r.Input(pkt(11, ts, rtpP))
+	ts += 3000
+	r.Input(pkt(12, ts, rtpSPS))
+	r.Input(pkt(13, ts, rtpIDRStart))
+	if got := seqs(r.gop.snapshot()); len(got) != 8 || got[0] != 6 {
+		t.Fatalf("mid-keyframe 2: got %v", got)
+	}
+	ts += 3000
+	r.Input(pkt(14, ts, rtpP))
+	if got := seqs(r.gop.snapshot()); !equal(got, []uint16{12, 13, 14}) {
+		t.Fatalf("after next timestamp: got %v", got)
+	}
+}
+
+func equal(a, b []uint16) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
