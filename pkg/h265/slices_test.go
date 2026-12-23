@@ -118,7 +118,7 @@ func TestSlicesKeyframe(t *testing.T) {
 	}
 }
 
-// The parameter sets of the next keyframe end the collected picture.
+// Slices as single NAL units, with SEI before and between them.
 func TestSlicesSingleNALUAndSEI(t *testing.T) {
 	s := newTestStream()
 	s.picture(1000, 1)

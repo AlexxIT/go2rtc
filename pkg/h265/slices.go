@@ -15,8 +15,9 @@ const maxPictureSize = 5 * 1024 * 1024
 // first slice.
 //
 // Access units are passed through unchanged until one that begins a picture is
-// followed, without loss, by one that begins with a later slice. From then on slices are collected until the next picture begins, which
-// delays the output by one frame.
+// followed, without loss, by one that begins with a later slice. From then on
+// slices are collected until the next picture begins, which delays the output
+// by one frame.
 type sliceJoiner struct {
 	handler core.HandlerFunc
 
