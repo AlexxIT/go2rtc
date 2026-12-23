@@ -43,13 +43,14 @@ func TestGetAccessoriesChunked(t *testing.T) {
 					"1b\r\n{\"accessories\":[{\"aid\":1}]}\r\n",
 				// Last chunk in a separate packet.
 				"0\r\n\r\n",
-				"HTTP/1.1 200 OK\r\nContent-Type: application/hap+json\r\nContent-Length: 27\r\n\r\n" +
-					"{\"accessories\":[{\"aid\":2}]}",
+				"HTTP/1.1 200 OK\r\nContent-Type: application/hap+json\r\nContent-Length: 36\r\n\r\n" +
+					// Bridges can use IDs above 8 and 32 bits.
+					"{\"accessories\":[{\"aid\":4298319548}]}",
 			}}
 			c := &Client{Conn: conn, reader: bufio.NewReaderSize(conn, size)}
 
 			// The second request must not consume the last chunk of the first response.
-			for _, want := range []uint8{1, 2} {
+			for _, want := range []uint64{1, 4298319548} {
 				got, err := c.GetAccessories()
 				if err != nil {
 					t.Fatal(err)

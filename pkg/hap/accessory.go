@@ -27,7 +27,7 @@ var EVPRPW = []string{"ev", "pr", "pw"}
 var EVPR = []string{"ev", "pr"}
 
 type Accessory struct {
-	AID      uint8      `json:"aid"` // 150 unique accessories per bridge
+	AID      uint64     `json:"aid"` // bridges can use any 64-bit ID
 	Services []*Service `json:"services"`
 }
 
