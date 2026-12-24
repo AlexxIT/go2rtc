@@ -150,3 +150,21 @@ func TestLinuxExitWithoutGroupCleanup(t *testing.T) {
 		t.Fatalf("descendant %d was stopped: %s (%v)", pid, stat, err)
 	}
 }
+
+func TestLinuxGraceAfterEarlyLeaderExit(t *testing.T) {
+	t.Parallel()
+
+	const grace = 100 * time.Millisecond
+	p := startHelper(t, "hold", Options{
+		KillSignal: syscall.SIGTERM, KillTimeout: grace,
+	})
+
+	started := time.Now()
+	_ = p.Close()
+	if err := wait(t, p); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed < grace {
+		t.Fatalf("cleanup after %v, before %v grace period", elapsed, grace)
+	}
+}

@@ -80,7 +80,7 @@ func waitProcess(cmd *exec.Cmd, stop <-chan struct{}, sig os.Signal, grace time.
 				if err != nil {
 					return failWait(cmd, err)
 				}
-				// Keep the leader PID reserved until the grace period expires.
+				// The leader's exit cannot establish that the group is empty.
 				<-timer.C
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
 				_ = cmd.Process.Kill()
