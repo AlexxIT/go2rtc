@@ -35,7 +35,10 @@ var (
 // sweepFn is sweepPorts; tests replace it.
 var sweepFn = sweepPorts
 
-var errSweepBackoff = errors.New("port sweep found nothing recently")
+var (
+	errSweepBackoff = errors.New("port sweep found nothing recently")
+	errNoAddress    = errors.New("no LAN address")
+)
 
 type sweepState struct {
 	port   int           // port the last sweep found, 0 for none
@@ -60,6 +63,16 @@ func knownPort(key string) int {
 		return s.port
 	}
 	return 0
+}
+
+// rememberPort stores a port that the TUTK servers gave.
+func rememberPort(key string, port int) {
+	sweepMu.Lock()
+	defer sweepMu.Unlock()
+	if sweeps[key] == nil {
+		sweeps[key] = &sweepState{}
+	}
+	sweeps[key].port = port
 }
 
 // forgetPort drops port for key when the camera no longer answers there.
@@ -194,24 +207,49 @@ func isDiscoReply(b []byte) bool {
 
 // discover runs discovery at c.addr. With sweep, it first tries the port a
 // sweep found before, and sweeps for the port when c.addr does not answer.
-func (c *DTLSConn) discover(sweep bool) error {
-	if !sweep {
-		return c.discovery()
+// With remote, it asks the TUTK servers when c.addr does not answer, and
+// before the sweep: they also know the port.
+func (c *DTLSConn) discover(sweep, remote bool) error {
+	lan := *c.addr
+	if remote && isRemoteUID(c.uid) {
+		if c.tryRemote() == nil {
+			return nil
+		}
+		setRemoteUID(c.uid, false)
+		c.addr = &net.UDPAddr{IP: lan.IP, Port: lan.Port, Zone: lan.Zone}
 	}
-	key := sweepKey(c.addr.IP, c.uid)
-	lan := c.addr.Port
-	if port := knownPort(key); port != 0 {
+
+	key := sweepKey(lan.IP, c.uid)
+	if port := knownPort(key); sweep && port != 0 {
 		c.addr.Port = port
 		if c.discovery() == nil {
 			return nil
 		}
 		forgetPort(key, port)
-		c.addr.Port = lan
+		c.addr.Port = lan.Port
 	}
-	err := c.discovery()
-	if err == nil {
-		return nil
+
+	err := errNoAddress
+	if lan.IP != nil {
+		if err = c.discovery(); err == nil {
+			return nil
+		}
 	}
+	if remote {
+		rerr := c.tryRemote()
+		if rerr == nil {
+			if sweep && c.addr.IP.Equal(lan.IP) {
+				rememberPort(key, c.addr.Port)
+			}
+			return nil
+		}
+		err = fmt.Errorf("%w; %w", err, rerr)
+		c.addr = &lan
+	}
+	if !sweep || lan.IP == nil {
+		return err
+	}
+
 	probes := [][]byte{tutk.TransCodeBlob(c.msgDisco(1)), c.msgDiscoCC51(0, 0, false)}
 	port, serr := findPort(key, c.addr.IP, probes, c.verbose)
 	if serr != nil {

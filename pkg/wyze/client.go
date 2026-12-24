@@ -70,6 +70,7 @@ type Client struct {
 	hlType  uint32 // non-DTLS IOCtrl ctrl_type wrapping HL (URL: hltype)
 	noAudio bool   // URL audio=false: no audio track, no intercom
 	sweep   bool   // URL sweep=true: find the camera's port by a sweep
+	remote  bool   // URL remote=true: find a camera that is not on the LAN with the TUTK servers
 
 	closed  bool
 	closeMu sync.Mutex
@@ -117,6 +118,7 @@ func Dial(rawURL string) (*Client, error) {
 		hlType:  parseHLType(query.Get("hltype")),
 		noAudio: query.Get("audio") == "false",
 		sweep:   query.Get("sweep") == "true",
+		remote:  query.Get("remote") == "true",
 
 		parentEnr: query.Get("parent_enr"),
 		parentMac: query.Get("parent_mac"),
@@ -379,7 +381,7 @@ func (c *Client) connect() error {
 		return nil
 	}
 
-	conn, err := dtls.DialDTLS(host, port, c.uid, c.authKey, c.dtlsEnr(), c.verbose, c.sweep)
+	conn, err := dtls.DialDTLS(host, port, c.uid, c.authKey, c.dtlsEnr(), c.verbose, c.sweep, c.remote)
 	if err != nil {
 		return fmt.Errorf("wyze: connect failed: %w", err)
 	}

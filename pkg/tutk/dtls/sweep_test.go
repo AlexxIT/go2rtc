@@ -190,7 +190,7 @@ func TestDiscoverSweepsThenReusesPort(t *testing.T) {
 	}
 
 	c := dial()
-	if err := c.discover(true); err != nil {
+	if err := c.discover(true, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.remoteAddr().Port; got != camPort {
@@ -201,7 +201,7 @@ func TestDiscoverSweepsThenReusesPort(t *testing.T) {
 	// on the LAN search port.
 	start := time.Now()
 	c = dial()
-	if err := c.discover(true); err != nil {
+	if err := c.discover(true, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.remoteAddr().Port; got != camPort {

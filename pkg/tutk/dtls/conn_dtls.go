@@ -137,7 +137,9 @@ type DTLSConn struct {
 
 // DialDTLS connects to the camera at host. With sweep and no port, a camera
 // that does not answer on 32761 is swept for its own port (see sweep.go).
-func DialDTLS(host string, port int, uid, authKey, enr string, verbose, sweep bool) (*DTLSConn, error) {
+// With remote, a camera that does not answer at host is found with the TUTK
+// servers (see remote.go).
+func DialDTLS(host string, port int, uid, authKey, enr string, verbose, sweep, remote bool) (*DTLSConn, error) {
 	udp, err := net.ListenUDP("udp", nil)
 	if err != nil {
 		return nil, err
@@ -167,7 +169,7 @@ func DialDTLS(host string, port int, uid, authKey, enr string, verbose, sweep bo
 		rxSeqEnd:   0xffff,
 	}
 
-	if err = c.discover(sweep); err != nil {
+	if err = c.discover(sweep, remote); err != nil {
 		_ = c.Close()
 		return nil, err
 	}
@@ -706,27 +708,34 @@ func (c *DTLSConn) discovery() error {
 			continue
 		}
 
-		// CC51 protocol
-		if n >= packetSizeCC51 && string(buf[:2]) == magicCC51 {
-			if binary.LittleEndian.Uint16(buf[4:]) == cmdDiscoCC51 {
-				c.addr, c.isCC51, c.ticket = addr, true, binary.LittleEndian.Uint16(buf[14:])
-				if n >= 24 {
-					copy(c.sid, buf[16:24])
-				}
-				return c.discoDoneCC51()
-			}
-			continue
-		}
-
-		// IOTC Protocol (Basis)
-		data := tutk.ReverseTransCodeBlob(buf[:n])
-		if len(data) >= 16 && binary.LittleEndian.Uint16(data[8:]) == cmdDiscoRes {
-			c.addr, c.isCC51 = addr, false
-			return c.discoDone()
+		if c.discoReply(buf[:n], addr) {
+			return c.discoFinish()
 		}
 	}
 
 	return fmt.Errorf("discovery timeout")
+}
+
+// discoReply takes the address and the protocol from a discovery reply. It is
+// false for another packet.
+func (c *DTLSConn) discoReply(b []byte, addr *net.UDPAddr) bool {
+	if !isDiscoReply(b) {
+		return false
+	}
+	c.addr = addr
+	c.isCC51 = len(b) >= packetSizeCC51 && string(b[:2]) == magicCC51
+	if c.isCC51 {
+		c.ticket = binary.LittleEndian.Uint16(b[14:])
+		copy(c.sid, b[16:24])
+	}
+	return true
+}
+
+func (c *DTLSConn) discoFinish() error {
+	if c.isCC51 {
+		return c.discoDoneCC51()
+	}
+	return c.discoDone()
 }
 
 func (c *DTLSConn) discoDone() error {

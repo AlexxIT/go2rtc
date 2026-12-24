@@ -57,6 +57,7 @@ wyze://[IP]?uid=[P2P_ID]&enr=[ENR]&mac=[MAC]&model=[MODEL]&subtype=[hd|sd]&dtls=
 | `subtype`    | Camera resolution: `hd` or `sd` (default: `hd`)     |
 | `audio`      | `false`: no audio track and no intercom             |
 | `sweep`      | `true`: find the port of a camera that does not answer on 32761 by a port sweep (DTLS) |
+| `remote`     | `true`: find a camera that does not answer on the LAN with the TUTK servers (DTLS) |
 | `parent_mac` | Base station MAC, for cameras behind a base station |
 | `parent_enr` | Base station ENR, for cameras behind a base station |
 
@@ -71,6 +72,19 @@ streams:
   wyze_hd: wyze://...&subtype=hd
   wyze_sd: wyze://...&subtype=sd
 ```
+
+### Cameras on Another Network
+
+With `remote=true`, go2rtc asks the TUTK servers for a camera that does not answer at its IP. The servers give the camera's public address, and the camera opens its router for this connection. Port forwarding is not necessary. `IP` can be empty.
+
+```yaml
+streams:
+  wyze_remote: wyze://192.168.1.123?uid=WYZEUID1234567890AB&enr=xxx&mac=AABBCCDDEEFF&model=HL_CAM4&dtls=true&remote=true
+```
+
+- The connection is direct. If one of the two routers does not permit that, the dial fails: relay is not supported.
+- The first dial waits 5 seconds for the LAN. After a session over the internet, the next dial starts with the servers.
+- UDP to ports 10240 and 3478 must be open to the internet.
 
 ### Cameras Behind a Base Station
 
