@@ -226,7 +226,7 @@ func TestGetParamsRequest(t *testing.T) {
 	if !ok || code != KCmdCheckCameraParams {
 		t.Fatalf("code = %d ok = %v, want %d", code, ok, KCmdCheckCameraParams)
 	}
-	want := []byte{10, 1, 2, 3, 4, 5, 6, 7, 13, 21, 50}
+	want := []byte{16, 1, 2, 3, 4, 5, 6, 7, 8, 13, 15, 21, 23, 24, 26, 47, 50}
 	if !bytes.Equal(payload, want) {
 		t.Fatalf("payload = %v, want %v", payload, want)
 	}

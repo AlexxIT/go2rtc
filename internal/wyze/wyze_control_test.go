@@ -37,6 +37,7 @@ type fakeProducer struct {
 	paramIDs  []byte
 	ir        *wyze.IRGroups
 	night     byte
+	picture   map[string]any
 	ctrlErr   error
 }
 

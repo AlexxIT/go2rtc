@@ -89,6 +89,7 @@ type Client struct {
 	cruiseReadMu sync.Mutex          // queues GetCruisePoints callers (one K11010 wait at a time)
 	irMu         sync.Mutex          // queues GetIRGroups and SetIRGroups callers
 	nightMu      sync.Mutex          // queues GetNightTrigger and SetNightTrigger callers
+	lightMu      sync.Mutex          // queues GetLight callers
 	ctrlWaits    map[uint16]struct{} // opcodes with an outstanding SendControlWait
 }
 

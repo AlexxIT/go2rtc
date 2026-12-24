@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ type controller interface {
 	SetFPS(fps int) error
 	GetParams(ids []byte) (json.RawMessage, error)
 	GetVideoParam() (*wyze.VideoParam, error)
+	pictureController
 }
 
 type controlSpec struct {
@@ -82,7 +84,7 @@ var controlEndpoints = []controlSpec{
 }
 
 func registerControlEndpoints() {
-	for _, spec := range controlEndpoints {
+	for _, spec := range slices.Concat(controlEndpoints, pictureEndpoints) {
 		api.HandleFunc("api/wyze/"+spec.name, withWake(spec.method, spec.handler))
 	}
 }

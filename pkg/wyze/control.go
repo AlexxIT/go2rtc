@@ -79,8 +79,8 @@ const (
 	KCmdGetSpotlight = 10640
 	KCmdSetSpotlight = 10646 // [status:1]
 
-	// Integrated light (HL_CFL2, HL_BC), names from the Wyze app:
-	// getIntegratedFloodlightInfo, setIntegratedFloodlightInfo. JSON payload.
+	// Integrated light (HL_CFL2, HL_BC): getIntegratedFloodlightInfo and
+	// setIntegratedFloodlightInfo of the mrlt8 catalog. JSON payload.
 	KCmdGetFloodlight = 10788
 	KCmdSetFloodlight = 10790
 
@@ -420,7 +420,7 @@ type CruisePoint struct {
 	Time       byte   `json:"time"`
 }
 
-// cruisePointWait is the wait the Wyze app uses when none is given.
+// cruisePointWait is the wait when none is given.
 const cruisePointWait = 10
 
 // GetCruisePoints reads the stored cruise points with K11010.
@@ -533,8 +533,10 @@ func (c *Client) checkVideoParamLayout(name string) error {
 
 // DefaultParamIDs are the K10020 ids the old bridge read in one call:
 // status light, night vision, bitrate, resolution, fps, hor flip, ver flip,
-// motion detection, motion tagging, IR LED.
-var DefaultParamIDs = []byte{1, 2, 3, 4, 5, 6, 7, 13, 21, 50}
+// motion detection, motion tagging, IR LED. The others are time watermark 8,
+// sound detection 15, motion and sound sensitivity 23 and 24 (1 to 255),
+// record sound 26, logo watermark 47.
+var DefaultParamIDs = []byte{1, 2, 3, 4, 5, 6, 7, 8, 13, 15, 21, 23, 24, 26, 47, 50}
 
 // GetParams reads camera settings with K10020 [count, id...]. The camera
 // answers with a JSON object, one key per id. Firmware 4.50.4 and 4.51-4.53
@@ -602,7 +604,7 @@ func parseVideoParam(hl []byte) (*VideoParam, error) {
 }
 
 // flipValue is the K10052 and K10050 flip byte: 1 is the normal image,
-// 2 is flipped (V3, V4). The Wyze app's "Rotate 180" sets both to 2.
+// 2 is flipped (V3, V4). Both at 2 turn the picture by 180 degrees.
 func flipValue(on bool) byte {
 	if on {
 		return 2
