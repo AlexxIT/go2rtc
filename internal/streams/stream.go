@@ -130,6 +130,24 @@ func (s *Stream) stopProducers() {
 	}
 }
 
+func (s *Stream) stop() {
+	s.mu.Lock()
+	producers := slices.Clone(s.producers)
+	consumers := s.consumers
+	s.consumers = nil
+	s.mu.Unlock()
+
+	// A viewer blocked on network I/O must not delay any producer's stop.
+	var wg sync.WaitGroup
+	for _, prod := range producers {
+		wg.Go(prod.stop)
+	}
+	for _, cons := range consumers {
+		wg.Go(func() { _ = cons.Stop() })
+	}
+	wg.Wait()
+}
+
 func (s *Stream) MarshalJSON() ([]byte, error) {
 	producers, consumers := s.snapshot()
 	var info = struct {

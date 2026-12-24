@@ -218,6 +218,10 @@ func Open(source, command string, query url.Values, input Input) (_ core.Produce
 		log.Error().Err(err).Str("source", source).Send()
 		return nil, err
 	}
+	// The producer may still be probing its output when shutdown begins.
+	// Closing here sends the configured signal and interrupts pending pipe I/O.
+	unregisterStop := streams.OnShutdown(func() { _ = process.Close() })
+	defer unregisterStop()
 
 	// A transcoder may need input before it can announce its output tracks.
 	if input != nil {
