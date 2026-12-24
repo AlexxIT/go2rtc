@@ -210,6 +210,7 @@ func asyncHandler(tr *ws.Transport, msg *ws.Message) (err error) {
 	// 1. SetOffer, so we can get remote client codecs
 	if err = conn.SetOffer(offer.SDP); err != nil {
 		log.Warn().Err(err).Caller().Send()
+		_ = conn.Close()
 		return err
 	}
 
@@ -231,6 +232,7 @@ func asyncHandler(tr *ws.Transport, msg *ws.Message) (err error) {
 
 	if err != nil {
 		log.Error().Err(err).Caller().Send()
+		_ = conn.Close()
 		return err
 	}
 
@@ -329,6 +331,7 @@ func ExchangeSDP(stream *streams.Stream, offer, desc, userAgent string) (answer 
 
 	if err = conn.SetOffer(offer); err != nil {
 		log.Warn().Err(err).Caller().Send()
+		_ = conn.Close()
 		return
 	}
 
@@ -352,6 +355,7 @@ func ExchangeSDP(stream *streams.Stream, offer, desc, userAgent string) (answer 
 
 	if err != nil {
 		log.Error().Err(err).Caller().Send()
+		_ = conn.Close()
 	}
 
 	return
