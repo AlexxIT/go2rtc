@@ -1,10 +1,12 @@
 package streams
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
@@ -153,6 +155,27 @@ var log zerolog.Logger
 
 var streams = map[string]*Stream{}
 var streamsMu sync.Mutex
+var errShuttingDown = errors.New("streams: shutting down")
+
+type shutdownState struct {
+	context.Context
+	cancel context.CancelFunc
+}
+
+var shutdown atomic.Pointer[shutdownState]
+
+func init() {
+	shutdown.Store(newShutdownState())
+}
+
+func newShutdownState() *shutdownState {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &shutdownState{Context: ctx, cancel: cancel}
+}
+
+func isShuttingDown() bool {
+	return shutdown.Load().Err() != nil
+}
 
 // snapshot copies the registry so callers can inspect streams without holding streamsMu.
 func snapshot() map[string]*Stream {
@@ -192,14 +215,34 @@ func GetAllSources() map[string][]string {
 	return sources
 }
 
-func Stop() {
-	var wg sync.WaitGroup
-	for _, stream := range snapshot() {
-		wg.Add(1)
-		go func(s *Stream) {
-			defer wg.Done()
-			s.Stop()
-		}(stream)
+// OnShutdown registers cancellation for a source that is still being opened.
+func OnShutdown(stop func()) func() bool {
+	return context.AfterFunc(shutdown.Load(), stop)
+}
+
+func Stop(ctx context.Context) {
+	streamsMu.Lock()
+	shutdown.Load().cancel()
+	// Multiple names can alias the same stream.
+	active := make(map[*Stream]struct{}, len(streams))
+	for _, stream := range streams {
+		active[stream] = struct{}{}
 	}
-	wg.Wait()
+	streamsMu.Unlock()
+
+	var wg sync.WaitGroup
+	for stream := range active {
+		wg.Go(stream.stop)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		log.Warn().Err(ctx.Err()).Msg("[streams] shutdown interrupted")
+	}
 }

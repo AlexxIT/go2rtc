@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -38,6 +39,9 @@ type Producer struct {
 	state    state
 	mu       sync.Mutex
 	workerID int
+	stopping atomic.Bool
+
+	reconnects sync.WaitGroup
 
 	// infoMu protects url and conn for readers that must not wait for
 	// Dial or reconnect. Connection writes also hold mu.
@@ -104,6 +108,10 @@ func (p *Producer) Dial() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if p.isStopping() {
+		return errShuttingDown
+	}
+
 	// Let new consumers try other producers instead of waiting for reconnect.
 	if p.state == stateReconnect {
 		return errReconnecting
@@ -111,6 +119,12 @@ func (p *Producer) Dial() error {
 
 	if p.state == stateNone {
 		conn, err := GetProducer(p.source())
+		if p.isStopping() {
+			if conn != nil {
+				_ = conn.Stop()
+			}
+			return errShuttingDown
+		}
 		if err != nil {
 			return err
 		}
@@ -222,11 +236,15 @@ func (p *Producer) MarshalJSON() ([]byte, error) {
 
 // internals
 
+func (p *Producer) isStopping() bool {
+	return p.stopping.Load() || isShuttingDown()
+}
+
 func (p *Producer) start() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.state != stateTracks {
+	if p.state != stateTracks || p.isStopping() {
 		return
 	}
 
@@ -239,12 +257,16 @@ func (p *Producer) start() {
 }
 
 func (p *Producer) worker(conn core.Producer, workerID int) {
+	if p.isStopping() {
+		return
+	}
+
 	// TODO: fix reconnect logic https://github.com/AlexxIT/go2rtc/pull/2728
 	started := time.Now()
 	err := conn.Start()
 
 	p.mu.Lock()
-	if p.workerID != workerID {
+	if p.workerID != workerID || p.isStopping() {
 		p.mu.Unlock()
 		return
 	}
@@ -268,7 +290,7 @@ func (p *Producer) reconnect(workerID, retry int) {
 	p.mu.Lock()
 
 	source := p.source()
-	if p.workerID != workerID {
+	if p.workerID != workerID || p.isStopping() {
 		p.mu.Unlock()
 		log.Trace().Msgf("[streams] stop reconnect url=%s", source)
 		return
@@ -277,14 +299,16 @@ func (p *Producer) reconnect(workerID, retry int) {
 	// Keep the old tracks, but allow negotiation and cleanup to proceed
 	// while opening the replacement (which may itself consume this stream).
 	p.state = stateReconnect
+	p.reconnects.Add(1)
 	p.mu.Unlock()
+	defer p.reconnects.Done()
 
 	log.Debug().Msgf("[streams] retry=%d to url=%s", retry, source)
 	conn, err := GetProducer(source)
 
-	// The last consumer may have left while the producer lock was released.
+	// The producer may have stopped while the lock was released.
 	p.mu.Lock()
-	if p.workerID != workerID {
+	if p.workerID != workerID || p.isStopping() {
 		p.mu.Unlock()
 		if conn != nil {
 			_ = conn.Stop()
@@ -423,8 +447,13 @@ func (p *Producer) stopUnusedLocked() {
 }
 
 func (p *Producer) stop() {
+	p.stopping.Store(true)
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	defer func() {
+		// The reconnect must reacquire mu before it can close a stale connection.
+		p.mu.Unlock()
+		p.reconnects.Wait()
+	}()
 
 	switch p.state {
 	case stateExternal, stateNone:

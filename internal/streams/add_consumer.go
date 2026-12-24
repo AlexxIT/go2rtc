@@ -32,6 +32,10 @@ func (s *Stream) AddConsumerForProducer(cons core.Consumer, skip []string) error
 }
 
 func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew bool, skip []string) (err error) {
+	if isShuttingDown() {
+		return errShuttingDown
+	}
+
 	// support for multiple simultaneous pending from different consumers
 	consN := s.pending.Add(1) - 1
 	defer s.pending.Add(-1)
@@ -141,6 +145,11 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
 
 	if isNew {
 		s.mu.Lock()
+		if isShuttingDown() {
+			s.mu.Unlock()
+			_ = cons.Stop()
+			return errShuttingDown
+		}
 		s.consumers = append(s.consumers, cons)
 		s.mu.Unlock()
 	}

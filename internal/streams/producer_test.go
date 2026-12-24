@@ -300,6 +300,90 @@ func TestStopDuringReconnect(t *testing.T) {
 	}
 }
 
+type blockingStopTestProducer struct {
+	testProducer
+	stopStarted chan struct{}
+	allowStop   chan struct{}
+}
+
+func (p *blockingStopTestProducer) Stop() error {
+	close(p.stopStarted)
+	<-p.allowStop
+	return nil
+}
+
+func TestShutdownWaitsForReconnectCleanup(t *testing.T) {
+	resetTestStreams(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		old := newReconnectTestProducer()
+		replacement := &blockingStopTestProducer{
+			stopStarted: make(chan struct{}),
+			allowStop:   make(chan struct{}),
+		}
+		p := &Producer{url: "reconnect:camera", conn: old, state: stateStart, workerID: 1}
+		dialStarted, allowDial := make(chan struct{}), make(chan struct{})
+		HandleFunc("reconnect", func(string) (core.Producer, error) {
+			close(dialStarted)
+			<-allowDial
+			return replacement, nil
+		})
+
+		go p.reconnect(1, 0)
+		<-dialStarted
+		stopped := make(chan struct{})
+		go func() {
+			p.stop()
+			close(stopped)
+		}()
+
+		synctest.Wait()
+		select {
+		case <-old.done:
+		default:
+			t.Error("old connection was not stopped during reconnect dial")
+		}
+		select {
+		case <-stopped:
+			t.Error("shutdown returned during reconnect dial")
+		default:
+		}
+
+		close(allowDial)
+		<-replacement.stopStarted
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Error("shutdown returned during replacement cleanup")
+		default:
+		}
+		close(replacement.allowStop)
+		<-stopped
+	})
+}
+
+func TestShutdownRejectsPendingProducerDial(t *testing.T) {
+	resetTestStreams(t)
+
+	conn := newReconnectTestProducer()
+	HandleFunc("late", func(string) (core.Producer, error) {
+		shutdown.Load().cancel()
+		return conn, nil
+	})
+	p := NewProducer("late:camera")
+	if err := p.Dial(); err != errShuttingDown {
+		t.Fatalf("Dial returned %v, want %v", err, errShuttingDown)
+	}
+	select {
+	case <-conn.done:
+	default:
+		t.Fatal("connection opened during shutdown was not stopped")
+	}
+	if p.connection() != nil {
+		t.Fatal("connection opened during shutdown was installed")
+	}
+}
+
 func TestStopDuringReconnectBackoff(t *testing.T) {
 	resetTestStreams(t)
 

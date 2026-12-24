@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"slices"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/alsa"
 	"github.com/AlexxIT/go2rtc/internal/api"
@@ -124,5 +126,8 @@ func main() {
 	}
 
 	shell.WaitForSignal()
-	streams.Stop()
+	// A producer or viewer may be stuck even after its stop was requested.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	streams.Stop(ctx)
 }

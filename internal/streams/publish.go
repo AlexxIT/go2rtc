@@ -3,6 +3,10 @@ package streams
 import "time"
 
 func (s *Stream) Publish(url string) error {
+	if isShuttingDown() {
+		return errShuttingDown
+	}
+
 	cons, run, err := GetConsumer(url)
 	if err != nil {
 		return err
