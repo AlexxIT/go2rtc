@@ -86,9 +86,10 @@ func waitProcess(cmd *exec.Cmd, stop <-chan struct{}, sig os.Signal, grace time.
 				if hasGroupDescendants(pid) {
 					// Keep the leader PID reserved until the grace period expires.
 					<-timer.C
-					_ = syscall.Kill(-pid, syscall.SIGKILL)
-					_ = cmd.Process.Kill()
 				}
+				// The scan can miss live threads whose thread group leader has exited.
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+				_ = cmd.Process.Kill()
 				return cmd.Wait()
 			case <-timer.C:
 				// The leader has not yet been observed exiting. Kill both targets.
