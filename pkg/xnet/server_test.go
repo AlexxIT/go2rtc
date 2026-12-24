@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -69,5 +72,59 @@ func TestRequestBodyReadDeadline(t *testing.T) {
 			_ = wr.Close()
 			<-done
 		})
+	}
+}
+
+// testListener returns errs from Accept, one per call, then conn.
+type testListener struct {
+	net.Listener
+	errs []error
+	conn net.Conn
+}
+
+func (l *testListener) Accept() (net.Conn, error) {
+	if len(l.errs) > 0 {
+		err := l.errs[0]
+		l.errs = l.errs[1:]
+		return nil, err
+	}
+	return l.conn, nil
+}
+
+func TestAcceptRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
+
+		emfile := &net.OpError{Op: "accept", Net: "tcp", Err: os.NewSyscallError("accept4", syscall.EMFILE)}
+		ln := &testListener{errs: []error{emfile, emfile, emfile}, conn: conn}
+
+		var errs []error
+		start := time.Now()
+		got, err := Accept(ln, func(err error) { errs = append(errs, err) })
+		if err != nil || got != conn {
+			t.Fatalf("Accept() = %v, %v, want the connection after the errors", got, err)
+		}
+		if len(errs) != 3 || !errors.Is(errs[0], syscall.EMFILE) {
+			t.Fatalf("onError got %v, want three EMFILE errors", errs)
+		}
+		// Pauses of 5, 10 and 20 ms, as in net/http.
+		if d := time.Since(start); d != 35*time.Millisecond {
+			t.Fatalf("Accept waited %s, want 35ms", d)
+		}
+	})
+}
+
+func TestAcceptClosed(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ln.Close()
+
+	_, err = Accept(ln, func(err error) { t.Errorf("onError(%v) for a closed listener", err) })
+	if !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Accept() error = %v, want net.ErrClosed", err)
 	}
 }
