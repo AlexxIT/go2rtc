@@ -1,12 +1,9 @@
 package exec
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"os/exec"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -83,11 +80,8 @@ func waitProcess(cmd *exec.Cmd, stop <-chan struct{}, sig os.Signal, grace time.
 				if err != nil {
 					return failWait(cmd, err)
 				}
-				if hasGroupDescendants(pid) {
-					// Keep the leader PID reserved until the grace period expires.
-					<-timer.C
-				}
-				// The scan can miss live threads whose thread group leader has exited.
+				// The leader's exit cannot establish that the group is empty.
+				<-timer.C
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
 				_ = cmd.Process.Kill()
 				return cmd.Wait()
@@ -121,44 +115,4 @@ func failWait(cmd *exec.Cmd, err error) error {
 	// The exit status after a forced kill is not useful here.
 	_ = cmd.Wait()
 	return errors.Join(os.NewSyscallError("waitid", err), killErr)
-}
-
-// hasGroupDescendants reports whether any non-zombie process other than pgid
-// still belongs to the process group. On /proc read errors, it returns true
-// so the caller conservatively waits out the grace period.
-func hasGroupDescendants(pgid int) bool {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return true
-	}
-	want := strconv.Itoa(pgid)
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if name == want {
-			continue
-		}
-		pid, err := strconv.Atoi(name)
-		if err != nil || pid <= 0 {
-			continue
-		}
-		data, err := os.ReadFile("/proc/" + name + "/stat")
-		if err != nil {
-			continue
-		}
-		i := bytes.LastIndexByte(data, ')')
-		if i < 0 || i+2 >= len(data) {
-			continue
-		}
-		fields := strings.Fields(string(data[i+2:]))
-		if len(fields) < 3 || fields[0] == "Z" {
-			continue
-		}
-		if fields[2] == want {
-			return true
-		}
-	}
-	return false
 }
