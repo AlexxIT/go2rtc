@@ -174,12 +174,14 @@
               "ivideon",
               "kasa",
               "mpeg",
+              "multitrans",
               "nest",
               "ring",
               "roborock",
               "tapo",
               "tuya",
               "unifi",
+              "wyze",
               "xiaomi",
               "yandex",
               "debug",
@@ -238,6 +240,14 @@
           "type": "string",
           "default": "-hide_banner"
         },
+        "timeout": {
+          "description": "Default timeout in seconds for RTSP inputs",
+          "type": [
+            "string",
+            "integer"
+          ],
+          "default": "5"
+        },
         "output": {
           "description": "Default FFmpeg output template (override per source with #output=...)",
           "type": "string",
@@ -273,11 +283,11 @@
         },
         "rtsp": {
           "type": "string",
-          "default": "-fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}"
+          "default": "-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}"
         },
         "rtsp/udp": {
           "type": "string",
-          "default": "-fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -i {input}"
+          "default": "-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -i {input}"
         }
       },
       "additionalProperties": {
@@ -307,9 +317,17 @@
         "properties": {
           "pin": {
             "description": "HomeKit pairing PIN",
-            "type": "string",
+            "type": [
+              "string",
+              "integer"
+            ],
             "default": "19550224",
             "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99999999
+              },
               {
                 "type": "string",
                 "pattern": "^[0-9]{8}$"
@@ -479,6 +497,12 @@
         },
         "wyoming": {
           "$ref": "#/definitions/log_level"
+        },
+        "wyze": {
+          "$ref": "#/definitions/log_level"
+        },
+        "xiaomi": {
+          "$ref": "#/definitions/log_level"
         }
       }
     },
@@ -498,7 +522,10 @@
       "description": "Preload streams on startup (map stream name => probe query, default `video&audio`)",
       "type": "object",
       "additionalProperties": {
-        "type": "string",
+        "type": [
+          "string",
+          "null"
+        ],
         "examples": [
           "video&audio",
           "video"
@@ -588,6 +615,25 @@
             "type": "null"
           }
         ]
+      }
+    },
+    "wyze": {
+      "description": "Wyze accounts (map email => credentials)",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string"
+          },
+          "password": {
+            "description": "Account password or MD5 triple-hash with `md5:` prefix",
+            "type": "string"
+          }
+        }
       }
     },
     "xiaomi": {
