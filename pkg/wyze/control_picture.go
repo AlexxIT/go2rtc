@@ -116,6 +116,10 @@ func jsonInt(v any) (int, bool) {
 	return 0, false
 }
 
+// floodlightFull is full brightness in K10788 and K10790. K10820 of the
+// HL_CAM4 counts in percent.
+const floodlightFull = 255
+
 // LightInfo is the state of a camera's own light. nil is not reported.
 type LightInfo struct {
 	On             *bool `json:"on,omitempty"`
@@ -155,13 +159,15 @@ func parseLight(hl []byte) (*LightInfo, error) {
 	if err := json.Unmarshal(payload, &reply); err != nil {
 		return nil, fmt.Errorf("wyze: light response: %w", err)
 	}
-	props, state := reply.Floodlight, "switch"
+	props, state, full := reply.Floodlight, "switch", floodlightFull
 	if props == nil {
-		props, state = reply.WhiteLight, "realSwitch"
+		props, state, full = reply.WhiteLight, "realSwitch", 100
 	}
 	info := &LightInfo{On: jsonOnOff(props[state]), FlashWithSiren: jsonOnOff(props["sirenLightFlash"])}
-	if n, ok := jsonInt(props["brightness"]); ok && n >= 1 && n <= 100 {
-		info.Brightness = &n
+	if n, ok := jsonInt(props["brightness"]); ok && n >= 1 && n <= full {
+		// Rounded down, as the Wyze app does.
+		percent := max(1, n*100/full)
+		info.Brightness = &percent
 	}
 	return info, nil
 }
@@ -191,7 +197,8 @@ func (c *Client) SetLight(info LightInfo) error {
 		if *b < 1 || *b > 100 {
 			return fmt.Errorf("wyze: brightness %d outside [1,100]", *b)
 		}
-		if err := c.setFloodlight("brightness", *b); err != nil {
+		// Rounded up, so that the same percent reads back.
+		if err := c.setFloodlight("brightness", (*b*floodlightFull+99)/100); err != nil {
 			return err
 		}
 	}

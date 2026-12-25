@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -102,8 +103,16 @@ func TestLight(t *testing.T) {
 		model, reply, want string
 		code               uint16
 	}{
-		{"HL_CFL2", `{"floodlightInfo":{"switch":"1","brightness":"80","sirenLightFlash":"2"}}`,
+		{"HL_CFL2", `{"floodlightInfo":{"switch":"1","brightness":"204","sirenLightFlash":"2"}}`,
 			`{"on":true,"brightness":80,"flash_with_siren":false}`, 10788},
+		// The K10788 level is 1 to 255; the Wyze app shows 78 as 30% and
+		// 100 as 39%.
+		{"HL_BC", `{"floodlightInfo":{"brightness":"78"}}`, `{"brightness":30}`, 10788},
+		{"HL_BC", `{"floodlightInfo":{"brightness":"100"}}`, `{"brightness":39}`, 10788},
+		{"HL_BC", `{"floodlightInfo":{"brightness":"255"}}`, `{"brightness":100}`, 10788},
+		{"HL_BC", `{"floodlightInfo":{"brightness":"1"}}`, `{"brightness":1}`, 10788},
+		{"HL_BC", `{"floodlightInfo":{"brightness":"0"}}`, `{}`, 10788},
+		{"HL_BC", `{"floodlightInfo":{"brightness":"256"}}`, `{}`, 10788},
 		{"HL_CAM4", `{"whiteLightInfo":{"realSwitch":2,"brightness":50}}`, `{"on":false,"brightness":50}`, 10820},
 		{"HL_BC", `{}`, `{}`, 10788},
 	} {
@@ -116,13 +125,26 @@ func TestLight(t *testing.T) {
 		t.Errorf("HL_PAN3: %v", err)
 	}
 
+	// Every percent that is set reads back as itself.
+	for percent := 1; percent <= 100; percent++ {
+		rc := &replyConn{}
+		if err := (&Client{conn: rc, model: "HL_BC"}).SetLight(LightInfo{Brightness: &percent}); err != nil {
+			t.Fatal(err)
+		}
+		_, payload, _ := tutk.ParseHL(rc.writes[0])
+		want := fmt.Sprintf(`{"brightness":%d}`, percent)
+		if got, _, err := read("HL_BC", string(payload)); err != nil || got != want {
+			t.Errorf("set %d%%: wrote %s, read back %s %v", percent, payload, got, err)
+		}
+	}
+
 	bright, flash := 40, true
 	rc := &replyConn{}
 	if err := (&Client{conn: rc, model: "HL_BC"}).SetLight(LightInfo{Brightness: &bright, FlashWithSiren: &flash}); err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []string{
-		`{"floodlightInfo":{"protocolVersion":"1","brightness":"40"}}`,
+		`{"floodlightInfo":{"protocolVersion":"1","brightness":"102"}}`,
 		`{"floodlightInfo":{"protocolVersion":"1","sirenLightFlash":"1"}}`,
 	} {
 		if code, payload, _ := tutk.ParseHL(rc.writes[i]); code != KCmdSetFloodlight || string(payload) != want {
