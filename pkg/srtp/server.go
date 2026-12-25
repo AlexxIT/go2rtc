@@ -31,18 +31,18 @@ func (s *Server) Port() int {
 	return i
 }
 
-func (s *Server) AddSession(session *Session) {
+func (s *Server) AddSession(session *Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if err := session.init(); err != nil {
-		return
+		return err
 	}
 
 	if len(s.sessions) == 0 {
 		var err error
 		if s.conn, err = net.ListenPacket("udp", s.address); err != nil {
-			return
+			return err
 		}
 		go s.handle()
 	}
@@ -50,6 +50,7 @@ func (s *Server) AddSession(session *Session) {
 	session.conn = s.conn
 
 	s.sessions[session.Remote.SSRC] = session
+	return nil
 }
 
 func (s *Server) DelSession(session *Session) {

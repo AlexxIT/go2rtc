@@ -40,6 +40,21 @@ RTSP link with "normal" audio for any player: `rtsp://192.168.1.123:8554/aqara_g
 
 **This source is in active development!** Tested only with [Aqara Camera Hub G3](https://www.aqara.com/eu/product/camera-hub-g3) (both EU and CN versions).
 
+### Two-way audio
+
+You can play audio on a HomeKit camera with a speaker. The camera should support **AAC-ELD** 16000 Hz mono with 480 samples per frame, other formats are not supported.
+
+- The stream should be already open (someone is watching it, or use [preload](../streams/README.md#preload-stream))
+- The audio should be already encoded, because regular FFmpeg builds have no AAC-ELD encoder. You can use `afconvert` from macOS or FFmpeg with `libfdk_aac`
+- Browser microphone uses OPUS codec, so it won't work without transcoding
+
+```shell
+afconvert -f m4af -d aace@16000#480 -c 1 -b 24000 -s 0 speech.wav speech.m4a
+curl -X POST "http://192.168.1.123:1984/api/streams?dst=aqara_g3&src=ffmpeg:/media/speech.m4a%23audio=copy%23input=file"
+```
+
+[read more](../streams/README.md#stream-to-camera)
+
 ## HomeKit Server
 
 [`new in v1.7.0`](https://github.com/AlexxIT/go2rtc/releases/tag/v1.7.0)
