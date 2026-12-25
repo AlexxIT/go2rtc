@@ -402,6 +402,10 @@ func (p *Producer) stopUnusedLocked() {
 	case stateExternal:
 		log.Trace().Msgf("[streams] skip stop external producer")
 		return
+	case stateInternal:
+		// Play removes this producer when its source is over
+		_ = p.conn.Stop()
+		return
 	case stateNone:
 		log.Trace().Msgf("[streams] skip stop none producer")
 		return
