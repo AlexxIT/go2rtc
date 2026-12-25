@@ -10,10 +10,14 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
 // runHandle starts Client.Handle on one end of a net.Pipe, lets write feed the
@@ -100,6 +104,65 @@ func TestHandleShortPartReturnsUnexpectedEOF(t *testing.T) {
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("expected io.ErrUnexpectedEOF, got %v", err)
 	}
+}
+
+// A camera can go silent without closing the connection. Handle must
+// return so the stream reconnects, but not while a slow part still arrives.
+func TestHandlePreviewReadTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c1.Close()
+		defer c2.Close()
+
+		c := &Client{conn1: c1, session1: "preview"}
+		done := make(chan error, 1)
+		go func() { done <- c.Handle() }()
+
+		w := multipart.NewWriter(c2)
+		_ = w.SetBoundary("--device-stream-boundary--")
+		addPart(t, w, 188, []byte("abc"))
+
+		// longer than the timeout in total, but data keeps coming
+		time.Sleep(core.ConnDeadline * 3 / 4)
+		if _, err := c2.Write([]byte("def")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(core.ConnDeadline / 2)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("Handle stopped while data was arriving: %v", err)
+		default:
+		}
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("expected a read timeout, got %v", err)
+			}
+		case <-time.After(core.ConnDeadline):
+			t.Fatal("Handle still waits for a silent camera")
+		}
+	})
+}
+
+// A backchannel-only connection gets no stream, so silence is normal.
+func TestHandleBackchannelOnlyNoTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c1.Close()
+		defer c2.Close()
+
+		c := &Client{conn1: c1, conn2: c1, session2: "talk"}
+		done := make(chan error, 1)
+		go func() { done <- c.Handle() }()
+
+		select {
+		case err := <-done:
+			t.Fatalf("Handle stopped without a stream: %v", err)
+		case <-time.After(2 * core.ConnDeadline):
+		}
+	})
 }
 
 func TestDecryptRejectsInvalidBlockSize(t *testing.T) {
