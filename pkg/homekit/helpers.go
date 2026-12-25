@@ -138,13 +138,18 @@ func trackToAudio(track *core.Receiver, audio0 *camera.AudioCodecConfiguration) 
 		}
 	}
 
+	rtpTime := uint8(20)
+	if codecType == camera.AudioCodecTypeAACELD && sampleRate == camera.AudioCodecSampleRate16Khz {
+		rtpTime = camera.RTPTimeAACELD16 // one frame is always 480 samples
+	}
+
 	return &camera.AudioCodecConfiguration{
 		CodecType: codecType,
 		CodecParams: []camera.AudioCodecParameters{
 			{
 				Channels:   channels,
 				SampleRate: []byte{sampleRate},
-				RTPTime:    []uint8{20},
+				RTPTime:    []uint8{rtpTime},
 			},
 		},
 	}

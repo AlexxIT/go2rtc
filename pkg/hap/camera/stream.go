@@ -2,6 +2,8 @@ package camera
 
 import (
 	"errors"
+	"slices"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/hap"
@@ -26,6 +28,8 @@ func NewStream(
 	if err := stream.GetFreeStream(); err != nil {
 		return nil, err
 	}
+
+	stream.fitVideo(videoCodec)
 
 	if err := stream.ExchangeEndpoints(videoSession, audioSession); err != nil {
 		return nil, err
@@ -107,6 +111,33 @@ func (s *Stream) GetFreeStream() error {
 	return errors.New("hap: no free streams")
 }
 
+// fitVideo selects another resolution if the free service doesn't support this one.
+// Ex. Aqara G3 supports 1280x960 only on the first service. If it is selected on
+// the second one, the camera refuses to start with the status -70410.
+func (s *Stream) fitVideo(video *VideoCodecConfiguration) {
+	var config SupportedVideoStreamConfiguration
+	char := s.service.GetCharacter(TypeSupportedVideoStreamConfiguration)
+	if char == nil || char.ReadTLV8(&config) != nil || len(config.Codecs) == 0 {
+		return
+	}
+
+	attrs := video.VideoAttrs[0]
+	if slices.Contains(config.Codecs[0].VideoAttrs, attrs) {
+		return
+	}
+
+	var best VideoCodecAttributes
+	for _, size := range config.Codecs[0].VideoAttrs {
+		if size.Width <= attrs.Width && size.Height <= attrs.Height &&
+			int(size.Width)*int(size.Height) > int(best.Width)*int(best.Height) {
+			best = size
+		}
+	}
+	if best.Width > 0 {
+		video.VideoAttrs[0] = best
+	}
+}
+
 func (s *Stream) ExchangeEndpoints(videoSession, audioSession *srtp.Session) error {
 	req := SetupEndpointsRequest{
 		SessionID: s.id,
@@ -174,7 +205,13 @@ func (s *Stream) SetStreamConfig(config *SelectedStreamConfiguration) error {
 }
 
 func (s *Stream) Close() error {
-	config := &SelectedStreamConfiguration{
+	// don't wait too long if the camera is gone
+	_ = s.client.Conn.SetDeadline(time.Now().Add(2 * time.Second))
+
+	// only the control field, because Aqara G3 refuses empty codecs with the status -70410
+	config := struct {
+		Control SessionControl `tlv8:"1"`
+	}{
 		Control: SessionControl{
 			SessionID: s.id,
 			Command:   SessionCommandEnd,
