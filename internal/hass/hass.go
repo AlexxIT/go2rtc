@@ -66,6 +66,11 @@ func Init() {
 		return
 	}
 
+	// Roborock tokens in the Hass config change after each new login
+	roborock.Refresh = func() {
+		_ = importRoborock(conf.Mod.Config)
+	}
+
 	api.HandleFunc("api/hass", func(w http.ResponseWriter, _ *http.Request) {
 		once.Do(func() {
 			// load WebRTC entities from Hass API, works only for add-on version
@@ -97,6 +102,36 @@ func Init() {
 			}()
 		}
 	}
+}
+
+// importRoborock - reload only Roborock auth from Hass config file
+func importRoborock(config string) error {
+	filename := path.Join(config, ".storage/core.config_entries")
+	b, err := os.ReadFile(filename)
+	if err != nil {
+		return err
+	}
+
+	var storage struct {
+		Data struct {
+			Entries []struct {
+				Domain string          `json:"domain"`
+				Data   json.RawMessage `json:"data"`
+			} `json:"entries"`
+		} `json:"data"`
+	}
+
+	if err = json.Unmarshal(b, &storage); err != nil {
+		return err
+	}
+
+	for _, entrie := range storage.Data.Entries {
+		if entrie.Domain == "roborock" {
+			_ = json.Unmarshal(entrie.Data, &roborock.Auth)
+		}
+	}
+
+	return nil
 }
 
 func importConfig(config string) error {
