@@ -56,13 +56,20 @@ func (c *Client) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver
 		return errors.New("homekit: stream is started without AAC-ELD 16000 Hz")
 	}
 
+	// the camera has one speaker, so a new track replaces the previous one
+	for _, sender := range c.Senders {
+		sender.Close()
+	}
+
 	sender := core.NewSender(media, track.Codec)
-	sender.Handler = c.writeTalk
+	sender.Handler = func(packet *rtp.Packet) {
+		c.writeTalk(sender, packet)
+	}
 	if track.Codec.IsRTP() {
 		sender.Handler = aac.RTPDepay(track.Codec, sender.Handler)
 	}
 	sender.HandleRTP(track)
-	c.Senders = append(c.Senders, sender)
+	c.Senders = []*core.Sender{sender}
 	return nil
 }
 
@@ -78,11 +85,12 @@ func (c *Client) startTalk() {
 }
 
 // writeTalk sends one AAC frame in real time, because sources can send them in bursts.
-func (c *Client) writeTalk(packet *rtp.Packet) {
+func (c *Client) writeTalk(sender *core.Sender, packet *rtp.Packet) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.talk == nil {
+	// a replaced sender can still have packets in the queue
+	if c.talk == nil || c.Senders[0] != sender {
 		return
 	}
 

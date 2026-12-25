@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -61,6 +62,7 @@ type fakeCamera struct {
 	status [2]byte
 	sizes  [2][]camera.VideoCodecAttributes
 	codec  byte
+	key    string // for the audio
 
 	udp net.PacketConn
 
@@ -76,7 +78,7 @@ func newFakeCamera(t testing.TB) *fakeCamera {
 	noErr(t, err)
 	t.Cleanup(func() { _ = udp.Close() })
 	return &fakeCamera{
-		udp: udp, codec: camera.AudioCodecTypeAACELD,
+		udp: udp, codec: camera.AudioCodecTypeAACELD, key: fakeKey,
 		sizes: [2][]camera.VideoCodecAttributes{{hd}, {hd}},
 	}
 }
@@ -158,12 +160,12 @@ func (f *fakeCamera) endpoints() string {
 	defer f.mu.Unlock()
 
 	port := uint16(f.udp.LocalAddr().(*net.UDPAddr).Port)
-	crypto := camera.SRTPCryptoSuite{MasterKey: fakeKey, MasterSalt: fakeSalt}
 	value, _ := tlv8.MarshalBase64(camera.SetupEndpointsResponse{
 		SessionID:   f.req.SessionID,
 		Address:     camera.Address{IPAddr: "127.0.0.1", VideoRTPPort: port, AudioRTPPort: port},
-		VideoCrypto: crypto, AudioCrypto: crypto,
-		VideoSSRC: fakeVideoSSRC, AudioSSRC: fakeAudioSSRC,
+		VideoCrypto: camera.SRTPCryptoSuite{MasterKey: fakeKey, MasterSalt: fakeSalt},
+		AudioCrypto: camera.SRTPCryptoSuite{MasterKey: f.key, MasterSalt: fakeSalt},
+		VideoSSRC:   fakeVideoSSRC, AudioSSRC: fakeAudioSSRC,
 	})
 	return value
 }
@@ -373,6 +375,65 @@ func TestBackchannel(t *testing.T) {
 	}
 }
 
+func TestBackchannelManyClips(t *testing.T) {
+	f := newFakeCamera(t)
+	c := f.client(t)
+	noErr(t, start(t, c))
+
+	var goroutines int
+	for i := 1; i <= 20; i++ {
+		// the source is not closed, same as after the end of the file
+		track := eldTrack()
+		noErr(t, c.AddTrack(nil, nil, track))
+		play(track, 2)
+		f.waitAudio(t, 2*i)
+		equal(t, 1, len(c.Senders))
+		if i == 1 {
+			goroutines = runtime.NumGoroutine()
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := runtime.NumGoroutine(); n > goroutines {
+		t.Fatalf("%d goroutines after the first clip, %d after the last one", goroutines, n)
+	}
+	noErr(t, c.Stop())
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, p := range f.audio {
+		equal(t, uint16(i), p.SequenceNumber)
+	}
+}
+
+func TestBackchannelInterrupt(t *testing.T) {
+	f := newFakeCamera(t)
+	c := f.client(t)
+	noErr(t, start(t, c))
+
+	first := eldTrack()
+	noErr(t, c.AddTrack(nil, nil, first))
+	play(first, 50) // 1.5 seconds
+	f.waitAudio(t, 3)
+
+	second := eldTrack()
+	noErr(t, c.AddTrack(nil, nil, second))
+	const frames = 5
+	for range frames {
+		second.Input(&rtp.Packet{Payload: []byte{0xBB, 0}})
+	}
+	f.waitAudio(t, 3+frames)
+	time.Sleep(100 * time.Millisecond)
+	noErr(t, c.Stop())
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, p := range f.audio {
+		equal(t, uint16(i), p.SequenceNumber)
+		// all frames of the second clip go together at the end
+		equal(t, i >= len(f.audio)-frames, p.Payload[4] == 0xBB)
+	}
+}
+
 func TestBackchannelStop(t *testing.T) {
 	f := newFakeCamera(t)
 	c := f.client(t)
@@ -465,6 +526,22 @@ func TestStartRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "-70410") {
 		t.Fatalf("got %v, want the camera status", err)
 	}
+	noErr(t, c.Stop())
+}
+
+func TestAudioSessionError(t *testing.T) {
+	f := newFakeCamera(t)
+	f.key = "short"
+	c := f.client(t)
+	if start(t, c) == nil {
+		t.Fatal("wrong audio key should be an error")
+	}
+
+	// the video session is removed, so the port is free even before the stop
+	port := c.srtp.Port()
+	conn, err := net.ListenPacket("udp4", (&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String())
+	noErr(t, err)
+	_ = conn.Close()
 	noErr(t, c.Stop())
 }
 

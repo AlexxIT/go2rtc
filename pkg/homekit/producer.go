@@ -188,6 +188,8 @@ func (c *Client) Start() error {
 
 	// packets can arrive right after this, so handlers should be already set
 	if err = errors.Join(c.srtp.AddSession(c.videoSession), c.srtp.AddSession(c.audioSession)); err != nil {
+		c.srtp.DelSession(c.videoSession)
+		c.srtp.DelSession(c.audioSession)
 		return err
 	}
 
