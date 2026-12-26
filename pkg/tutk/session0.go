@@ -20,6 +20,7 @@ func (c *Conn) connectDirect(uid string, sid []byte) error {
 	c.ver = []byte{res[2], res[n-13], res[n-14], res[n-15], res[n-16]}
 
 	_, err = c.Write(ConnectByUID(stageDirect, uid, sid))
+	c.sid = sid
 	return err
 }
 
