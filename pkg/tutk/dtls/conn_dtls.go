@@ -81,6 +81,7 @@ type DTLSConn struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	mu      sync.RWMutex
+	sendMu  sync.Mutex // keeps main channel messages in order
 	stateMu sync.Mutex
 
 	// recvDeadline limits AVRecvFrameData, in Unix nanoseconds; zero means none.
@@ -209,8 +210,7 @@ func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
 				c.hasTwoWayStreaming = data[31] == 1
 				c.mu.Unlock()
 
-				ack := c.msgACK()
-				conn.Write(ack)
+				_, _ = c.sendMain(c.msgACK)
 
 				// Start ACK sender for continuous streaming
 				c.wg.Add(1)
@@ -224,10 +224,7 @@ func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
 						case <-c.ctx.Done():
 							return
 						case <-ackTicker.C:
-							if conn := c.getClientConn(); conn != nil {
-								ack := c.msgACK()
-								conn.Write(ack)
-							}
+							_, _ = c.sendMain(c.msgACK)
 						}
 					}
 				}()
@@ -397,16 +394,8 @@ func (c *DTLSConn) WriteDTLS(payload []byte, channel byte) error {
 }
 
 func (c *DTLSConn) WriteIOCtrl(payload []byte) error {
-    c.mu.RLock()
-    conn := c.clientConn
-    c.mu.RUnlock()
-
-    if conn == nil {
-        return io.ErrClosedPipe
-    }
-
-    _, err := conn.Write(c.msgIOCtrl(payload))
-    return err
+	_, err := c.sendMain(func() []byte { return c.msgIOCtrl(payload) })
+	return err
 }
 
 func (c *DTLSConn) WriteAndWait(req []byte, ok func(res []byte) bool) ([]byte, error) {
@@ -446,16 +435,13 @@ func (c *DTLSConn) WriteAndWait(req []byte, ok func(res []byte) bool) ([]byte, e
 }
 
 func (c *DTLSConn) WriteAndWaitIOCtrl(payload []byte, match func([]byte) bool, timeout time.Duration) ([]byte, error) {
-	frame := c.msgIOCtrl(payload)
-	var t *time.Timer
-	t = time.AfterFunc(1, func() {
-		if conn := c.getClientConn(); conn != nil {
-			if _, err := conn.Write(frame); err == nil && t != nil {
-				t.Reset(time.Second)
-			}
-		}
-	})
-	defer t.Stop()
+	frame, err := c.sendMain(func() []byte { return c.msgIOCtrl(payload) })
+	if frame == nil {
+		return nil, err
+	}
+
+	resend := time.NewTicker(time.Second)
+	defer resend.Stop()
 
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -467,18 +453,35 @@ func (c *DTLSConn) WriteAndWaitIOCtrl(payload []byte, match func([]byte) bool, t
 				return nil, io.EOF
 			}
 
-			if conn := c.getClientConn(); conn != nil {
-				ack := c.msgACK()
-				conn.Write(ack)
-			}
+			_, _ = c.sendMain(c.msgACK)
 
 			if match(data) {
 				return data, nil
 			}
+		case <-resend.C:
+			_, _ = c.sendMain(func() []byte { return frame })
+		case <-c.ctx.Done():
+			return nil, io.EOF
 		case <-timer.C:
 			return nil, fmt.Errorf("timeout waiting for response")
 		}
 	}
+}
+
+// sendMain numbers a message and writes it under one lock, so that messages
+// leave in the order of their numbers. ACKs and commands share the numbering.
+func (c *DTLSConn) sendMain(build func() []byte) ([]byte, error) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+
+	conn := c.getClientConn()
+	if conn == nil {
+		return nil, io.ErrClosedPipe
+	}
+
+	b := build()
+	_, err := conn.Write(b)
+	return b, err
 }
 
 func (c *DTLSConn) HasTwoWayStreaming() bool {

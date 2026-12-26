@@ -152,6 +152,77 @@ func TestCloseWhileAckTickerRunning(t *testing.T) {
 	}
 }
 
+// Messages must reach the camera in the order of their sequence numbers, even
+// when several goroutines send at once.
+func TestMessagesSentInSequenceOrder(t *testing.T) {
+	const senders, perSender = 4, 2000
+
+	client, server := dtlsPair(t, context.Background())
+	c := &DTLSConn{clientConn: client}
+
+	errs := make(chan error, senders)
+	for range senders {
+		go func() {
+			for range perSender {
+				if err := c.WriteIOCtrl([]byte("test")); err != nil {
+					errs <- err
+					return
+				}
+			}
+			errs <- nil
+		}()
+	}
+
+	_ = server.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 2048)
+	outOfOrder := 0
+	for want := range uint32(senders * perSender) {
+		if _, err := server.Read(buf); err != nil {
+			t.Fatal(err)
+		}
+		if binary.LittleEndian.Uint32(buf[4:]) != want {
+			outOfOrder++
+		}
+	}
+	for range senders {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if outOfOrder > 0 {
+		t.Fatalf("%d of %d messages out of order", outOfOrder, senders*perSender)
+	}
+}
+
+// A command whose first write fails must still be resent.
+func TestWriteAndWaitIOCtrlRetriesFailedWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	client, server := dtlsPair(t, ctx)
+	c := &DTLSConn{ctx: ctx, clientConn: client, rawCmd: make(chan []byte, 1)}
+
+	if err := client.SetWriteDeadline(time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	restore := time.AfterFunc(500*time.Millisecond, func() {
+		_ = client.SetWriteDeadline(time.Time{})
+	})
+	defer restore.Stop()
+
+	// The camera answers the first command it receives.
+	go func() {
+		if _, err := server.Read(make([]byte, 2048)); err == nil {
+			c.rawCmd <- []byte("answer")
+		}
+	}()
+
+	match := func(b []byte) bool { return string(b) == "answer" }
+	if _, err := c.WriteAndWaitIOCtrl([]byte("test"), match, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAVRecvFrameDataHonorsDeadline(t *testing.T) {
 	conn := newRecvDeadlineTestConn(t)
 	if err := conn.SetDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
