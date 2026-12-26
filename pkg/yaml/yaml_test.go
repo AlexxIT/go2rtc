@@ -96,6 +96,27 @@ func TestPatch(t *testing.T) {
 			value:  []string{"val1"},
 			expect: "streams:\n  camera1: url1\nhomekit:\n  camera1:\n    name: dummy\n    pairings:\n      - val1\n",
 		},
+		{
+			name:   "replace list without indent",
+			src:    "streams:\n  camera1:\n  - url1\n  - url2\n  camera2: url3\n",
+			path:   []string{"streams", "camera1"},
+			value:  "val1",
+			expect: "streams:\n  camera1: val1\n  camera2: url3\n",
+		},
+		{
+			name:   "remove list without indent",
+			src:    "streams:\n  camera1:\n  - url1\n  - url2\n  camera2: url3\n",
+			path:   []string{"streams", "camera1"},
+			value:  nil,
+			expect: "streams:\n  camera2: url3\n",
+		},
+		{
+			name:   "remove only list without indent",
+			src:    "streams:\n  camera1:\n  - url1\n",
+			path:   []string{"streams", "camera1"},
+			value:  nil,
+			expect: "streams:\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

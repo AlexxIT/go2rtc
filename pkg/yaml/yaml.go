@@ -125,7 +125,8 @@ func nodeBounds(in []byte, node *yaml.Node) (offset0, offset1 int) {
 	for i := offset1; i < len(in); {
 		indent, length := parseLine(in[i:])
 		if indent+1 != length {
-			if node.Column < indent+1 {
+			// a list may start at the same indent as its key
+			if node.Column < indent+1 || node.Column == indent+1 && isListItem(in[i+indent:]) {
 				offset1 = i + length
 			} else {
 				break
@@ -135,6 +136,11 @@ func nodeBounds(in []byte, node *yaml.Node) (offset0, offset1 int) {
 	}
 
 	return
+}
+
+// isListItem - line starts with "-" followed by a space or a line end
+func isListItem(b []byte) bool {
+	return len(b) > 0 && b[0] == '-' && (len(b) == 1 || b[1] == ' ' || b[1] == '\r' || b[1] == '\n')
 }
 
 func addToEnd(in []byte, path []string, value any) ([]byte, error) {
