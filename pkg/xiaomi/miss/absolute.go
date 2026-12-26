@@ -46,8 +46,8 @@ func verifyAbsolute(ctx context.Context, angle, elevation int, center bool,
 	if err != nil {
 		return err
 	}
-	// Centering tolerates small offsets. An explicit target must still
-	// trigger a move when the user asks for a small correction.
+	// A target already within tolerance is reached, including repeated
+	// absolute moves and preset recalls. Centering allows wider offsets.
 	panTol, tiltTol := 2, 2
 	if center {
 		panTol, tiltTol = 3, 5
@@ -55,11 +55,11 @@ func verifyAbsolute(ctx context.Context, angle, elevation int, center bool,
 	atTarget := func() bool {
 		return abs(a-angle) <= panTol && abs(e-elevation) <= tiltTol
 	}
-	if (a == angle && e == elevation) || (center && atTarget()) {
-		return nil
-	}
 	if err = ctx.Err(); err != nil {
 		return err
+	}
+	if atTarget() {
+		return nil
 	}
 	if err = write(absoluteCommand(angle, elevation)); err != nil {
 		return err

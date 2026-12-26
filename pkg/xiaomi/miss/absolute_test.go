@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -89,11 +90,11 @@ func TestC300CancelAfterRead(t *testing.T) {
 
 func TestC300WriteError(t *testing.T) {
 	want := errors.New("connection closed")
-	err := verifyAbsolute(t.Context(), 48, 50, false, func() (int, int, error) {
+	err := verifyAbsolute(t.Context(), 50, 50, false, func() (int, int, error) {
 		return 47, 49, nil
 	}, func([]byte) error { return want }, 0)
 	if !errors.Is(err, want) {
-		t.Fatalf("small correction: %v", err)
+		t.Fatalf("write error: %v", err)
 	}
 }
 
@@ -121,5 +122,58 @@ func TestC300DelayedPanConfirmation(t *testing.T) {
 	}, 0)
 	if err != nil || writes != 1 || reads != len(samples) {
 		t.Fatalf("err=%v writes=%d reads=%d", err, writes, reads)
+	}
+}
+
+func TestC300AbsoluteWithinTolerance(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		a, e      int
+		angle, el int
+	}{
+		{"exact", 60, 50, 60, 50},
+		{"repeated target", 59, 48, 60, 50},
+		{"lower boundary", 58, 48, 60, 50},
+		{"upper boundary", 62, 52, 60, 50},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			err := verifyAbsolute(t.Context(), tc.angle, tc.el, false, func() (int, int, error) {
+				reads++
+				return tc.a, tc.e, nil
+			}, func([]byte) error {
+				t.Fatal("movement requested while already within tolerance")
+				return nil
+			}, 0)
+			if err != nil || reads != 1 {
+				t.Fatalf("err=%v reads=%d, want nil and one read", err, reads)
+			}
+		})
+	}
+}
+
+func TestC300AbsoluteOutsideTolerance(t *testing.T) {
+	for _, start := range [][2]int{{57, 48}, {63, 52}, {59, 47}, {61, 53}} {
+		t.Run(fmt.Sprintf("%d_%d", start[0], start[1]), func(t *testing.T) {
+			samples := [][2]int{start, {59, 48}, {59, 48}}
+			reads, writes := 0, 0
+			err := verifyAbsolute(t.Context(), 60, 50, false, func() (int, int, error) {
+				if reads >= len(samples) {
+					t.Fatal("unexpected position request")
+				}
+				p := samples[reads]
+				reads++
+				return p[0], p[1], nil
+			}, func(data []byte) error {
+				writes++
+				if string(data) != string(absoluteCommand(60, 50)) {
+					t.Fatal("unexpected motor command")
+				}
+				return nil
+			}, 0)
+			if err != nil || reads != len(samples) || writes != 1 {
+				t.Fatalf("err=%v reads=%d writes=%d", err, reads, writes)
+			}
+		})
 	}
 }

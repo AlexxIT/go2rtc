@@ -112,20 +112,32 @@ func apiCenter(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "stream not found", http.StatusNotFound)
 		return
 	}
-	unsupported := errors.New("auto-center requires a direct Xiaomi C300 v2")
 	err := stream.WithMotor(streams.MotorHold, func(m streams.Motorer) error {
-		p, ok := m.(interface {
-			SupportsCenter() bool
-			Center(context.Context) error
-		})
-		if !ok || !p.SupportsCenter() {
-			return unsupported
-		}
-		return p.Center(r.Context())
+		return centerMotor(r.Context(), m)
 	})
-	if err == unsupported {
+	if errors.Is(err, errCenterUnsupported) {
 		http.Error(w, err.Error(), http.StatusNotImplemented)
 	} else if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 	}
+}
+
+var errCenterUnsupported = errors.New("auto-center requires a source with position control")
+
+// centerMotor runs under the stream's existing motor session lock.
+func centerMotor(ctx context.Context, m streams.Motorer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p, ok := m.(interface {
+		SupportsCenter() bool
+		Center(context.Context) error
+	}); ok && p.SupportsCenter() {
+		// Native errors must not trigger another movement through the step path.
+		return p.Center(ctx)
+	}
+	if p, ok := m.(streams.Positioner); ok {
+		return p.MoveTo(50, 50)
+	}
+	return errCenterUnsupported
 }
