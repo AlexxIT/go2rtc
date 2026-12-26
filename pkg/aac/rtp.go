@@ -114,6 +114,8 @@ func RTPPay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 	duration := auTime(codec)
 	var seq uint16
 	var ts uint32
+	var started bool
+	var start uint32 // source timestamp for zero ts
 
 	return func(packet *rtp.Packet) {
 		if packet.Version != RTPPacketVersionAAC {
@@ -122,6 +124,19 @@ func RTPPay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 		}
 		if len(packet.Payload) > 0x1FFF {
 			return
+		}
+
+		// Count the frames, because the source timestamps may be rounded or
+		// missing. But follow the source over a gap, otherwise the audio would
+		// stay behind the video.
+		gap := int32(packet.Timestamp - start - ts)
+		maxGap := int32(4 * duration)
+		switch {
+		case !started || gap < -maxGap:
+			started = true
+			start = packet.Timestamp - ts
+		case gap > maxGap:
+			ts += uint32(gap)
 		}
 
 		// support ONLY one unit in payload

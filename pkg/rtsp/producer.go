@@ -156,6 +156,7 @@ func (c *Conn) Reconnect() error {
 		if _, err := c.SetupMedia(receiver.Media); err != nil {
 			return err
 		}
+		receiver.Splice()
 	}
 	for _, sender := range c.Senders {
 		// Multiple microphones may share the same backchannel media.
