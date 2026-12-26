@@ -171,7 +171,7 @@ func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 		switch track.Codec.Name {
 		case core.CodecAAC:
 			if track.Codec.IsRTP() {
-				handler.Handler = aac.RTPDepay(handler.Handler)
+				handler.Handler = aac.RTPDepay(track.Codec, handler.Handler)
 			}
 		case core.CodecOpus, core.CodecPCMA, core.CodecPCMU:
 			// pass through directly — WebCodecs decodes these natively

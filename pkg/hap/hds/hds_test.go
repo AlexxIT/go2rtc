@@ -1,35 +1,46 @@
 package hds
 
 import (
-	"net"
+	"bufio"
+	"bytes"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/stretchr/testify/require"
 )
 
 func TestEncryption(t *testing.T) {
 	key := []byte(core.RandString(16, 0))
 	salt := core.RandString(32, 0)
 
-	c1, c2 := net.Pipe()
-	t.Cleanup(func() { c1.Close(); c2.Close() })
+	c, err := NewConn(nil, key, salt, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	writer, err := NewConn(c1, key, salt, true)
-	require.NoError(t, err)
+	buf := bytes.NewBuffer(nil)
+	c.wr = bufio.NewWriter(buf)
 
-	reader, err := NewConn(c2, key, salt, false)
-	require.NoError(t, err)
+	n, err := c.Write([]byte("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := n; got != 4 {
+		t.Fatalf("n = %v, want %v", got, 4)
+	}
 
-	go func() {
-		n, err := writer.Write([]byte("test"))
-		require.NoError(t, err)
-		require.Equal(t, 4, n)
-	}()
+	c, err = NewConn(nil, key, salt, false)
+	c.rd = bufio.NewReader(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	b := make([]byte, 32)
-	n, err := reader.Read(b)
-	require.NoError(t, err)
+	n, err = c.Read(b)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	require.Equal(t, "test", string(b[:n]))
+	if got := string(b[:n]); got != "test" {
+		t.Fatalf("string(b[:n]) = %q, want %q", got, "test")
+	}
 }

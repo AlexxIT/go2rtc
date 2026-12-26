@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="220" viewBox="0 0 900 220">
+<defs>
+<marker id="media" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#235b3d"/></marker>
+<marker id="control" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#667b72"/></marker>
+</defs>
+<rect x="1" y="1" width="898" height="218" rx="16" fill="#fbfdfc" stroke="#dce8df" stroke-width="2"/>
+<g font-family="Segoe UI, Arial, sans-serif" text-anchor="middle" fill="#21352b" font-size="18">
+<rect x="345" y="16" width="210" height="44" rx="10" fill="#edf7f0" stroke="#6bab80" stroke-width="1.5"/>
+<text x="450" y="44" font-weight="600">Integration test</text>
+<g stroke="#667b72" stroke-width="2" stroke-dasharray="6 5" fill="none" marker-end="url(#control)">
+<path d="M345 38H130V136"/><path d="M450 60V136"/><path d="M555 38H770V136"/>
+</g>
+<text x="450" y="100" font-size="16" stroke="#fbfdfc" stroke-width="6" paint-order="stroke">API / process control</text>
+<rect x="25" y="136" width="210" height="64" rx="10" fill="#edf7f0" stroke="#6bab80" stroke-width="1.5"/>
+<text x="130" y="162" font-weight="600">Test media</text><text x="130" y="184" font-size="16">Video + audio</text>
+<rect x="345" y="136" width="210" height="64" rx="10" fill="#235b3d"/>
+<text x="450" y="176" fill="white" font-size="24" font-weight="600">go2rtc</text>
+<rect x="665" y="136" width="210" height="64" rx="10" fill="#edf7f0" stroke="#6bab80" stroke-width="1.5"/>
+<text x="770" y="162" font-weight="600">Verification</text><text x="770" y="184" font-size="16">FFmpeg / FFprobe</text>
+<g stroke="#235b3d" stroke-width="2.25" fill="none" marker-end="url(#media)"><path d="M235 168H345"/><path d="M555 168H665"/></g>
+<text x="290" y="156" font-size="16">Input</text><text x="610" y="156" font-size="16">Output</text>
+</g>
+</svg>

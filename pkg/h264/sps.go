@@ -1,6 +1,7 @@
 package h264
 
 import (
+	"bytes"
 	"fmt"
 
 	"github.com/AlexxIT/go2rtc/pkg/bits"
@@ -72,28 +73,37 @@ type SPS struct {
 	fixed_frame_rate_flag    byte
 }
 
-func (s *SPS) Width() uint16 {
-	width := 16 * (s.pic_width_in_mbs_minus_1 + 1)
-	crop := 2 * (s.frame_crop_left_offset + s.frame_crop_right_offset)
-	return uint16(width - crop)
-}
-
-func (s *SPS) Height() uint16 {
-	height := 16 * (s.pic_height_in_map_units_minus_1 + 1)
-	crop := 2 * (s.frame_crop_top_offset + s.frame_crop_bottom_offset)
-	if s.frame_mbs_only_flag == 0 {
-		height *= 2
+// Size returns the cropped frame dimensions, or zero for an invalid size.
+func (s *SPS) Size() (uint16, uint16) {
+	// Crop units depend on chroma subsampling and field coding (H.264 7.4.2.1.1).
+	x, y := uint64(1), uint64(2-s.frame_mbs_only_flag)
+	if s.separate_colour_plane_flag == 0 {
+		switch s.chroma_format_idc {
+		case 1:
+			x, y = 2, 2*y
+		case 2:
+			x = 2
+		}
 	}
-	return uint16(height - crop)
+
+	width := 16 * (uint64(s.pic_width_in_mbs_minus_1) + 1)
+	height := 16 * (uint64(s.pic_height_in_map_units_minus_1) + 1) * uint64(2-s.frame_mbs_only_flag)
+	cropX := x * (uint64(s.frame_crop_left_offset) + uint64(s.frame_crop_right_offset))
+	cropY := y * (uint64(s.frame_crop_top_offset) + uint64(s.frame_crop_bottom_offset))
+	if cropX >= width || cropY >= height || width-cropX > 65535 || height-cropY > 65535 {
+		return 0, 0
+	}
+
+	return uint16(width - cropX), uint16(height - cropY)
 }
 
 func DecodeSPS(sps []byte) *SPS {
 	// https://developer.ridgerun.com/wiki/index.php/H264_Analysis_Tools
 	// ffmpeg -i file.h264 -c copy -bsf:v trace_headers -f null -
-	r := bits.NewReader(sps)
+	r := bits.NewReader(bytes.ReplaceAll(sps, []byte{0, 0, 3}, []byte{0, 0}))
 
 	hdr := r.ReadUint8()
-	if hdr&0x1F != NALUTypeSPS {
+	if hdr&0x9F != NALUTypeSPS {
 		return nil
 	}
 
@@ -102,6 +112,7 @@ func DecodeSPS(sps []byte) *SPS {
 		profile_iop:          r.ReadUint8(),
 		level_idc:            r.ReadUint8(),
 		seq_parameter_set_id: r.ReadUEGolomb(),
+		chroma_format_idc:    1, // default for Baseline, Main and Extended
 	}
 
 	switch s.profile_idc {
@@ -109,6 +120,9 @@ func DecodeSPS(sps []byte) *SPS {
 		n := byte(8)
 
 		s.chroma_format_idc = r.ReadUEGolomb()
+		if s.chroma_format_idc > 3 {
+			return nil
+		}
 		if s.chroma_format_idc == 3 {
 			s.separate_colour_plane_flag = r.ReadBit()
 			n = 12
@@ -146,7 +160,7 @@ func DecodeSPS(sps []byte) *SPS {
 		s.offset_for_top_to_bottom_field = r.ReadSEGolomb()
 
 		s.num_ref_frames_in_pic_order_cnt_cycle = r.ReadUEGolomb()
-		for i := uint32(0); i < s.num_ref_frames_in_pic_order_cnt_cycle; i++ {
+		for i := uint32(0); i < s.num_ref_frames_in_pic_order_cnt_cycle && !r.EOF; i++ {
 			_ = r.ReadSEGolomb() // offset_for_ref_frame[i]
 		}
 	}
@@ -238,39 +252,72 @@ func (s *SPS) scaling_list(r *bits.Reader, sizeOfScalingList int) {
 
 func (s *SPS) Profile() string {
 	switch s.profile_idc {
-	case 0x42:
+	case 66:
+		if s.profile_iop&0x40 != 0 {
+			return "Constrained Baseline"
+		}
 		return "Baseline"
-	case 0x4D:
+	case 77:
 		return "Main"
-	case 0x58:
+	case 88:
 		return "Extended"
-	case 0x64:
+	case 100:
 		return "High"
+	case 110:
+		return "High 10"
+	case 122:
+		return "High 4:2:2"
+	case 244:
+		return "High 4:4:4 Predictive"
 	}
-	return fmt.Sprintf("0x%02X", s.profile_idc)
+	return ""
+}
+
+func (s *SPS) Level() byte {
+	return s.level_idc
 }
 
 func (s *SPS) PixFmt() string {
-	if s.bit_depth_luma_minus8 == 0 {
-		switch s.chroma_format_idc {
-		case 1:
-			if s.video_full_range_flag == 1 {
-				return "yuvj420p"
-			}
-			return "yuv420p"
-		case 2:
-			return "yuv422p"
-		case 3:
-			return "yuv444p"
+	if s.chroma_format_idc != 0 && s.bit_depth_luma_minus8 != s.bit_depth_chroma_minus8 {
+		return ""
+	}
+
+	var name string
+	switch s.chroma_format_idc {
+	case 0:
+		name = "gray"
+	case 1:
+		name = "yuv420p"
+	case 2:
+		name = "yuv422p"
+	case 3:
+		if s.colour_description_present_flag != 0 && s.colour_description&0xff == 0 {
+			name = "gbrp"
+		} else {
+			name = "yuv444p"
 		}
+	default:
+		return ""
+	}
+
+	switch s.bit_depth_luma_minus8 {
+	case 0:
+		if s.video_full_range_flag == 1 && len(name) > 3 && name[:3] == "yuv" {
+			return "yuvj" + name[3:]
+		}
+		return name
+	case 1, 2, 4, 6:
+		return fmt.Sprintf("%s%dle", name, s.bit_depth_luma_minus8+8)
 	}
 	return ""
 }
 
 func (s *SPS) String() string {
+	width, height := s.Size()
+
 	return fmt.Sprintf(
 		"%s %d.%d, %s, %dx%d",
-		s.Profile(), s.level_idc/10, s.level_idc%10, s.PixFmt(), s.Width(), s.Height(),
+		s.Profile(), s.level_idc/10, s.level_idc%10, s.PixFmt(), width, height,
 	)
 }
 

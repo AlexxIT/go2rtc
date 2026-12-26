@@ -5,7 +5,7 @@ Some formats and protocols go2rtc supports exclusively. They have no equivalent 
 
 - The [`echo`], [`expr`], [`hass`] and [`onvif`] modules receive a link to a stream. They don't know the protocol in advance.
 - The [`exec`] and [`ffmpeg`] modules support many formats. They are identical to the [`http`] module.
-- The [`api`], [`app`], [`debug`], [`ngrok`], [`pinggy`], [`srtp`], [`streams`] are supporting modules.
+- The [`api`], [`app`], [`debug`], [`ngrok`], [`srtp`], [`streams`] are supporting modules.
 
 **Modules** implement communication APIs: authorization, encryption, command set, structure of media packets.
 
@@ -59,6 +59,7 @@ Some formats and protocols go2rtc supports exclusively. They have no equivalent 
 | [`rtsp`]       | `rtsp`          | `rtsp`           | yes   | yes    | yes    | yes     |
 | [`tapo`]       | `mpegts`        | `http`           | yes   |        |        | yes     |
 | [`tuya`]       | `srtp`          | `webrtc`         | yes   |        |        | yes     |
+| [`unifi`]      | `rtp`           | `http`, `udp`    |       |        |        | yes     |
 | [`v4l2`]       | `rawvideo`      | `ioctl`          | yes   |        |        |         |
 | [`webrtc`]     | `srtp`          | `webrtc`         | yes   | yes    | yes    | yes     |
 | [`webtorrent`] | `srtp`          | `webrtc`         | yes   | yes    |        |         |
@@ -95,7 +96,6 @@ Some formats and protocols go2rtc supports exclusively. They have no equivalent 
 [`nest`]: nest/README.md
 [`ngrok`]: ngrok/README.md
 [`onvif`]: onvif/README.md
-[`pinggy`]: pinggy/README.md
 [`ring`]: ring/README.md
 [`roborock`]: roborock/README.md
 [`rtmp`]: rtmp/README.md
@@ -104,10 +104,11 @@ Some formats and protocols go2rtc supports exclusively. They have no equivalent 
 [`streams`]: streams/README.md
 [`tapo`]: tapo/README.md
 [`tuya`]: tuya/README.md
+[`unifi`]: unifi/README.md
 [`v4l2`]: v4l2/README.md
 [`webrtc`]: webrtc/README.md
 [`webtorrent`]: webtorrent/README.md
-[`wyoming`]: wyze/README.md
+[`wyoming`]: wyoming/README.md
 [`wyze`]: wyze/README.md
 [`xiaomi`]: xiaomi/README.md
 [`yandex`]: yandex/README.md

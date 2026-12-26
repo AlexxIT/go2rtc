@@ -18,6 +18,8 @@ This folder contains static HTTP and JS content that is embedded into the applic
 - `media=camera+microphone` - stream from browser
 - `media=display+speaker` - stream from desktop
 
+`www/webrtc-mic.html?src=camera1` - test WebRTC renegotiation by enabling or disabling the microphone on the existing camera audio transceiver.
+
 ## JavaScript API
 
 - You can write your viewer from the scratch
@@ -52,7 +54,7 @@ But [ECMAScript 2017 (ES8)](https://caniuse.com/?search=es8) almost fine (`es6 +
 
 ## Known problems
 
-- Autoplay doesn't work for WebRTC in Safari [read more](https://developer.apple.com/documentation/webkit/delivering_video_content_for_safari/).
+- Autoplay doesn't work for WebRTC in Safari [read more](https://developer.apple.com/documentation/webkit/delivering-video-content-for-safari).
 
 ## Useful links
 

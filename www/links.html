@@ -404,7 +404,7 @@ Telegram: rtmps://xxx-x.rtmp.t.me/s/xxxxxxxxxx:xxxxxxxxxxxxxxxxxxxxxx</div>
     });
 
     // HomeKit section
-    fetch(`api/homekit?id=${src}`, {cache: 'no-cache'}).then(async (r) => {
+    fetch(new URL(`api/homekit?id=${src}`, location.href), {cache: 'no-cache'}).then(async (r) => {
         if (!r.ok) return;
 
         const div = document.querySelector('#homekit');

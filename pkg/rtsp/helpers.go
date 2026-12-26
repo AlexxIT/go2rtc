@@ -3,6 +3,7 @@ package rtsp
 import (
 	"bytes"
 	"io"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -130,9 +131,6 @@ func urlParse(rawURL string) (*url.URL, error) {
 
 	u, err := url.Parse(rawURL)
 	if err != nil && strings.HasSuffix(err.Error(), "after host") {
-		// Unbracketed IPv6 host (rtsp://::ffff:1.2.3.4/stream): bracket it once and
-		// retry. The old trailing-colon workaround recursed and, under Go 1.26 which
-		// rejects the host unconditionally, looped forever.
 		if fixed, ok := bracketIPv6Host(rawURL); ok {
 			if u2, err2 := url.Parse(fixed); err2 == nil {
 				return u2, nil
@@ -152,7 +150,7 @@ func bracketIPv6Host(rawURL string) (string, bool) {
 	}
 
 	authority, path := rest, ""
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
 		authority, path = rest[:i], rest[i:]
 	}
 
@@ -163,6 +161,10 @@ func bracketIPv6Host(rawURL string) (string, bool) {
 
 	if strings.HasPrefix(authority, "[") || strings.Count(authority, ":") < 2 {
 		return "", false
+	}
+
+	if addr, err := netip.ParseAddr(authority); err == nil && addr.Is4In6() {
+		return scheme + "://" + userinfo + addr.Unmap().String() + path, true
 	}
 
 	return scheme + "://" + userinfo + "[" + authority + "]" + path, true

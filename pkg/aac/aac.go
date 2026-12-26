@@ -26,6 +26,11 @@ var sampleRates = [16]uint32{
 	0, 0, 0, // protection from request sampleRates[15]
 }
 
+// SupportsRate reports whether the native AAC-LC codec supports the sample rate.
+func SupportsRate(rate uint32) bool {
+	return indexUint32(sampleRates[:13], rate) >= 0
+}
+
 func ConfigToCodec(conf []byte) *core.Codec {
 	// https://en.wikipedia.org/wiki/MPEG-4_Part_3#MPEG-4_Audio_Object_Types
 	rd := bits.NewReader(conf)
@@ -74,6 +79,9 @@ func DecodeConfig(b []byte) (objType, sampleFreqIdx, channels byte, sampleRate u
 	}
 
 	channels = rd.ReadBits8(4)
+	if rd.EOF {
+		return 0, 0, 0, 0
+	}
 	return
 }
 

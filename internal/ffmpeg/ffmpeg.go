@@ -1,7 +1,9 @@
 package ffmpeg
 
 import (
+	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
@@ -9,7 +11,6 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/device"
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/hardware"
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/virtual"
-	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/ffmpeg"
@@ -38,18 +39,7 @@ func Init() {
 	}
 	defaults["global"] += " -v " + cfg.Log.Level
 
-	streams.RedirectFunc("ffmpeg", func(url string) (string, error) {
-		if _, err := Version(); err != nil {
-			return "", err
-		}
-		args := parseArgs(url[7:])
-		if core.Contains(args.Codecs, "auto") {
-			return "", nil // force call streams.HandleFunc("ffmpeg")
-		}
-		return "exec:" + args.String(), nil
-	})
-
-	streams.HandleFunc("ffmpeg", NewProducer)
+	streams.HandleFunc("ffmpeg", newProducer)
 
 	api.HandleFunc("api/ffmpeg", apiFFmpeg)
 
@@ -63,13 +53,17 @@ var defaults = map[string]string{
 	"timeout": "5",
 
 	// inputs
+	"input":    "-f nut -i {input}",
+	"nut":      "-f nut -i {input}",
 	"file":     "-re -i {input}",
 	"http":     "-fflags nobuffer -flags low_delay -i {input}",
 	"rtsp":     "-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}",
 	"rtsp/udp": "-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -i {input}",
 
 	// output
-	"output":       "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}",
+	"output":       "-f nut -write_index 0 -",
+	"output/nut":   "-f nut -write_index 0 -",
+	"output/rtsp":  "-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}",
 	"output/mjpeg": "-f mjpeg -",
 	"output/raw":   "-f yuv4mpegpipe -",
 	"output/aac":   "-f adts -",
@@ -104,6 +98,7 @@ var defaults = map[string]string{
 	"pcma/8000":  "-c:a pcm_alaw -ar:a 8000 -ac:a 1",
 	"pcma/16000": "-c:a pcm_alaw -ar:a 16000 -ac:a 1",
 	"pcma/48000": "-c:a pcm_alaw -ar:a 48000 -ac:a 1",
+	"g722":       "-c:a g722 -ar:a 16000 -ac:a 1",
 	"aac":        "-c:a aac", // keep sample rate and channels
 	"aac/16000":  "-c:a aac -ar:a 16000 -ac:a 1",
 	"mp3":        "-c:a libmp3lame -q:a 8",
@@ -151,11 +146,42 @@ var defaults = map[string]string{
 
 var log zerolog.Logger
 
+func newProducer(source string) (core.Producer, error) {
+	if _, err := Version(); err != nil {
+		return nil, err
+	}
+
+	args := parseArgs(source[7:])
+	if args == nil {
+		return nil, errors.New("ffmpeg: RTSP server is not available")
+	}
+
+	// Auto selection opens the actual FFmpeg producer once the output
+	// codec is known. Its rewritten URL selects the input transport.
+	if slices.Contains(args.Codecs, "auto") {
+		return NewProducer(source)
+	}
+
+	// FFmpeg opens URL and file inputs itself. Only a local stream using
+	// pipe input needs an attached consumer.
+	if args.stream == nil {
+		return streams.GetProducer("exec:" + args.String())
+	}
+
+	return openPipeInput(source, args)
+}
+
 // configTemplate - return template from config (defaults) if exist or return raw template
-func configTemplate(template string) string {
+func configTemplate(prefix, template string) string {
+	// 1. Check if we have "input/rtsp" template
+	if s := defaults[prefix+"/"+template]; s != "" {
+		return s
+	}
+	// 2. Check if we have "rtsp" template (backward compatibility)
 	if s := defaults[template]; s != "" {
 		return s
 	}
+	// 3. Return template (input) as is
 	return template
 }
 
@@ -165,7 +191,7 @@ func configTemplate(template string) string {
 func inputTemplate(name, s string, query url.Values) string {
 	var template string
 	if input := query.Get("input"); input != "" {
-		template = configTemplate(input)
+		template = configTemplate("input", input)
 	} else {
 		template = defaults[name]
 	}
@@ -179,7 +205,15 @@ func inputTemplate(name, s string, query url.Values) string {
 	return strings.Replace(template, "{input}", s, 1)
 }
 
-func parseArgs(s string) *ffmpeg.Args {
+// sourceArgs keeps the local input alongside the command arguments. A nil
+// stream means FFmpeg opens the input itself (RTSP, file, device, etc.).
+type sourceArgs struct {
+	*ffmpeg.Args
+	stream *streams.Stream
+	query  url.Values
+}
+
+func parseArgs(s string) *sourceArgs {
 	// init FFmpeg arguments
 	args := &ffmpeg.Args{
 		Bin:     defaults["bin"],
@@ -196,6 +230,8 @@ func parseArgs(s string) *ffmpeg.Args {
 		args.Audio = len(query["audio"])
 		s = s[:i]
 	}
+
+	var inputStream *streams.Stream
 
 	// Parse input:
 	//   1. Input as xxxx:// link (http or rtsp or any other)
@@ -221,21 +257,35 @@ func parseArgs(s string) *ffmpeg.Args {
 		default:
 			args.Input = "-i " + s
 		}
-	} else if streams.Get(s) != nil {
-		s = "rtsp://127.0.0.1:" + rtsp.Port + "/" + s
-		switch {
-		case args.Video > 0 && args.Audio == 0:
-			s += "?video"
-		case args.Audio > 0 && args.Video == 0:
-			s += "?audio"
-		default:
-			s += "?video&audio"
+	} else if stream := streams.Get(s); stream != nil {
+		if input := query.Get("input"); input == "" || input == "nut" {
+			inputStream = stream
+			args.Input = inputTemplate("input", "pipe:0", query)
+		} else {
+			// Resolve the local stream URL without depending on the RTSP server.
+			location, err := streams.Location("rtsp:" + s)
+			if err != nil || location == "" {
+				return nil
+			}
+			s = location
+
+			switch {
+			case args.Video > 0 && args.Audio == 0:
+				s += "?video"
+			case args.Audio > 0 && args.Video == 0:
+				s += "?audio"
+			default:
+				s += "?video&audio"
+			}
+			s += "&source=ffmpeg:" + url.QueryEscape(source)
+			for _, source := range loopSources(stream) {
+				s += "&source=" + url.QueryEscape(source)
+			}
+			for _, v := range query["query"] {
+				s += "&" + v
+			}
+			args.Input = inputTemplate("rtsp", s, query)
 		}
-		s += "&source=ffmpeg:" + url.QueryEscape(source)
-		for _, v := range query["query"] {
-			s += "&" + v
-		}
-		args.Input = inputTemplate("rtsp", s, query)
 	} else if i = strings.Index(s, "?"); i > 0 {
 		switch s[:i] {
 		case "device":
@@ -263,7 +313,7 @@ func parseArgs(s string) *ffmpeg.Args {
 		// 1. Process raw params for FFmpeg
 		for _, raw := range query["raw"] {
 			// support templates https://github.com/AlexxIT/go2rtc/issues/487
-			raw = configTemplate(raw)
+			raw = configTemplate("raw", raw)
 			args.AddCodec(raw)
 		}
 
@@ -301,10 +351,10 @@ func parseArgs(s string) *ffmpeg.Args {
 
 		for _, drawtext := range query["drawtext"] {
 			// support templates https://github.com/AlexxIT/go2rtc/issues/487
-			drawtext = configTemplate(drawtext)
+			drawtext = configTemplate("drawtext", drawtext)
 
 			// support default timestamp format
-			if !strings.Contains(drawtext, "text=") {
+			if !strings.Contains(drawtext, "text=") && !strings.Contains(drawtext, "textfile=") {
 				drawtext += `:text='%{localtime\:%Y-%m-%d %X}'`
 			}
 
@@ -361,28 +411,52 @@ func parseArgs(s string) *ffmpeg.Args {
 		args.AddCodec("-an")
 	}
 
-	// change otput from RTSP to some other pipe format
-	switch {
-	case args.Video == 0 && args.Audio == 0:
-		// no transcoding from mjpeg input (ffmpeg device with support output as raw MJPEG)
-		if strings.Contains(args.Input, " mjpeg ") {
-			args.Output = defaults["output/mjpeg"]
-		}
-	case args.Video == 1 && args.Audio == 0:
-		switch core.Before(query.Get("video"), "/") {
-		case "mjpeg":
-			args.Output = defaults["output/mjpeg"]
-		case "raw":
-			args.Output = defaults["output/raw"]
-		}
-	case args.Video == 0 && args.Audio == 1:
-		switch core.Before(query.Get("audio"), "/") {
-		case "aac":
-			args.Output = defaults["output/aac"]
-		case "pcma", "pcmu", "pcml":
-			args.Output = defaults["output/wav"]
-		}
+	if output := query.Get("output"); output != "" {
+		args.Output = configTemplate("output", output)
 	}
 
-	return args
+	return &sourceArgs{Args: args, stream: inputStream, query: query}
+}
+
+// loopSources excludes dependencies that would lead back to the input stream.
+// Acyclic FFmpeg chains are valid. Compare stream pointers to handle aliases.
+func loopSources(stream *streams.Stream) (skip []string) {
+	for _, source := range stream.Sources() {
+		if dependsOn(ffmpegStream(source), stream, make(map[*streams.Stream]bool)) {
+			skip = append(skip, source)
+		}
+	}
+	return
+}
+
+func dependsOn(stream, target *streams.Stream, seen map[*streams.Stream]bool) bool {
+	if stream == nil || seen[stream] {
+		return false
+	}
+	if stream == target {
+		return true
+	}
+
+	seen[stream] = true
+	for _, source := range stream.Sources() {
+		if dependsOn(ffmpegStream(source), target, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// Only FFmpeg sources with named inputs create these dependencies.
+func ffmpegStream(source string) *streams.Stream {
+	name, ok := strings.CutPrefix(source, "ffmpeg:")
+	if !ok {
+		return nil
+	}
+
+	name, _, _ = strings.Cut(name, "#")
+	if strings.Contains(name, "://") {
+		return nil
+	}
+
+	return streams.Get(name)
 }

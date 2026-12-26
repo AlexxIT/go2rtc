@@ -1,5 +1,8 @@
 # MPEG
 
+This module groups MPEG-1 and MPEG-2 formats, including MP3 audio, as well as AAC in ADTS.
+MP4 and fragmented MP4 (fMP4) are handled by the separate [mp4](../mp4/README.md) module.
+
 This module provides an [HTTP API](../api/README.md) for:
  
 - Streaming output in `mpegts` format.

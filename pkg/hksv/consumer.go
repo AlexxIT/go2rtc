@@ -135,7 +135,7 @@ func (c *HKSVConsumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Re
 		}
 
 		if track.Codec.IsRTP() {
-			handler.Handler = aac.RTPDepay(handler.Handler)
+			handler.Handler = aac.RTPDepay(track.Codec, handler.Handler)
 		}
 
 	default:

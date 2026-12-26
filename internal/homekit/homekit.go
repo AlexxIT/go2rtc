@@ -20,7 +20,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/hap/tlv8"
 	"github.com/AlexxIT/go2rtc/pkg/hksv"
 	"github.com/AlexxIT/go2rtc/pkg/homekit"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
+	"github.com/AlexxIT/go2rtc/pkg/keyframe"
 	"github.com/AlexxIT/go2rtc/pkg/mdns"
 	"github.com/rs/zerolog"
 )
@@ -186,7 +186,7 @@ func (s *go2rtcSnapshotProvider) GetSnapshot(streamName string, width, height in
 		return nil, errors.New("stream not found: " + streamName)
 	}
 
-	cons := magic.NewKeyframe()
+	cons := keyframe.New()
 	if err := stream.AddConsumer(cons); err != nil {
 		return nil, err
 	}

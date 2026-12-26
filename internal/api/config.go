@@ -10,7 +10,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/internal/app"
 	pkgyaml "github.com/AlexxIT/go2rtc/pkg/yaml"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func configHandler(w http.ResponseWriter, r *http.Request) {

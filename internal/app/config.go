@@ -109,13 +109,14 @@ func parseConfString(s string) []byte {
 		return nil
 	}
 
-	// `log.level=trace` => `{log: {level: trace}}`
-	var pre string
-	var suf = s[i+1:]
-	for _, item := range items {
-		pre += "{" + item + ": "
-		suf += "}"
+	// Use block YAML so URLs with query parameters don't need quoting.
+	var conf string
+	for j, item := range items {
+		if j != 0 {
+			conf += "\n" + strings.Repeat("  ", j)
+		}
+		conf += item + ":"
 	}
 
-	return []byte(pre + suf)
+	return []byte(conf + " " + s[i+1:])
 }

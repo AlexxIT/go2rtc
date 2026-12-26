@@ -8,7 +8,7 @@ import (
 	"net/url"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 // Deprecated: should be rewritten to core.Connection
@@ -48,13 +48,16 @@ func (c *Client) Dial() (err error) {
 		return err
 	}
 
-	res, err := tcp.Do(req)
+	res, err := xnet.Do(req)
 	if err != nil {
 		return
 	}
 
+	// xnet uses a dedicated connection; reading the body to EOF is not
+	// enough to release it.
+	defer res.Body.Close()
+
 	if res.StatusCode != http.StatusOK {
-		tcp.Close(res)
 		return errors.New(res.Status)
 	}
 
@@ -104,34 +107,42 @@ func (c *Client) Open() (err error) {
 		return err
 	}
 
-	res, err := tcp.Do(req)
+	res, err := xnet.Do(req)
 	if err != nil {
 		return
 	}
 
-	tcp.Close(res)
+	// The open command is a separate HTTP exchange, not the audio stream.
+	_ = res.Body.Close()
 
-	ctx, pconn := tcp.WithConn()
-	req, err = http.NewRequestWithContext(ctx, "PUT", link+"/audioData", nil)
+	req, err = http.NewRequest("PUT", link+"/audioData", nil)
 	if err != nil {
 		return err
 	}
 
+	// Hikvision expects a zero-length HTTP request before raw audio is sent
+	// over the same connection. Do not use a chunked HTTP request body.
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Content-Length", "0")
 
-	res, err = tcp.Do(req)
+	// Open handles the authentication challenge and returns the final
+	// connection, including any bytes buffered beyond the response headers.
+	// Use the connection directly instead of HTTP body framing.
+	_, conn, err := xnet.Open(req)
 	if err != nil {
 		return err
 	}
+	// Keep this dedicated connection alive for the lifetime of the backchannel.
+	defer conn.Close()
 
-	c.conn = *pconn
+	// The sender in AddTrack writes raw audio to this connection.
+	c.conn = conn
 
-	// just block until c.conn closed
+	// Keep Start blocked while the sender writes audio from another goroutine.
+	// Preserve the existing behavior: a byte from the camera, EOF or another
+	// read error ends the backchannel.
 	b := make([]byte, 1)
-	_, _ = c.conn.Read(b)
-
-	tcp.Close(res)
+	_, _ = conn.Read(b)
 
 	return nil
 }
@@ -143,12 +154,14 @@ func (c *Client) Close() (err error) {
 		return err
 	}
 
-	res, err := tcp.Do(req)
+	res, err := xnet.Do(req)
 	if err != nil {
 		return err
 	}
 
-	tcp.Close(res)
+	// Closing the HTTP response releases only this control connection.
+	// The separate audio connection is closed by the streaming lifecycle.
+	_ = res.Body.Close()
 
 	return nil
 }

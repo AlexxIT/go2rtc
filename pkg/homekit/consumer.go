@@ -61,7 +61,6 @@ func NewConsumer(conn net.Conn, server *srtp.Server) *Consumer {
 			Protocol:   "rtp",
 			RemoteAddr: conn.RemoteAddr().String(),
 			Medias:     medias,
-			Transport:  conn,
 		},
 		conn: conn,
 		srtp: server,

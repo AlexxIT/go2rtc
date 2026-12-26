@@ -1,64 +1,97 @@
 package core
 
 import (
-	"fmt"
 	"net/url"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/pion/sdp/v3"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func TestSDP(t *testing.T) {
+func TestMarshalSDP(t *testing.T) {
 	medias := []*Media{{
-		Kind: KindAudio, Direction: DirectionSendonly,
+		Kind: KindAudio, Direction: DirectionSendonly, ID: "track0",
 		Codecs: []*Codec{
 			{Name: CodecPCMU, ClockRate: 8000},
 		},
 	}}
 
 	data, err := MarshalSDP("go2rtc/1.0.0", medias)
-	assert.Empty(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	sd := &sdp.SessionDescription{}
-	err = sd.Unmarshal(data)
-	assert.Empty(t, err)
+	if err := sd.Unmarshal(data); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(sd.SessionName); got != "go2rtc/1.0.0" {
+		t.Errorf("session name = %q, want go2rtc/1.0.0", got)
+	}
+	if len(sd.MediaDescriptions) != 1 {
+		t.Fatalf("media count = %d, want 1", len(sd.MediaDescriptions))
+	}
+	md := sd.MediaDescriptions[0]
+	if got := md.MediaName.Media; got != "audio" {
+		t.Errorf("media = %q, want audio", got)
+	}
+	if !slices.Equal(md.MediaName.Formats, []string{"0"}) {
+		t.Errorf("formats = %v, want [0]", md.MediaName.Formats)
+	}
+	for _, want := range []sdp.Attribute{
+		{Key: "rtpmap", Value: "0 PCMU/8000"},
+		{Key: "sendonly"},
+		{Key: "control", Value: "track0"},
+	} {
+		if !slices.Contains(md.Attributes, want) {
+			t.Errorf("missing SDP attribute %+v in %v", want, md.Attributes)
+		}
+	}
 }
 
 func TestParseQuery(t *testing.T) {
 	u, _ := url.Parse("rtsp://localhost:8554/camera1")
 	medias := ParseQuery(u.Query())
-	assert.Nil(t, medias)
+	if got := medias; got != nil {
+		t.Errorf("medias = %v, want nil", got)
+	}
 
-	for _, rawULR := range []string{
+	for _, rawURL := range []string{
 		"rtsp://localhost:8554/camera1?video",
 		"rtsp://localhost:8554/camera1?video=copy",
 		"rtsp://localhost:8554/camera1?video=any",
 	} {
-		u, _ = url.Parse(rawULR)
+		u, _ = url.Parse(rawURL)
 		medias = ParseQuery(u.Query())
-		assert.Equal(t, []*Media{
+		if want, got := []*Media{
 			{Kind: KindVideo, Direction: DirectionSendonly, Codecs: []*Codec{{Name: CodecAny}}},
-		}, medias)
+		}, medias; !reflect.DeepEqual(got, want) {
+			t.Errorf("medias = %v, want %v", got, want)
+		}
 	}
 }
 
-func TestClone(t *testing.T) {
-	media1 := &Media{
-		Kind:      KindVideo,
+func TestMediaClone(t *testing.T) {
+	media := &Media{
+		Kind:      KindAudio,
 		Direction: DirectionRecvonly,
-		Codecs: []*Codec{
-			{Name: CodecPCMU, ClockRate: 8000},
-		},
+		Codecs:    []*Codec{{Name: CodecPCMU, ClockRate: 8000}},
+		ID:        "audio",
 	}
-	media2 := media1.Clone()
-
-	p1 := fmt.Sprintf("%p", media1)
-	p2 := fmt.Sprintf("%p", media2)
-	require.NotEqualValues(t, p1, p2)
-
-	p3 := fmt.Sprintf("%p", media1.Codecs[0])
-	p4 := fmt.Sprintf("%p", media2.Codecs[0])
-	require.NotEqualValues(t, p3, p4)
+	clone := media.Clone()
+	if !reflect.DeepEqual(clone, media) {
+		t.Fatalf("clone = %+v, want %+v", clone, media)
+	}
+	if clone == media || clone.Codecs[0] == media.Codecs[0] {
+		t.Fatal("clone shares media or codec with the original")
+	}
+	clone.Codecs[0].ClockRate = 16000
+	if got := media.Codecs[0].ClockRate; got != 8000 {
+		t.Fatalf("original clock rate = %d, want 8000", got)
+	}
+	clone.Codecs[0] = nil
+	if media.Codecs[0] == nil {
+		t.Fatal("clone shares the codec slice with the original")
+	}
 }

@@ -1,9 +1,13 @@
 package alsa
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/AlexxIT/go2rtc/pkg/alsa/device"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
@@ -42,17 +46,22 @@ func (c *Capture) Start() error {
 		Channels:  c.dev.GetChannelsNear(dst.Channels),
 	}
 
+	convert := transcodeFunc(dst, src)
+	if convert == nil {
+		return fmt.Errorf("alsa: can't convert %s to %s", src, dst)
+	}
+
 	if err := c.dev.SetHWParams(device.SNDRV_PCM_FORMAT_S16_LE, src.ClockRate, src.Channels); err != nil {
 		return err
 	}
 
-	transcode := transcodeFunc(dst, src)
-	frameBytes := int(pcm.BytesPerFrame(src))
+	frameBytes := pcm.BytesPerFrame(dst)
 
+	var seq uint16
 	var ts uint32
 
 	// readBufferSize for 20ms interval
-	readBufferSize := 20 * frameBytes * int(src.ClockRate) / 1000
+	readBufferSize := pcm.BytesPerDuration(src, 20*time.Millisecond)
 	b := make([]byte, readBufferSize)
 	for {
 		n, err := c.dev.Read(b)
@@ -66,17 +75,24 @@ func (c *Capture) Start() error {
 			continue
 		}
 
+		payload := convert(b[:n])
+		if len(payload) == 0 {
+			continue
+		}
+
 		pkt := &rtp.Packet{
 			Header: rtp.Header{
-				Version:   2,
-				Marker:    true,
-				Timestamp: ts,
+				Version:        2,
+				Marker:         true,
+				SequenceNumber: seq,
+				Timestamp:      ts,
 			},
-			Payload: transcode(b[:n]),
+			Payload: payload,
 		}
 		c.Receivers[0].WriteRTP(pkt)
 
-		ts += uint32(n / frameBytes)
+		seq++
+		ts += uint32(len(payload) / frameBytes)
 	}
 }
 
@@ -86,5 +102,5 @@ func transcodeFunc(dst, src *core.Codec) func([]byte) []byte {
 			return b
 		}
 	}
-	return pcm.Transcode(dst, src)
+	return transcode.Bytes(dst, src)
 }

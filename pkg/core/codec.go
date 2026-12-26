@@ -1,9 +1,9 @@
 package core
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -18,65 +18,23 @@ type Codec struct {
 	PayloadType uint8
 }
 
-// MarshalJSON - return FFprobe compatible output
-func (c *Codec) MarshalJSON() ([]byte, error) {
-	info := map[string]any{}
-	if name := FFmpegCodecName(c.Name); name != "" {
-		info["codec_name"] = name
-		info["codec_type"] = c.Kind()
-	}
-	if c.Name == CodecH264 {
-		profile, level := DecodeH264(c.FmtpLine)
-		if profile != "" {
-			info["profile"] = profile
-			info["level"] = level
-		}
-	}
-	if c.ClockRate != 0 && c.ClockRate != 90000 {
-		info["sample_rate"] = c.ClockRate
-	}
-	if c.Channels > 0 {
-		info["channels"] = c.Channels
-	}
-	return json.Marshal(info)
+// CodecJSON controls codec serialization. Set it during application initialization,
+// before any goroutines marshal codecs.
+var CodecJSON = func(c *Codec) ([]byte, error) {
+	return json.Marshal(c.String())
 }
 
-func FFmpegCodecName(name string) string {
-	switch name {
-	case CodecH264:
-		return "h264"
-	case CodecH265:
-		return "hevc"
-	case CodecJPEG:
-		return "mjpeg"
-	case CodecRAW:
-		return "rawvideo"
-	case CodecPCMA:
-		return "pcm_alaw"
-	case CodecPCMU:
-		return "pcm_mulaw"
-	case CodecPCM:
-		return "pcm_s16be"
-	case CodecPCML:
-		return "pcm_s16le"
-	case CodecAAC:
-		return "aac"
-	case CodecOpus:
-		return "opus"
-	case CodecVP8:
-		return "vp8"
-	case CodecVP9:
-		return "vp9"
-	case CodecAV1:
-		return "av1"
-	case CodecELD:
-		return "aac/eld"
-	case CodecFLAC:
-		return "flac"
-	case CodecMP3:
-		return "mp3"
+func (c *Codec) MarshalJSON() ([]byte, error) {
+	return CodecJSON(c)
+}
+
+// SampleRate is the PCM sample rate of an audio codec. G.722 uses an
+// 8000 Hz RTP clock even though its audio is sampled at 16000 Hz (RFC 3551).
+func (c *Codec) SampleRate() uint32 {
+	if c.Name == CodecG722 {
+		return 16000
 	}
-	return name
+	return c.ClockRate
 }
 
 func (c *Codec) String() (s string) {
@@ -138,22 +96,32 @@ func UnmarshalCodec(md *sdp.MediaDescription, payloadType string) *Codec {
 	c := &Codec{PayloadType: byte(Atoi(payloadType))}
 
 	for _, attr := range md.Attributes {
+		pt, value, ok := strings.Cut(attr.Value, " ")
+		if !ok || pt != payloadType {
+			continue
+		}
+
 		switch {
-		case c.Name == "" && attr.Key == "rtpmap" && strings.HasPrefix(attr.Value, payloadType):
-			i := strings.IndexByte(attr.Value, ' ')
-			ss := strings.Split(attr.Value[i+1:], "/")
+		case c.Name == "" && attr.Key == "rtpmap":
+			ss := strings.Split(value, "/")
+			if len(ss) < 2 || len(ss) > 3 || ss[0] == "" {
+				continue
+			}
+
+			// fix tailing space: `a=rtpmap:96 H264/90000 `
+			rate, err := strconv.ParseUint(strings.TrimRightFunc(ss[1], unicode.IsSpace), 10, 32)
+			if err != nil || rate == 0 {
+				continue
+			}
 
 			c.Name = strings.ToUpper(ss[0])
-			// fix tailing space: `a=rtpmap:96 H264/90000 `
-			c.ClockRate = uint32(Atoi(strings.TrimRightFunc(ss[1], unicode.IsSpace)))
+			c.ClockRate = uint32(rate)
 
 			if len(ss) == 3 && ss[2] == "2" {
 				c.Channels = 2
 			}
-		case c.FmtpLine == "" && attr.Key == "fmtp" && strings.HasPrefix(attr.Value, payloadType):
-			if i := strings.IndexByte(attr.Value, ' '); i > 0 {
-				c.FmtpLine = attr.Value[i+1:]
-			}
+		case c.FmtpLine == "" && attr.Key == "fmtp":
+			c.FmtpLine = value
 		}
 	}
 
@@ -170,6 +138,9 @@ func UnmarshalCodec(md *sdp.MediaDescription, payloadType string) *Codec {
 			c.ClockRate = 8000
 		case "8":
 			c.Name = CodecPCMA
+			c.ClockRate = 8000
+		case "9":
+			c.Name = CodecG722
 			c.ClockRate = 8000
 		case "10":
 			c.Name = CodecPCM
@@ -228,28 +199,6 @@ func UnmarshalCodec(md *sdp.MediaDescription, payloadType string) *Codec {
 	return c
 }
 
-func DecodeH264(fmtp string) (profile string, level byte) {
-	if ps := Between(fmtp, "sprop-parameter-sets=", ","); ps != "" {
-		if sps, _ := base64.StdEncoding.DecodeString(ps); len(sps) >= 4 {
-			switch sps[1] {
-			case 0x42:
-				profile = "Baseline"
-			case 0x4D:
-				profile = "Main"
-			case 0x58:
-				profile = "Extended"
-			case 0x64:
-				profile = "High"
-			default:
-				profile = fmt.Sprintf("0x%02X", sps[1])
-			}
-
-			level = sps[3]
-		}
-	}
-	return
-}
-
 func ParseCodecString(s string) *Codec {
 	var codec Codec
 
@@ -263,6 +212,9 @@ func ParseCodecString(s string) *Codec {
 		codec.Name = CodecPCMA
 	case "pcm_mulaw", "mulaw", "pcmu", "g711u":
 		codec.Name = CodecPCMU
+	case "g722", "adpcm_g722":
+		codec.Name = CodecG722
+		codec.ClockRate = 8000
 	case "aac", "mpeg4-generic":
 		codec.Name = CodecAAC
 	case "opus":
@@ -273,11 +225,19 @@ func ParseCodecString(s string) *Codec {
 		return nil
 	}
 
-	if len(ss) >= 2 {
-		codec.ClockRate = uint32(Atoi(ss[1]))
+	if len(ss) >= 2 && ss[1] != "" {
+		rate, err := strconv.Atoi(ss[1])
+		if err != nil || rate < 0 || uint64(rate) > 0xFFFFFFFF {
+			return nil
+		}
+		codec.ClockRate = uint32(rate)
 	}
-	if len(ss) >= 3 {
-		codec.Channels = uint8(Atoi(ss[2]))
+	if len(ss) >= 3 && ss[2] != "" {
+		channels, err := strconv.Atoi(ss[2])
+		if err != nil || channels < 0 || channels > 255 {
+			return nil
+		}
+		codec.Channels = uint8(channels)
 	}
 
 	return &codec

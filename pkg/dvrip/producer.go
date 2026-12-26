@@ -1,10 +1,10 @@
 package dvrip
 
 import (
-	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -17,7 +17,8 @@ import (
 type Producer struct {
 	core.Connection
 
-	client *Client
+	client  *Client
+	packets core.Probe
 
 	video, audio *core.Receiver
 
@@ -29,9 +30,15 @@ type Producer struct {
 
 func (c *Producer) Start() error {
 	for {
-		pType, b, err := c.client.ReadPacket()
-		if err != nil {
-			return err
+		var pType byte
+		var b []byte
+		if pkt := c.packets.Pop(); pkt != nil {
+			pType, b = pkt.PayloadType, pkt.Payload
+		} else {
+			var err error
+			if pType, b, err = c.client.ReadPacket(); err != nil {
+				return err
+			}
 		}
 
 		//log.Printf("[DVR] type: %d, len: %d", dataType, len(b))
@@ -97,14 +104,9 @@ func (c *Producer) probe() error {
 		return err
 	}
 
-	rd := core.NewReadBuffer(c.client.rd)
-	rd.BufferSize = core.ProbeSize
-	defer func() {
-		c.client.buf = nil
-		rd.Reset()
-	}()
-
-	c.client.rd = rd
+	rd := c.client.rd
+	c.client.rd = &io.LimitedReader{R: rd, N: core.ProbeSize}
+	defer func() { c.client.rd = rd }()
 
 	// some awful cameras has VERY rare keyframes
 	// so we wait video+audio for default probe time
@@ -127,6 +129,11 @@ func (c *Producer) probe() error {
 
 		tag, b, err := c.client.ReadPacket()
 		if err != nil {
+			return err
+		}
+
+		pkt := &rtp.Packet{Header: rtp.Header{PayloadType: tag}, Payload: b}
+		if err = c.packets.Add(pkt); err != nil {
 			return err
 		}
 
@@ -164,8 +171,8 @@ func (c *Producer) probe() error {
 
 func (c *Producer) addVideoTrack(mediaCode byte, payload []byte) {
 	var codec *core.Codec
-	switch mediaCode {
-	case 0x02, 0x12:
+	switch mediaCode & 0x0F {
+	case 2: // known values 0x02, 0x12, 0x52
 		codec = &core.Codec{
 			Name:        core.CodecH264,
 			ClockRate:   90000,
@@ -173,32 +180,8 @@ func (c *Producer) addVideoTrack(mediaCode byte, payload []byte) {
 			FmtpLine:    h264.GetFmtpLine(payload),
 		}
 
-	case 0x03, 0x13, 0x43, 0x53:
-		codec = &core.Codec{
-			Name:        core.CodecH265,
-			ClockRate:   90000,
-			PayloadType: core.PayloadTypeRAW,
-			FmtpLine:    "profile-id=1",
-		}
-
-		for {
-			size := 4 + int(binary.BigEndian.Uint32(payload))
-
-			switch h265.NALUType(payload) {
-			case h265.NALUTypeVPS:
-				codec.FmtpLine += ";sprop-vps=" + base64.StdEncoding.EncodeToString(payload[4:size])
-			case h265.NALUTypeSPS:
-				codec.FmtpLine += ";sprop-sps=" + base64.StdEncoding.EncodeToString(payload[4:size])
-			case h265.NALUTypePPS:
-				codec.FmtpLine += ";sprop-pps=" + base64.StdEncoding.EncodeToString(payload[4:size])
-			}
-
-			if size < len(payload) {
-				payload = payload[size:]
-			} else {
-				break
-			}
-		}
+	case 3: // known values 0x03, 0x13, 0x43, 0x53
+		codec = h265.AVCCToCodec(payload)
 	default:
 		println("[DVRIP] unsupported video codec:", mediaCode)
 		return

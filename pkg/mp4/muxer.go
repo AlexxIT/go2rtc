@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/flac"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
 	"github.com/AlexxIT/go2rtc/pkg/iso"
@@ -44,11 +45,12 @@ func (m *Muxer) GetInit() ([]byte, error) {
 
 			var width, height uint16
 			if s := h264.DecodeSPS(sps); s != nil {
-				width = s.Width()
-				height = s.Height()
-			} else {
-				width = 1920
-				height = 1080
+				width, height = s.Size()
+			}
+
+			// Fall back when the SPS is missing or its dimensions are invalid.
+			if width == 0 || height == 0 {
+				width, height = 1920, 1080
 			}
 
 			mv.WriteVideoTrack(
@@ -70,11 +72,12 @@ func (m *Muxer) GetInit() ([]byte, error) {
 
 			var width, height uint16
 			if s := h265.DecodeSPS(sps); s != nil {
-				width = s.Width()
-				height = s.Height()
-			} else {
-				width = 1920
-				height = 1080
+				width, height = s.Size()
+			}
+
+			// Fall back when the SPS is missing or its dimensions are invalid.
+			if width == 0 || height == 0 {
+				width, height = 1920, 1080
 			}
 
 			mv.WriteVideoTrack(
@@ -123,11 +126,11 @@ func (m *Muxer) GetPayload(trackID byte, packet *rtp.Packet) []byte {
 
 	m.index++
 
-	duration := packet.Timestamp - m.pts[trackID]
+	delta := packet.Timestamp - m.pts[trackID]
 	m.pts[trackID] = packet.Timestamp
 
-	// flags important for Apple Finder video preview
-	var flags uint32
+	var duration uint32
+	var flags uint32 // flags important for Apple Finder video preview
 
 	switch codec.Name {
 	case core.CodecH264:
@@ -145,14 +148,20 @@ func (m *Muxer) GetPayload(trackID byte, packet *rtp.Packet) []byte {
 	case core.CodecAAC:
 		duration = 1024         // important for Apple Finder and QuickTime
 		flags = iso.SampleAudio // not important?
+	case core.CodecFLAC:
+		duration = flac.FrameSamples(packet.Payload)
+		flags = iso.SampleAudio
 	default:
 		flags = iso.SampleAudio // important for FLAC on Android Telegram
 	}
 
-	// minumum duration important for MSE in Apple Safari
-	if duration == 0 || duration > codec.ClockRate {
-		duration = codec.ClockRate/1000 + 1
-		m.pts[trackID] += duration
+	// Minimum duration important for MSE in Apple Safari.
+	if duration == 0 {
+		duration = delta
+		if duration == 0 || duration > codec.ClockRate {
+			duration = codec.ClockRate/1000 + 1
+			m.pts[trackID] += duration
+		}
 	}
 
 	size := len(packet.Payload)

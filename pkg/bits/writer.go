@@ -32,27 +32,44 @@ func (w *Writer) WriteBit(b byte) {
 }
 
 func (w *Writer) WriteBits(v uint32, n byte) {
-	for i := n - 1; i != 255; i-- {
-		w.WriteBit(byte(v>>i) & 0b1)
+	if n == 0 {
+		return
+	}
+	// Finish the current byte, preserving the bits already written.
+	if w.bits != 0 {
+		k := min(n, w.bits)
+		w.bits -= k
+		n -= k
+		*w.byte |= byte(v>>n&(1<<k-1)) << w.bits
+	}
+
+	for n >= 8 {
+		n -= 8
+		w.buf = append(w.buf, byte(v>>n))
+		w.byte = &w.buf[len(w.buf)-1]
+	}
+	if n != 0 {
+		w.bits = 8 - n
+		w.buf = append(w.buf, byte(v<<w.bits))
+		w.byte = &w.buf[len(w.buf)-1]
 	}
 }
 
 func (w *Writer) WriteBits16(v uint16, n byte) {
-	for i := n - 1; i != 255; i-- {
-		w.WriteBit(byte(v>>i) & 0b1)
-	}
+	w.WriteBits(uint32(v), n)
 }
 
 func (w *Writer) WriteBits8(v, n byte) {
-	for i := n - 1; i != 255; i-- {
-		w.WriteBit((v >> i) & 0b1)
-	}
+	w.WriteBits(uint32(v), n)
 }
 
 func (w *Writer) WriteAllBits(bit, n byte) {
-	for range n {
-		w.WriteBit(bit)
+	v := uint32(0) - uint32(bit&1)
+	for n > 32 {
+		w.WriteBits(v, 32)
+		n -= 32
 	}
+	w.WriteBits(v, n)
 }
 
 func (w *Writer) WriteBool(b bool) {
