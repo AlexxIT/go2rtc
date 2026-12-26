@@ -16,5 +16,6 @@ func main() {
 
 	hass.Init()
 
+	streams.SetReady()
 	shell.WaitForSignal()
 }

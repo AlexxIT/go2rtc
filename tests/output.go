@@ -213,6 +213,8 @@ func outputSpeakerHeader(t *scenario, root, binary string, enableAPI bool) {
 		status, _, body, err := request("GET", "http://"+address+"/api/streams", 3*time.Second)
 		must(t, err)
 		require(t, status == 200 && bytes.Contains(body, []byte(`"camera"`)), "explicit API listener: %d %s", status, body)
+		_, body = apiRequest(t, "GET", "http://"+address+"/api/schemes", "", "", 200)
+		require(t, bytes.Contains(body, []byte(`"exec"`)), "missing exec scheme during output: %s", body)
 	} else {
 		// No sources have been started, so any socket FD belongs to an unwanted
 		// listener (or another unexpected network operation) in output mode.
