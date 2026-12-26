@@ -23,6 +23,8 @@ func Init() {
 
 	log = app.GetLogger("streams")
 
+	initPresets()
+
 	for name, item := range cfg.Streams {
 		streams[name] = NewStream(item)
 	}
