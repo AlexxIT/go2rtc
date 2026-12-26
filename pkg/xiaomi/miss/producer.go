@@ -2,8 +2,8 @@ package miss
 
 import (
 	"fmt"
-	"math"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,7 +20,9 @@ type Producer struct {
 
 	// StartMedia arguments, sent again to ask the camera for a keyframe
 	channel, quality, audio string
-	keyframeNext            atomic.Int64
+	keyframePending         atomic.Bool // a request waits for its turn
+	keyframeMu              sync.Mutex
+	keyframeNext            time.Time // earliest time of the next request
 }
 
 func Dial(rawURL string) (core.Producer, error) {
@@ -85,18 +87,23 @@ func (p *Producer) keyframeSupported() bool {
 	return true
 }
 
-const keyframeInterval = time.Second
+const keyframeInterval = 200 * time.Millisecond
 
 // RequestKeyframe sends the video start command again. Tested camera (chuangmi.camera.077ac1)
-// answers with a keyframe in 50-400 ms. At most one request per keyframeInterval, like the RTSP source.
+// answers with a keyframe in 50-400 ms. At most one request per keyframeInterval. An early
+// request waits for its turn: its viewer may have joined after the last keyframe.
 func (p *Producer) RequestKeyframe() {
-	now := time.Now().UnixNano()
-	next := p.keyframeNext.Load()
-	if now < next || !p.keyframeNext.CompareAndSwap(next, math.MaxInt64) {
-		return
+	if !p.keyframePending.CompareAndSwap(false, true) {
+		return // the waiting request is for this viewer too
 	}
+
+	p.keyframeMu.Lock()
+	defer p.keyframeMu.Unlock()
+
+	time.Sleep(time.Until(p.keyframeNext))
+	p.keyframePending.Store(false)
 	_ = p.client.StartMedia(p.channel, p.quality, p.audio)
-	p.keyframeNext.Store(time.Now().Add(keyframeInterval).UnixNano())
+	p.keyframeNext = time.Now().Add(keyframeInterval)
 }
 
 func probe(client *Client, audio bool) ([]*core.Media, error) {
