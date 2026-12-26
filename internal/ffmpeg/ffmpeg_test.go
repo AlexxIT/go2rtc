@@ -60,6 +60,26 @@ func TestParseArgsFile(t *testing.T) {
 	}
 }
 
+func TestAudioVolume(t *testing.T) {
+	for _, test := range []struct {
+		params string
+		want   string
+	}{
+		{"audio=aac#volume=0.5", "-c:a aac -filter:a volume=0.5"},
+		{"audio=copy#audio=aac#volume=2", "-c:a:0 copy -map 0:a:0? -c:a:1 aac -filter:a:1 volume=2"},
+		{"audio=copy#volume=2", "-c:a copy -vn"},
+		{"audio=aac#volume=0", "-c:a aac -filter:a volume=0"},
+		{"audio=aac#volume=-1", "-c:a aac -vn"},
+		{"audio=aac#volume=Inf", "-c:a aac -vn"},
+		{"audio=aac#volume=invalid", "-c:a aac -vn"},
+	} {
+		args := parseArgs("audio.wav#" + test.params)
+		if got := args.String(); !strings.Contains(got, test.want) {
+			t.Errorf("%s: got %q, want %q", test.params, got, test.want)
+		}
+	}
+}
+
 func TestParseArgsDevice(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("dshow device input is only built on Windows")
