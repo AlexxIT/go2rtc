@@ -114,7 +114,17 @@ func registerInterceptors(m *webrtc.MediaEngine, i *interceptor.Registry) error 
 	return webrtc.ConfigureTWCCSender(m, i)
 }
 
+// NewReceiveAPI is NewAPI with an SRTP replay window of window packets. Pion
+// drops a repair that is older than the window (64 by default).
+func NewReceiveAPI(window uint) (*webrtc.API, error) {
+	return newServerAPI("", "", nil, window)
+}
+
 func NewServerAPI(network, address string, filters *Filters) (*webrtc.API, error) {
+	return newServerAPI(network, address, filters, 0)
+}
+
+func newServerAPI(network, address string, filters *Filters, replayWindow uint) (*webrtc.API, error) {
 	// for debug logs add to env: `PION_LOG_DEBUG=all`
 	m := &webrtc.MediaEngine{}
 	//if err := m.RegisterDefaultCodecs(); err != nil {
@@ -130,6 +140,10 @@ func NewServerAPI(network, address string, filters *Filters) (*webrtc.API, error
 	}
 
 	s := webrtc.SettingEngine{}
+
+	if replayWindow > 0 {
+		s.SetSRTPReplayProtectionWindow(replayWindow)
+	}
 
 	// fix https://github.com/pion/webrtc/pull/2407
 	s.SetDTLSInsecureSkipHelloVerify(true)

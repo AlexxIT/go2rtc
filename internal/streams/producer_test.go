@@ -468,3 +468,94 @@ func TestStopDuringStartFailureBackoff(t *testing.T) {
 		}
 	})
 }
+
+// Callers that wait on a dial that fails get its error and do not dial
+// again; a later caller does dial.
+func TestProducerDialSharesFailure(t *testing.T) {
+	errDial := errors.New("no answer")
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	HandleFunc("sharedfail", func(string) (core.Producer, error) {
+		if calls.Add(1) == 1 {
+			entered <- struct{}{}
+			<-release
+		}
+		return nil, errDial
+	})
+
+	p := NewProducer("sharedfail:camera")
+	results := make(chan error, 3)
+	go func() { results <- p.Dial() }()
+	<-entered
+	go func() { results <- p.Dial() }()
+	go func() { results <- p.Dial() }()
+	// Let both callers read the failure count and wait on the lock.
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+
+	for range 3 {
+		if err := <-results; err != errDial {
+			t.Fatalf("Dial = %v, want %v", err, errDial)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("source dialed %d times, want 1", n)
+	}
+
+	if err := p.Dial(); err != errDial || calls.Load() != 2 {
+		t.Fatalf("later Dial = %v after %d dials, want a new dial", err, calls.Load())
+	}
+}
+
+// A handler that returns a typed nil pointer with its error must not
+// reach callers as a non-nil producer.
+func TestGetProducerErrorIsUntypedNil(t *testing.T) {
+	errDial := errors.New("dial failed")
+	HandleFunc("typednil", func(string) (core.Producer, error) {
+		var prod *backchannelTestProducer
+		return prod, errDial
+	})
+
+	prod, err := GetProducer("typednil:camera")
+	if err != errDial || prod != nil {
+		t.Fatalf("GetProducer = %T, %v; want nil, %v", prod, err, errDial)
+	}
+}
+
+// A reconnect whose dial fails after the last consumer left must not
+// stop the failed result.
+func TestStopDuringFailedReconnect(t *testing.T) {
+	resetTestStreams(t)
+
+	old := newReconnectTestProducer()
+	media := old.Medias[0]
+	track, err := old.GetTrack(media, media.Codecs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := core.NewSender(media, track.Codec).WithParent(track)
+	defer viewer.Close()
+
+	p := &Producer{
+		url:       "failedreconnect:camera",
+		conn:      old,
+		state:     stateStart,
+		workerID:  1,
+		receivers: []*core.Receiver{track},
+	}
+	s := &Stream{producers: []*Producer{p}}
+
+	HandleFunc("failedreconnect", func(string) (core.Producer, error) {
+		viewer.Close()
+		s.stopProducers()
+		var prod *backchannelTestProducer
+		return prod, errors.New("camera offline")
+	})
+
+	p.reconnect(1, 0)
+
+	if p.conn != nil || p.state != stateNone || p.workerID != 2 {
+		t.Fatal("failed reconnect restored a stopped producer")
+	}
+}

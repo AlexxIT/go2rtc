@@ -33,10 +33,16 @@ func Init() {
 
 	streams.HandleFunc("wyze", func(rawURL string) (core.Producer, error) {
 		log.Debug().Msgf("wyze: dial %s", rawURL)
-		return wyze.NewProducer(rawURL)
+		prod, err := wyze.NewProducer(rawURL)
+		if err != nil {
+			return nil, err
+		}
+		return prod, nil
 	})
 
 	api.HandleFunc("api/wyze", apiWyze)
+
+	registerControlEndpoints()
 }
 
 func getCloud(email string) (*wyze.Cloud, error) {
@@ -188,6 +194,11 @@ func buildStreamURL(cam *wyze.Camera) string {
 
 	if cam.DTLS == 1 {
 		query.Set("dtls", "true")
+	}
+
+	if cam.ParentMAC != "" {
+		query.Set("parent_mac", cam.ParentMAC)
+		query.Set("parent_enr", cam.ParentENR)
 	}
 
 	return fmt.Sprintf("wyze://%s?%s", cam.IP, query.Encode())

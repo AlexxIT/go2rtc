@@ -51,7 +51,7 @@ const (
 )
 
 type Client struct {
-	conn *dtls.DTLSConn
+	conn transport
 
 	host  string
 	uid   string
@@ -59,8 +59,18 @@ type Client struct {
 	mac   string
 	model string
 
+	// Cameras behind a base station (e.g. WVOD1 behind WVODB1) share the base's UID.
+	// The DTLS session uses the base's ENR/MAC; the camera is then selected (and woken) by MAC.
+	parentEnr string
+	parentMac string
+
 	authKey string
 	verbose bool
+	useDTLS bool
+	hlType  uint32 // non-DTLS IOCtrl ctrl_type wrapping HL (URL: hltype)
+	noAudio bool   // URL audio=false: no audio track, no intercom
+	sweep   bool   // URL sweep=true: find the camera's port by a sweep
+	remote  bool   // URL remote=true: find a camera that is not on the LAN with the TUTK servers
 
 	closed  bool
 	closeMu sync.Mutex
@@ -71,6 +81,17 @@ type Client struct {
 	audioCodecID    byte
 	audioSampleRate uint32
 	audioChannels   uint8
+
+	ctrlMu sync.Mutex
+
+	ptzReadMu    sync.Mutex          // queues GetPTZPosition callers (one K11006 wait at a time)
+	paramsReadMu sync.Mutex          // queues GetParams callers (one K10020 wait at a time)
+	videoReadMu  sync.Mutex          // queues GetVideoParam callers (one K10050 wait at a time)
+	cruiseReadMu sync.Mutex          // queues GetCruisePoints callers (one K11010 wait at a time)
+	irMu         sync.Mutex          // queues GetIRGroups and SetIRGroups callers
+	nightMu      sync.Mutex          // queues GetNightTrigger and SetNightTrigger callers
+	lightMu      sync.Mutex          // queues GetLight callers
+	ctrlWaits    map[uint16]struct{} // opcodes with an outstanding SendControlWait
 }
 
 type AuthResponse struct {
@@ -86,10 +107,6 @@ func Dial(rawURL string) (*Client, error) {
 
 	query := u.Query()
 
-	if query.Get("dtls") != "true" {
-		return nil, fmt.Errorf("wyze: only DTLS cameras are supported")
-	}
-
 	c := &Client{
 		host:    u.Host,
 		uid:     query.Get("uid"),
@@ -97,9 +114,17 @@ func Dial(rawURL string) (*Client, error) {
 		mac:     query.Get("mac"),
 		model:   query.Get("model"),
 		verbose: query.Get("verbose") == "true",
+		useDTLS: query.Get("dtls") == "true",
+		hlType:  parseHLType(query.Get("hltype")),
+		noAudio: query.Get("audio") == "false",
+		sweep:   query.Get("sweep") == "true",
+		remote:  query.Get("remote") == "true",
+
+		parentEnr: query.Get("parent_enr"),
+		parentMac: query.Get("parent_mac"),
 	}
 
-	c.authKey = string(dtls.CalculateAuthKey(c.enr, c.mac))
+	c.authKey = string(dtls.CalculateAuthKey(c.dtlsEnr(), c.dtlsMac()))
 
 	if c.verbose {
 		fmt.Fprintf(os.Stderr, "[Wyze] Connecting to %s (UID: %s)\n", c.host, c.uid)
@@ -127,6 +152,25 @@ func Dial(rawURL string) (*Client, error) {
 	return c, nil
 }
 
+func (c *Client) hasParent() bool {
+	return c.parentEnr != "" && c.parentMac != ""
+}
+
+// dtlsEnr / dtlsMac are the credentials of the device that terminates the DTLS session.
+func (c *Client) dtlsEnr() string {
+	if c.hasParent() {
+		return c.parentEnr
+	}
+	return c.enr
+}
+
+func (c *Client) dtlsMac() string {
+	if c.hasParent() {
+		return c.parentMac
+	}
+	return c.mac
+}
+
 func (c *Client) SupportsAudio() bool {
 	return c.hasAudio
 }
@@ -146,6 +190,14 @@ func (c *Client) GetBackchannelCodec() (codecID byte, sampleRate uint32, channel
 }
 
 func (c *Client) SetResolution(quality byte) error {
+	// WYZEC1 never answers K10052 and drops the link about 2 s after it.
+	if c.model == "WYZEC1" {
+		if c.verbose {
+			fmt.Fprintf(os.Stderr, "[Wyze] SetResolution: skipped for %s\n", c.model)
+		}
+		return nil
+	}
+
 	var frameSize uint8
 	var bitrate uint16
 
@@ -180,6 +232,17 @@ func (c *Client) SetResolution(quality byte) error {
 
 	// Use K10052 (doorbell format) for certain models
 	if c.useDoorbellResolution() {
+		// WYZEDB3 has its own sizes and does not stream with the generic auto
+		// values: 2 gives 1728x1296 and 3 gives 640x480.
+		if c.model == "WYZEDB3" {
+			switch quality {
+			case 0:
+				frameSize = 2
+			case FrameSize360P:
+				frameSize = 3
+				bitrate = 0x78
+			}
+		}
 		k10052 := c.buildK10052(frameSize, bitrate)
 		_, err := c.conn.WriteAndWaitIOCtrl(k10052, c.matchHL(KCmdSetResolutionDBRes), 5*time.Second)
 		return err
@@ -305,7 +368,20 @@ func (c *Client) connect() error {
 		host = host[:idx]
 	}
 
-	conn, err := dtls.DialDTLS(host, port, c.uid, c.authKey, c.enr, c.verbose)
+	if !c.useDTLS {
+		// Non-DTLS (TransCode firmware) cameras: plain TUTK P2P link.
+		conn, err := dialTUTK(host, c.uid, c.hlType, c.verbose)
+		if err != nil {
+			return err
+		}
+		c.conn = conn
+		if c.verbose {
+			fmt.Fprintf(os.Stderr, "[Wyze] Connected to %s (IOTC, non-DTLS)\n", conn.RemoteAddr())
+		}
+		return nil
+	}
+
+	conn, err := dtls.DialDTLS(host, port, c.uid, c.authKey, c.dtlsEnr(), c.verbose, c.sweep, c.remote)
 	if err != nil {
 		return fmt.Errorf("wyze: connect failed: %w", err)
 	}
@@ -323,6 +399,11 @@ func (c *Client) doAVLogin() error {
 		fmt.Fprintf(os.Stderr, "[Wyze] Sending AV Login\n")
 	}
 
+	// HL_BC keyframes span hundreds of fragments and need retransmission.
+	if r, ok := c.conn.(interface{ EnableResend() }); ok && c.model == "HL_BC" {
+		r.EnableResend()
+	}
+
 	if err := c.conn.AVClientStart(5 * time.Second); err != nil {
 		return fmt.Errorf("wyze: av login failed: %w", err)
 	}
@@ -335,7 +416,17 @@ func (c *Client) doAVLogin() error {
 
 func (c *Client) doKAuth() error {
 	// Step 1: K10000 -> K10001 (Challenge)
-	data, err := c.conn.WriteAndWaitIOCtrl(c.buildK10000(), c.matchHL(KCmdChallenge), 5*time.Second)
+	match, timeout := c.matchHL(KCmdChallenge), 5*time.Second
+	if c.hasParent() {
+		// The base station answers with an empty challenge (status 0) until the battery camera has woken up.
+		base := match
+		match = func(b []byte) bool {
+			hl := c.extractHL(b)
+			return base(b) && len(hl) >= 33 && hl[16] != 0
+		}
+		timeout = 20 * time.Second
+	}
+	data, err := c.conn.WriteAndWaitIOCtrl(c.buildK10000(), match, timeout)
 	if err != nil {
 		return fmt.Errorf("wyze: K10001 failed: %w", err)
 	}
@@ -369,19 +460,9 @@ func (c *Client) doKAuth() error {
 		}
 	}
 
-	// Extract audio capability from cameraInfo
-	if authResp != nil && authResp.CameraInfo != nil {
-		if channelResult, ok := authResp.CameraInfo["channelRequestResult"].(map[string]any); ok {
-			if audio, ok := channelResult["audio"].(string); ok {
-				c.hasAudio = audio == "1"
-			} else {
-				c.hasAudio = true
-			}
-		} else {
-			c.hasAudio = true
-		}
-	} else {
-		c.hasAudio = true
+	c.hasAudio = !c.noAudio
+	if c.hasAudio && authResp != nil {
+		c.hasAudio = advertisesAudio(authResp.CameraInfo)
 	}
 
 	if c.verbose {
@@ -397,8 +478,29 @@ func (c *Client) doKAuth() error {
 	return nil
 }
 
+// advertisesAudio reads channelRequestResult.audio from the K10003
+// cameraInfo. It is true when the field is missing.
+func advertisesAudio(cameraInfo map[string]any) bool {
+	result, ok := cameraInfo["channelRequestResult"].(map[string]any)
+	if !ok {
+		// WYZEC1 firmware 3.9.4.35 spells the key this way.
+		result, ok = cameraInfo["channelResquestResult"].(map[string]any)
+	}
+	if !ok {
+		return true
+	}
+	if audio, ok := result["audio"].(string); ok {
+		return audio == "1"
+	}
+	return true
+}
+
 func (c *Client) buildK10000() []byte {
 	json := []byte(`{"cameraInfo":{"audioEncoderList":[137,138,140]}}`) // 137=PCMU, 138=PCMA, 140=PCM
+	if c.hasParent() {
+		// select the camera behind the base station and wake it
+		json = []byte(`{"cameraInfo":{"mac":"` + strings.ToUpper(c.mac) + `","encFlag":0,"wakeupFlag":1,"audioEncoderList":[137,138,140]}}`)
+	}
 	b := make([]byte, 16+len(json))
 	copy(b, "HL")                                           // magic
 	b[2] = 5                                                // version
@@ -409,7 +511,11 @@ func (c *Client) buildK10000() []byte {
 }
 
 func (c *Client) buildK10002(challenge []byte, status byte) []byte {
-	resp := generateChallengeResponse(challenge, c.enr, status)
+	enr := c.enr
+	if c.hasParent() {
+		enr += c.parentEnr // status 6 (double XXTEA) uses camera ENR + base ENR
+	}
+	resp := generateChallengeResponse(challenge, enr, status)
 	sessionID := make([]byte, 4)
 	rand.Read(sessionID)
 	b := make([]byte, 38)
@@ -570,6 +676,11 @@ func (c *Client) matchHL(expectCmd uint16) func([]byte) bool {
 }
 
 func (c *Client) extractHL(data []byte) []byte {
+	// Non-DTLS responses arrive as the bare HL command (ctrl_type already
+	// stripped), so 'HL' is at offset 0.
+	if len(data) >= 2 && data[0] == 'H' && data[1] == 'L' {
+		return data
+	}
 	// Try offset 32 (magicIOCtrl, protoVersion)
 	if hlData := tutk.FindHL(data, 32); hlData != nil {
 		return hlData

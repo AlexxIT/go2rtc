@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - edge
     tags:
       - 'v*'
     paths:

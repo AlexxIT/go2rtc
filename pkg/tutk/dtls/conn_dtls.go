@@ -44,6 +44,7 @@ const (
 const (
 	cmdDiscoCC51      uint16 = 0x1002
 	cmdKeepaliveCC51  uint16 = 0x1202
+	cmdCloseCC51      uint16 = 0x1302
 	cmdDTLSCC51       uint16 = 0x1502
 	payloadSizeCC51   uint16 = 0x0028
 	packetSizeCC51           = 52
@@ -82,6 +83,19 @@ type DTLSConn struct {
 	wg      sync.WaitGroup
 	mu      sync.RWMutex
 	stateMu sync.Mutex
+	ackMu   sync.Mutex   // orders ACK build and send across worker, ticker and control path
+	writeMu sync.Mutex   // client and server DTLS channels share c.seq; keep wire order
+	addrMu  sync.RWMutex // reader updates addr.Port while writers send
+
+	// ioctlSem admits one rawCmd consumer at a time. Responses are matched
+	// by content only, so two waiters would take and drop each other's replies.
+	ioctlSem  chan struct{}
+	ioctlOnce sync.Once
+
+	closeOnce sync.Once
+	closeErr  error
+
+	reliable reliableMedia
 
 	// recvDeadline limits AVRecvFrameData, in Unix nanoseconds; zero means none.
 	recvDeadline atomic.Int64
@@ -121,7 +135,11 @@ type DTLSConn struct {
 	cmdAck     func()
 }
 
-func DialDTLS(host string, port int, uid, authKey, enr string, verbose bool) (*DTLSConn, error) {
+// DialDTLS connects to the camera at host. With sweep and no port, a camera
+// that does not answer on 32761 is swept for its own port (see sweep.go).
+// With remote, a camera that does not answer at host is found with the TUTK
+// servers (see remote.go).
+func DialDTLS(host string, port int, uid, authKey, enr string, verbose, sweep, remote bool) (*DTLSConn, error) {
 	udp, err := net.ListenUDP("udp", nil)
 	if err != nil {
 		return nil, err
@@ -132,6 +150,7 @@ func DialDTLS(host string, port int, uid, authKey, enr string, verbose bool) (*D
 	ctx, cancel := context.WithCancel(context.Background())
 	psk := DerivePSK(enr)
 
+	sweep = sweep && port == 0
 	if port == 0 {
 		port = 32761
 	}
@@ -150,7 +169,7 @@ func DialDTLS(host string, port int, uid, authKey, enr string, verbose bool) (*D
 		rxSeqEnd:   0xffff,
 	}
 
-	if err = c.discovery(); err != nil {
+	if err = c.discover(sweep, remote); err != nil {
 		_ = c.Close()
 		return nil, err
 	}
@@ -174,16 +193,31 @@ func DialDTLS(host string, port int, uid, authKey, enr string, verbose bool) (*D
 	return c, nil
 }
 
+// EnableResend turns on TUTK AV retransmission for the next AVClientStart.
+// HL_BC keyframes span hundreds of fragments; without resend one lost
+// fragment drops the frame until the next keyframe.
+func (c *DTLSConn) EnableResend() {
+	c.reliable.enable()
+}
+
 func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
+	resend := c.reliable.isEnabled()
 	randomID := tutk.GenSessionID()
-	pkt1 := c.msgAVLogin(magicAVLogin1, 570, 0x0001, randomID)
-	pkt2 := c.msgAVLogin(magicAVLogin2, 572, 0x0000, randomID)
+	pkt1 := c.msgAVLogin(magicAVLogin1, 570, 0x0001, randomID, resend)
+	pkt2 := c.msgAVLogin(magicAVLogin2, 572, 0x0000, randomID, resend)
 	pkt2[20]++ // pkt2 has randomID incremented by 1
 
 	conn := c.getClientConn()
 	if conn == nil {
 		return net.ErrClosed
 	}
+
+	ctx, cancel := context.WithTimeout(c.ctx, timeout)
+	defer cancel()
+	if err := c.lockIOCtrl(ctx); err != nil {
+		return err
+	}
+	defer c.unlockIOCtrl()
 
 	if _, err := conn.Write(pkt1); err != nil {
 		return fmt.Errorf("av login 1 failed: %w", err)
@@ -196,8 +230,6 @@ func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
 	}
 
 	// Wait for response
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
 	for {
 		select {
 		case data, ok := <-c.rawCmd:
@@ -209,14 +241,21 @@ func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
 				c.hasTwoWayStreaming = data[31] == 1
 				c.mu.Unlock()
 
-				ack := c.msgACK()
-				conn.Write(ack)
+				if err := c.sendACK(conn); err != nil {
+					return err
+				}
 
 				// Start ACK sender for continuous streaming
+				ackInterval := 100 * time.Millisecond
+				if resend {
+					// 100 ms recovers fragments, but the camera still skips
+					// frame groups under send-buffer pressure.
+					ackInterval = 20 * time.Millisecond
+				}
 				c.wg.Add(1)
 				go func() {
 					defer c.wg.Done()
-					ackTicker := time.NewTicker(100 * time.Millisecond)
+					ackTicker := time.NewTicker(ackInterval)
 					defer ackTicker.Stop()
 
 					for {
@@ -224,9 +263,13 @@ func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
 						case <-c.ctx.Done():
 							return
 						case <-ackTicker.C:
-							if conn := c.getClientConn(); conn != nil {
-								ack := c.msgACK()
-								conn.Write(ack)
+							conn := c.getClientConn()
+							if conn == nil {
+								return
+							}
+							if err := c.sendACK(conn); err != nil {
+								c.fail(err)
+								return
 							}
 						}
 					}
@@ -234,14 +277,14 @@ func (c *DTLSConn) AVClientStart(timeout time.Duration) error {
 
 				return nil
 			}
-		case <-timer.C:
-			return context.DeadlineExceeded
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 }
 
 func (c *DTLSConn) AVServStart() error {
-	conn, err := NewDTLSServer(c.ctx, iotcChannelBack, c.addr, c.WriteDTLS, c.serverBuf, c.psk)
+	conn, err := NewDTLSServer(c.ctx, iotcChannelBack, c.remoteAddr(), c.WriteDTLS, c.serverBuf, c.psk)
 	if err != nil {
 		return fmt.Errorf("dtls: server handshake failed: %w", err)
 	}
@@ -378,14 +421,34 @@ func (c *DTLSConn) AVSendAudioData(codec byte, payload []byte, timestampUS uint3
 
 func (c *DTLSConn) Write(data []byte) error {
 	if c.isCC51 {
-		_, err := c.conn.WriteToUDP(data, c.addr)
+		_, err := c.conn.WriteToUDP(data, c.remoteAddr())
 		return err
 	}
-	_, err := c.conn.WriteToUDP(tutk.TransCodeBlob(data), c.addr)
+	_, err := c.conn.WriteToUDP(tutk.TransCodeBlob(data), c.remoteAddr())
 	return err
 }
 
+// remoteAddr returns a copy of the camera address, safe against reader updates.
+func (c *DTLSConn) remoteAddr() *net.UDPAddr {
+	c.addrMu.RLock()
+	defer c.addrMu.RUnlock()
+	if c.addr == nil {
+		return nil
+	}
+	addr := *c.addr
+	return &addr
+}
+
+func (c *DTLSConn) setRemotePort(port int) {
+	c.addrMu.Lock()
+	c.addr.Port = port
+	c.addrMu.Unlock()
+}
+
 func (c *DTLSConn) WriteDTLS(payload []byte, channel byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
 	var frame []byte
 	if c.isCC51 {
 		frame = c.msgTxDataCC51(payload, channel)
@@ -397,16 +460,13 @@ func (c *DTLSConn) WriteDTLS(payload []byte, channel byte) error {
 }
 
 func (c *DTLSConn) WriteIOCtrl(payload []byte) error {
-    c.mu.RLock()
-    conn := c.clientConn
-    c.mu.RUnlock()
+	conn := c.getClientConn()
+	if conn == nil {
+		return io.ErrClosedPipe
+	}
 
-    if conn == nil {
-        return io.ErrClosedPipe
-    }
-
-    _, err := conn.Write(c.msgIOCtrl(payload))
-    return err
+	_, err := conn.Write(c.msgIOCtrl(payload))
+	return err
 }
 
 func (c *DTLSConn) WriteAndWait(req []byte, ok func(res []byte) bool) ([]byte, error) {
@@ -427,7 +487,7 @@ func (c *DTLSConn) WriteAndWait(req []byte, ok func(res []byte) bool) ([]byte, e
 		if err != nil {
 			return nil, err
 		}
-		if string(addr.IP) != string(c.addr.IP) || n < 16 {
+		if !addr.IP.Equal(c.remoteAddr().IP) || n < 16 {
 			continue
 		}
 
@@ -439,46 +499,95 @@ func (c *DTLSConn) WriteAndWait(req []byte, ok func(res []byte) bool) ([]byte, e
 		}
 
 		if ok(res) {
-			c.addr.Port = addr.Port
+			c.setRemotePort(addr.Port)
 			return res, nil
 		}
 	}
 }
 
 func (c *DTLSConn) WriteAndWaitIOCtrl(payload []byte, match func([]byte) bool, timeout time.Duration) ([]byte, error) {
-	frame := c.msgIOCtrl(payload)
-	var t *time.Timer
-	t = time.AfterFunc(1, func() {
-		if conn := c.getClientConn(); conn != nil {
-			if _, err := conn.Write(frame); err == nil && t != nil {
-				t.Reset(time.Second)
-			}
-		}
-	})
-	defer t.Stop()
+	ctx, cancel := context.WithTimeout(c.ctx, timeout)
+	defer cancel()
 
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	if err := c.lockIOCtrl(ctx); err != nil {
+		return nil, err
+	}
+	defer c.unlockIOCtrl()
+
+	conn := c.getClientConn()
+	if conn == nil {
+		return nil, net.ErrClosed
+	}
+
+	// A reply left by an earlier timed-out call could match this request.
+	discard(c.rawCmd)
+
+	frame := c.msgIOCtrl(payload)
+	send := func() error {
+		_, err := conn.Write(frame)
+		return err
+	}
+	ack := func() error { return c.sendACK(conn) }
+
+	return waitIOCtrl(ctx, c.rawCmd, send, ack, match, time.Second)
+}
+
+// waitIOCtrl sends the request, then resends it every retry until match
+// accepts a response. The caller must hold the ioctl lock. The request goes
+// out before any queued response is read, and no resend runs after return.
+func waitIOCtrl(ctx context.Context, responses <-chan []byte, send, ack func() error, match func([]byte) bool, retry time.Duration) ([]byte, error) {
+	if err := send(); err != nil {
+		return nil, fmt.Errorf("ioctl send: %w", err)
+	}
+
+	ticker := time.NewTicker(retry)
+	defer ticker.Stop()
 
 	for {
 		select {
-		case data, ok := <-c.rawCmd:
+		case data, ok := <-responses:
 			if !ok {
 				return nil, io.EOF
 			}
-
-			if conn := c.getClientConn(); conn != nil {
-				ack := c.msgACK()
-				conn.Write(ack)
+			if err := ack(); err != nil {
+				return nil, fmt.Errorf("ioctl ack: %w", err)
 			}
-
 			if match(data) {
 				return data, nil
 			}
-		case <-timer.C:
-			return nil, fmt.Errorf("timeout waiting for response")
+		case <-ticker.C:
+			if err := send(); err != nil {
+				return nil, fmt.Errorf("ioctl resend: %w", err)
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
+}
+
+// discard empties ch without blocking.
+func discard(ch chan []byte) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
+func (c *DTLSConn) lockIOCtrl(ctx context.Context) error {
+	c.ioctlOnce.Do(func() { c.ioctlSem = make(chan struct{}, 1) })
+	select {
+	case c.ioctlSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *DTLSConn) unlockIOCtrl() {
+	<-c.ioctlSem
 }
 
 func (c *DTLSConn) HasTwoWayStreaming() bool {
@@ -487,14 +596,22 @@ func (c *DTLSConn) HasTwoWayStreaming() bool {
 	return c.hasTwoWayStreaming
 }
 
+// FrameDrops returns video frames dropped due to lost packets.
+func (c *DTLSConn) FrameDrops() uint64 {
+	if c.frames != nil {
+		return c.frames.OOODrops()
+	}
+	return 0
+}
+
 func (c *DTLSConn) IsBackchannelReady() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.serverConn != nil
 }
 
-func (c *DTLSConn) RemoteAddr() *net.UDPAddr {
-	return c.addr
+func (c *DTLSConn) RemoteAddr() net.Addr {
+	return c.remoteAddr()
 }
 
 func (c *DTLSConn) LocalAddr() *net.UDPAddr {
@@ -511,7 +628,21 @@ func (c *DTLSConn) SetDeadline(t time.Time) error {
 }
 
 func (c *DTLSConn) Close() error {
+	c.closeOnce.Do(func() { c.closeErr = c.close() })
+	return c.closeErr
+}
+
+func (c *DTLSConn) close() error {
 	c.cancel()
+
+	// A closed local socket leaves the camera session open until it times out.
+	if c.isCC51 && len(c.sid) == 8 {
+		_ = c.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+		packet := c.msgCloseCC51(time.Now())
+		for range 3 {
+			_ = c.Write(packet)
+		}
+	}
 
 	c.mu.Lock()
 	if conn := c.serverConn; conn != nil {
@@ -577,27 +708,34 @@ func (c *DTLSConn) discovery() error {
 			continue
 		}
 
-		// CC51 protocol
-		if n >= packetSizeCC51 && string(buf[:2]) == magicCC51 {
-			if binary.LittleEndian.Uint16(buf[4:]) == cmdDiscoCC51 {
-				c.addr, c.isCC51, c.ticket = addr, true, binary.LittleEndian.Uint16(buf[14:])
-				if n >= 24 {
-					copy(c.sid, buf[16:24])
-				}
-				return c.discoDoneCC51()
-			}
-			continue
-		}
-
-		// IOTC Protocol (Basis)
-		data := tutk.ReverseTransCodeBlob(buf[:n])
-		if len(data) >= 16 && binary.LittleEndian.Uint16(data[8:]) == cmdDiscoRes {
-			c.addr, c.isCC51 = addr, false
-			return c.discoDone()
+		if c.discoReply(buf[:n], addr) {
+			return c.discoFinish()
 		}
 	}
 
 	return fmt.Errorf("discovery timeout")
+}
+
+// discoReply takes the address and the protocol from a discovery reply. It is
+// false for another packet.
+func (c *DTLSConn) discoReply(b []byte, addr *net.UDPAddr) bool {
+	if !isDiscoReply(b) {
+		return false
+	}
+	c.addr = addr
+	c.isCC51 = len(b) >= packetSizeCC51 && string(b[:2]) == magicCC51
+	if c.isCC51 {
+		c.ticket = binary.LittleEndian.Uint16(b[14:])
+		copy(c.sid, b[16:24])
+	}
+	return true
+}
+
+func (c *DTLSConn) discoFinish() error {
+	if c.isCC51 {
+		return c.discoDoneCC51()
+	}
+	return c.discoDone()
 }
 
 func (c *DTLSConn) discoDone() error {
@@ -623,7 +761,7 @@ func (c *DTLSConn) discoDoneCC51() error {
 }
 
 func (c *DTLSConn) connect() error {
-	conn, err := NewDTLSClient(c.ctx, iotcChannelMain, c.addr, c.WriteDTLS, c.clientBuf, c.psk)
+	conn, err := NewDTLSClient(c.ctx, iotcChannelMain, c.remoteAddr(), c.WriteDTLS, c.clientBuf, c.psk)
 	if err != nil {
 		return fmt.Errorf("dtls: client handshake failed: %w", err)
 	}
@@ -658,10 +796,7 @@ func (c *DTLSConn) worker() {
 
 		n, err := conn.Read(buf)
 		if err != nil {
-			c.mu.Lock()
-			c.err = err
-			c.mu.Unlock()
-			c.cancel()
+			c.fail(err)
 			return
 		}
 
@@ -670,6 +805,32 @@ func (c *DTLSConn) worker() {
 		}
 
 		data := buf[:n]
+
+		packets, stats, handled, err := c.reliable.handle(data, time.Now())
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		if stats != nil {
+			if _, err = conn.Write(stats); err != nil {
+				c.fail(err)
+				return
+			}
+		}
+		for _, packet := range packets {
+			c.frames.Handle(packet)
+		}
+		if handled {
+			// ACK at once on retransmit requests and frame ends.
+			if data[0] == 0x0c && data[1]&5 != 0 {
+				if err = c.sendACK(conn); err != nil {
+					c.fail(err)
+					return
+				}
+			}
+			continue
+		}
+
 		magic := binary.LittleEndian.Uint16(data)
 
 		if c.verbose {
@@ -684,14 +845,14 @@ func (c *DTLSConn) worker() {
 			c.queue(c.rawCmd, data)
 
 		case protoVersion:
-			// Seq-Tracking
+			// Track the highest received command sequence, wrap-safe.
 			if len(data) >= 8 {
-				c.stateMu.Lock()
 				seq := binary.LittleEndian.Uint16(data[4:])
+				c.stateMu.Lock()
 				if !c.rxSeqInit {
 					c.rxSeqInit = true
-				}
-				if seq > c.rxSeqEnd || c.rxSeqEnd == 0xffff {
+					c.rxSeqEnd = seq
+				} else if int16(seq-c.rxSeqEnd) > 0 {
 					c.rxSeqEnd = seq
 				}
 				c.stateMu.Unlock()
@@ -736,14 +897,15 @@ func (c *DTLSConn) reader() {
 			return
 		}
 
-		if !addr.IP.Equal(c.addr.IP) {
+		remote := c.remoteAddr()
+		if !addr.IP.Equal(remote.IP) {
 			if c.verbose {
 				fmt.Fprintf(os.Stderr, "Ignored packet from unknown IP: %s\n", addr.IP.String())
 			}
 			continue
 		}
-		if addr.Port != c.addr.Port {
-			c.addr.Port = addr.Port
+		if addr.Port != remote.Port {
+			c.setRemotePort(addr.Port)
 		}
 
 		// CC51 Protocol
@@ -858,6 +1020,21 @@ func (c *DTLSConn) msgKeepaliveCC51() []byte {
 	return b
 }
 
+// msgCloseCC51 tells the camera to drop the session. Layout matches the
+// keepalive: timestamp, full session ID, HMAC-SHA1 over the first 28 bytes.
+func (c *DTLSConn) msgCloseCC51(now time.Time) []byte {
+	b := make([]byte, keepaliveSizeCC51)
+	copy(b[:2], magicCC51)
+	binary.LittleEndian.PutUint16(b[4:], cmdCloseCC51) // 0x1302
+	binary.LittleEndian.PutUint16(b[6:], 0x0024)       // 36 bytes payload
+	binary.LittleEndian.PutUint32(b[16:], uint32(now.Unix()))
+	copy(b[20:28], c.sid)
+	h := hmac.New(sha1.New, append([]byte(c.uid), c.authKey...))
+	h.Write(b[:28])
+	copy(b[28:48], h.Sum(nil))
+	return b
+}
+
 func (c *DTLSConn) msgSession() []byte {
 	b := make([]byte, sessionSize)
 	copy(b, "\x04\x02\x1a\x02")                         // marker + mode
@@ -871,7 +1048,7 @@ func (c *DTLSConn) msgSession() []byte {
 	return b
 }
 
-func (c *DTLSConn) msgAVLogin(magic uint16, size int, flags uint16, randomID []byte) []byte {
+func (c *DTLSConn) msgAVLogin(magic uint16, size int, flags uint16, randomID []byte, resend bool) []byte {
 	b := make([]byte, size)
 	binary.LittleEndian.PutUint16(b, magic)
 	binary.LittleEndian.PutUint16(b[2:], protoVersion)
@@ -882,6 +1059,9 @@ func (c *DTLSConn) msgAVLogin(magic uint16, size int, flags uint16, randomID []b
 	copy(b[280:], c.enr)                                // password/ENR
 	binary.LittleEndian.PutUint32(b[540:], 4)           // security_mode ?
 	binary.LittleEndian.PutUint32(b[552:], defaultCaps) // capabilities
+	if resend {
+		b[538] = 1 // resend flag, after the two 257-byte credential fields
+	}
 	return b
 }
 
@@ -949,19 +1129,23 @@ func (c *DTLSConn) msgAudioFrame(payload []byte, timestampUS uint32, codec byte,
 }
 
 func (c *DTLSConn) msgTxData(payload []byte, channel byte) []byte {
+	c.stateMu.Lock()
+	seq := c.seq
+	c.seq++
+	c.stateMu.Unlock()
+
 	bodySize := 12 + len(payload)
 	b := make([]byte, 16+bodySize)
 	copy(b, "\x04\x02\x1a\x0b")                            // marker + mode=data
 	binary.LittleEndian.PutUint16(b[4:], uint16(bodySize)) // body size
-	binary.LittleEndian.PutUint16(b[6:], c.seq)            // sequence
-	c.seq++
-	binary.LittleEndian.PutUint16(b[8:], cmdDataTX)   // 0x0407
-	binary.LittleEndian.PutUint16(b[10:], 0x0021)     // flags
-	copy(b[12:], c.sid[:2])                           // rid[0:2]
-	b[14] = channel                                   // channel
-	b[15] = 0x01                                      // marker
-	binary.LittleEndian.PutUint32(b[16:], 0x0000000c) // const
-	copy(b[20:], c.sid[:8])                           // rid
+	binary.LittleEndian.PutUint16(b[6:], seq)              // sequence
+	binary.LittleEndian.PutUint16(b[8:], cmdDataTX)        // 0x0407
+	binary.LittleEndian.PutUint16(b[10:], 0x0021)          // flags
+	copy(b[12:], c.sid[:2])                                // rid[0:2]
+	b[14] = channel                                        // channel
+	b[15] = 0x01                                           // marker
+	binary.LittleEndian.PutUint32(b[16:], 0x0000000c)      // const
+	copy(b[20:], c.sid[:8])                                // rid
 	copy(b[28:], payload)
 	return b
 }
@@ -981,6 +1165,37 @@ func (c *DTLSConn) msgTxDataCC51(payload []byte, channel byte) []byte {
 	h.Write(b[:headerSizeCC51])
 	copy(b[headerSizeCC51+len(payload):], h.Sum(nil))
 	return b
+}
+
+// sendACK sends a selective ACK when retransmission is on, else the plain ACK.
+func (c *DTLSConn) sendACK(conn *dtls.Conn) error {
+	c.ackMu.Lock()
+	defer c.ackMu.Unlock()
+
+	ack, err := c.reliable.ack(time.Now())
+	if err != nil {
+		return err
+	}
+	if ack == nil {
+		ack = c.msgACK()
+	} else {
+		c.stateMu.Lock()
+		binary.LittleEndian.PutUint32(ack[4:], c.avSeq)
+		c.avSeq++
+		c.stateMu.Unlock()
+	}
+	_, err = conn.Write(ack)
+	return err
+}
+
+// fail records the first error and stops the background goroutines.
+func (c *DTLSConn) fail(err error) {
+	c.mu.Lock()
+	if c.err == nil {
+		c.err = err
+	}
+	c.mu.Unlock()
+	c.cancel()
 }
 
 func (c *DTLSConn) msgACK() []byte {

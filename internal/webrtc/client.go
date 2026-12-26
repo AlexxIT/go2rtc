@@ -22,6 +22,7 @@ import (
 //  2. go2rtc:  webrtc:ws://192.168.1.123:1984/api/ws?src=camera1
 //  3. Wyze:    webrtc:http://192.168.1.123:5000/signaling/camera1?kvs#format=wyze
 //  4. Kinesis: webrtc:wss://...amazonaws.com/?...#format=kinesis#client_id=...#ice_servers=[{...},{...}]
+//  5. Lake:    webrtc:ws://127.0.0.1:5080/internal/wyze/lake/camera1#format=lake
 func streamsHandler(rawURL string) (core.Producer, error) {
 	var query url.Values
 	if i := strings.IndexByte(rawURL, '#'); i > 0 {
@@ -45,6 +46,8 @@ func streamsHandler(rawURL string) (core.Producer, error) {
 				return openIPCClient(rawURL, query)
 			} else if format == "switchbot" {
 				return switchbotClient(rawURL, query)
+			} else if format == "lake" {
+				return lakeClient(rawURL)
 			} else {
 				return go2rtcClient(rawURL)
 			}
@@ -54,7 +57,7 @@ func streamsHandler(rawURL string) (core.Producer, error) {
 				return milestoneClient(rawURL, query)
 			} else if format == "wyze" {
 				// https://github.com/mrlt8/docker-wyze-bridge
-				return wyzeClient(rawURL)
+				return wyzeClient(rawURL, query)
 			} else if format == "creality" {
 				return crealityClient(rawURL)
 			} else {
@@ -68,6 +71,8 @@ func streamsHandler(rawURL string) (core.Producer, error) {
 // go2rtcClient can connect only to go2rtc server
 // ex: ws://localhost:1984/api/ws?src=camera1
 func go2rtcClient(url string) (core.Producer, error) {
+	deadline := time.Now().Add(connectTimeout)
+
 	// 1. Connect to signalign server
 	conn, err := websocket.Dial(url)
 	if err != nil {
@@ -136,9 +141,11 @@ func go2rtcClient(url string) (core.Producer, error) {
 	connMu.Unlock()
 
 	// 5. Get answer
+	_ = conn.SetReadDeadline(deadline)
 	if err = conn.ReadJSON(msg); err != nil {
 		return nil, err
 	}
+	_ = conn.SetReadDeadline(time.Time{})
 
 	if msg.Type != "webrtc/answer" {
 		err = errors.New("wrong answer: " + msg.String())
@@ -172,7 +179,7 @@ func go2rtcClient(url string) (core.Producer, error) {
 		connState.Done(err)
 	}()
 
-	if err = connState.Wait(); err != nil {
+	if err = waitConnected(&connState, deadline); err != nil {
 		return nil, err
 	}
 

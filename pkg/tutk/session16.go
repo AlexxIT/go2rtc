@@ -2,6 +2,7 @@ package tutk
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"io"
 	"net"
@@ -16,8 +17,9 @@ type Session interface {
 	SendIOCtrl(ctrlType uint32, ctrlData []byte) []byte
 	SendFrameData(frameInfo, frameData []byte) []byte
 
-	RecvIOCtrl() (ctrlType uint32, ctrlData []byte, err error)
-	RecvFrameData() (frameInfo, frameData []byte, err error)
+	RecvIOCtrl(ctx context.Context) (ctrlType uint32, ctrlData []byte, err error)
+	DiscardIOCtrl()
+	RecvFrameData(ctx context.Context) (frameInfo, frameData []byte, err error)
 
 	SessionRead(chID byte, buf []byte) int
 	SessionWrite(chID byte, buf []byte) error
@@ -162,20 +164,57 @@ func (s *Session16) SendFrameData(frameInfo, frameData []byte) []byte {
 	return msg
 }
 
-func (s *Session16) RecvIOCtrl() (ctrlType uint32, ctrlData []byte, err error) {
-	buf, ok := <-s.rawCmd
-	if !ok {
-		return 0, nil, io.EOF
+func (s *Session16) RecvIOCtrl(ctx context.Context) (ctrlType uint32, ctrlData []byte, err error) {
+	select {
+	case buf, ok := <-s.rawCmd:
+		if !ok {
+			return 0, nil, io.EOF
+		}
+		return binary.LittleEndian.Uint32(buf), buf[4:], nil
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
 	}
-	return binary.LittleEndian.Uint32(buf), buf[4:], nil
 }
 
-func (s *Session16) RecvFrameData() (frameInfo, frameData []byte, err error) {
-	buf, ok := <-s.rawPkt
-	if !ok {
-		return nil, nil, io.EOF
+// DiscardIOCtrl drops all queued commands without blocking.
+func (s *Session16) DiscardIOCtrl() {
+	for {
+		select {
+		case <-s.rawCmd:
+		default:
+			return
+		}
 	}
-	return buf[0], buf[1], nil
+}
+
+// queueIOCtrl copies cmd to rawCmd. A full queue drops the oldest entry:
+// unread replies to fire-and-forget commands must not block new ones.
+// Only the worker calls it.
+func (s *Session16) queueIOCtrl(cmd []byte) {
+	b := bytes.Clone(cmd)
+	for {
+		select {
+		case s.rawCmd <- b:
+			return
+		default:
+		}
+		select {
+		case <-s.rawCmd:
+		default:
+		}
+	}
+}
+
+func (s *Session16) RecvFrameData(ctx context.Context) (frameInfo, frameData []byte, err error) {
+	select {
+	case buf, ok := <-s.rawPkt:
+		if !ok {
+			return nil, nil, io.EOF
+		}
+		return buf[0], buf[1], nil
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
 }
 
 func (s *Session16) SessionRead(chID byte, cmd []byte) int {
@@ -272,10 +311,7 @@ func (s *Session16) SessionRead(chID byte, cmd []byte) int {
 			}
 
 			_ = s.SessionWrite(0, s.msgAck0070(cmd))
-			select {
-			case s.rawCmd <- append([]byte{}, cmd[24:]...):
-			default:
-			}
+			s.queueIOCtrl(cmd[24:])
 
 			return msgCommand
 		case 0x12:

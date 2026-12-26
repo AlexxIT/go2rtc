@@ -14,6 +14,7 @@ type Stream struct {
 	consumers []core.Consumer
 	mu        sync.Mutex
 	pending   atomic.Int32
+	retired   atomic.Bool // no longer registered, so it does not linger
 }
 
 func NewStream(source any) *Stream {
@@ -72,6 +73,20 @@ func (s *Stream) Sources() []string {
 	return sources
 }
 
+// Producers returns the underlying core.Producer of each attached producer,
+// letting callers reach a concrete producer (e.g. for runtime control).
+func (s *Stream) Producers() []core.Producer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]core.Producer, 0, len(s.producers))
+	for _, p := range s.producers {
+		if p.conn != nil {
+			out = append(out, p.conn)
+		}
+	}
+	return out
+}
+
 func (s *Stream) SetSource(source string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,6 +128,13 @@ func (s *Stream) RemoveProducer(prod core.Producer) {
 	s.mu.Unlock()
 }
 
+// retire stops the producers that only linger. Producers with consumers go on
+// until the last one leaves.
+func (s *Stream) retire() {
+	s.retired.Store(true)
+	s.stopProducers()
+}
+
 func (s *Stream) stopProducers() {
 	if s.pending.Load() > 0 {
 		log.Trace().Msg("[streams] skip stop pending producer")
@@ -124,7 +146,11 @@ func (s *Stream) stopProducers() {
 	for _, producer := range s.getProducers() {
 		producer.mu.Lock()
 		if s.pending.Load() == 0 {
-			producer.stopUnusedLocked()
+			if s.retired.Load() {
+				producer.stopUnusedLocked(nil)
+			} else {
+				producer.stopUnusedLocked(s.stopProducers)
+			}
 		}
 		producer.mu.Unlock()
 	}

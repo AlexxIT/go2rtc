@@ -65,7 +65,7 @@ func New(name string, sources ...string) (*Stream, error) {
 	stream := NewStream(sources)
 
 	streamsMu.Lock()
-	streams[name] = stream
+	replaceLocked(name, stream)
 	streamsMu.Unlock()
 
 	return stream, nil
@@ -92,7 +92,7 @@ func patchStream(name, source string) (*Stream, bool, error) {
 		if stream, ok := streams[rtspName]; ok {
 			if streams[name] != stream {
 				// link (alias) streams[name] to streams[rtspName]
-				streams[name] = stream
+				replaceLocked(name, stream)
 			}
 			return stream, false, nil
 		}
@@ -101,7 +101,7 @@ func patchStream(name, source string) (*Stream, bool, error) {
 	if stream, ok := streams[source]; ok {
 		if name != source {
 			// link (alias) streams[name] to streams[source]
-			streams[name] = stream
+			replaceLocked(name, stream)
 		}
 		return stream, false, nil
 	}
@@ -170,7 +170,30 @@ func Get(name string) *Stream {
 func Delete(name string) {
 	streamsMu.Lock()
 	defer streamsMu.Unlock()
-	delete(streams, name)
+	replaceLocked(name, nil)
+}
+
+// replaceLocked puts stream under name, or removes the name when stream is
+// nil. A stream that has no name left stops lingering. Caller holds streamsMu.
+func replaceLocked(name string, stream *Stream) {
+	old := streams[name]
+
+	if stream != nil {
+		streams[name] = stream
+	} else {
+		delete(streams, name)
+	}
+
+	if old == nil || old == stream {
+		return
+	}
+	for _, s := range streams {
+		if s == old {
+			return // an alias
+		}
+	}
+	// A producer lock can be held for as long as a dial.
+	go old.retire()
 }
 
 func GetAllNames() []string {

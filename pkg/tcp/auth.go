@@ -16,6 +16,7 @@ type Auth struct {
 	user    string
 	pass    string
 	header  string
+	escaped string // header of a client that does not decode the login in a URL
 	h1nonce string
 }
 
@@ -100,11 +101,16 @@ func (a *Auth) Validate(req *Request) (valid, empty bool) {
 	if a.Method == AuthUnknown {
 		a.Method = AuthBasic
 		a.header = "Basic " + B64(a.user, a.pass)
+		// Old live555 clients (ONVIF Device Manager) send the login of
+		// rtsp://user:p%40ss@host as it is in the URL.
+		a.escaped = "Basic " + base64.StdEncoding.EncodeToString([]byte(url.UserPassword(a.user, a.pass).String()))
 	}
 
 	got := sha256.Sum256([]byte(header))
 	want := sha256.Sum256([]byte(a.header))
-	return subtle.ConstantTimeCompare(got[:], want[:]) == 1, false
+	escaped := sha256.Sum256([]byte(a.escaped))
+	ok := subtle.ConstantTimeCompare(got[:], want[:]) | subtle.ConstantTimeCompare(got[:], escaped[:])
+	return ok == 1, false
 }
 
 func (a *Auth) ReadNone(res *Response) bool {

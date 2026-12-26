@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/pion/rtcp"
 )
 
@@ -94,7 +95,10 @@ func (c *Conn) keyframeSession() error {
 	}
 
 	if c.Keyframe == KeyframeRePLAY {
-		return h.Play()
+		// Read the reply: closing with it unread resets the connection, and
+		// on Windows the reset discards the TEARDOWN before the peer reads it.
+		_, err := h.Do(&tcp.Request{Method: MethodPlay, URL: h.URL})
+		return err
 	}
 
 	return nil
