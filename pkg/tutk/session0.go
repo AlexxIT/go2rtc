@@ -80,7 +80,7 @@ func writeAndWait(conn net.Conn, ok func(res []byte) bool, req ...[]byte) ([]byt
 	})
 	defer t.Stop()
 
-	buf := make([]byte, 1200)
+	buf := make([]byte, maxDatagramSize)
 
 	for {
 		n, err := conn.Read(buf)
