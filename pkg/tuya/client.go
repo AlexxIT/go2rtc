@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
@@ -336,13 +337,23 @@ func Dial(rawURL string) (core.Producer, error) {
 	sendOffer.Done(nil)
 
 	// Wait for connection
-	if err = client.connected.Wait(); err != nil {
+	if err = client.waitConnected(); err != nil {
 		err = fmt.Errorf("tuya: %w", err)
 		client.Close(err)
 		return nil, err
 	}
 
 	return client, nil
+}
+
+func (c *Client) waitConnected() error {
+	// A peer can connect without ever sending the HEVC codec information.
+	timer := time.AfterFunc(30*time.Second, func() {
+		c.connected.Done(errors.New("connection timeout"))
+	})
+	defer timer.Stop()
+
+	return c.connected.Wait()
 }
 
 func (c *Client) GetMedias() []*core.Media {
