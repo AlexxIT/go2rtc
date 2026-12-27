@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -175,7 +176,7 @@ func (c *Conn) worker() {
 
 		switch c.handleMsg(buf[:n]) {
 		case msgUnknown:
-			fmt.Printf("tutk: unknown msg: %x\n", buf[:n])
+			fmt.Fprintf(os.Stderr, "tutk: unknown msg: %x\n", buf[:n])
 		case msgError:
 			return
 		case msgCommandAck:

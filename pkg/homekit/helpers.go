@@ -2,6 +2,7 @@ package homekit
 
 import (
 	"encoding/hex"
+	"slices"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -21,8 +22,8 @@ func videoToMedia(codecs []camera.VideoCodecConfiguration) *core.Media {
 	for _, codec := range codecs {
 		for _, param := range codec.CodecParams {
 			// get best profile and level
-			profileID := core.Max(param.ProfileID)
-			level := core.Max(param.Level)
+			profileID := slices.Max(param.ProfileID)
+			level := slices.Max(param.Level)
 			profile := videoProfiles[profileID] + videoLevels[level]
 			mediaCodec := &core.Codec{
 				Name:      videoCodecs[codec.CodecType],
@@ -93,7 +94,10 @@ func trackToVideo(track *core.Receiver, video0 *camera.VideoCodecConfiguration, 
 			if (maxWidth > 0 && int(s.Width) > maxWidth) || (maxHeight > 0 && int(s.Height) > maxHeight) {
 				continue
 			}
-			if s.Width > attrs.Width || s.Height > attrs.Height {
+			// compare by area: with `Width > || Height >` a 1024x768 entry
+			// would beat 1280x720, and some cameras (Logi Circle 2) reject
+			// a 4:3 mode in SelectedStreamConfiguration with -70410
+			if int(s.Width)*int(s.Height) > int(attrs.Width)*int(attrs.Height) {
 				attrs = s
 			}
 		}

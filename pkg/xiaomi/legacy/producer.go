@@ -244,20 +244,37 @@ func (c *Producer) keyframe(avcc []byte) {
 	}
 	next := h265.AVCCToCodec(avcc)
 	if _, sps, _ := h265.GetParameterSet(next.FmtpLine); len(sps) > 2 {
-		if v := h265.DecodeSPS(sps); v != nil && (c.want == anyHeight || v.Height() == c.want) {
-			c.vcodec.FmtpLine = next.FmtpLine
-			c.want = 0
-			close(c.done)
+		if v := h265.DecodeSPS(sps); v != nil {
+			if _, height := v.Size(); c.want == anyHeight || height == c.want {
+				c.vcodec.FmtpLine = next.FmtpLine
+				c.want = 0
+				close(c.done)
+			}
 		}
 	}
 }
 
 const codecXiaobaiPCMA = 1 // chuangmi.camera.xiaobai
 
-func probe(client *Client) ([]*core.Media, error) {
+// packetReader is the part of Client that probe needs (so it can be tested).
+type packetReader interface {
+	SetDeadline(t time.Time) error
+	ReadPacket() (hdr, payload []byte, err error)
+}
+
+// probeAudioWait bounds how long we wait for audio after finding video.
+// Some cameras have no audio, while others start sending it a little later.
+const probeAudioWait = 2 * time.Second
+
+func probe(client packetReader) ([]*core.Media, error) {
 	_ = client.SetDeadline(time.Now().Add(15 * time.Second))
 
 	var vcodec, acodec *core.Codec
+	var audioDeadlineSet bool
+	var wantHeight uint16
+	if c, ok := client.(*Client); ok {
+		wantHeight = c.wantHeight
+	}
 	// The camera starts every session at 640x360 and only switches to the requested quality about a
 	// second later (verified on a Mi Home capture), so the first keyframe describes the wrong picture:
 	// the SDP would say 360p while 1080p frames follow. Wait for the keyframe of the wanted size.
@@ -275,22 +292,22 @@ func probe(client *Client) ([]*core.Media, error) {
 		// 18  0000
 		hdr, payload, err := client.ReadPacket()
 		if err != nil {
+			// Video is enough to start a video-only stream. This also lets
+			// cameras without audio finish probing at the shorter deadline.
+			if vcodec != nil {
+				break
+			}
 			return nil, err
 		}
 
 		switch codec := hdr[0]; codec {
 		case tutk.CodecH264, tutk.CodecH265:
 			if vcodec == nil {
-				avcc := annexb.EncodeToAVCC(payload)
-				if codec == tutk.CodecH264 {
-					if h264.NALUType(avcc) == h264.NALUTypeSPS {
-						vcodec = h264.AVCCToCodec(avcc)
-					}
-				} else {
-					if h265.NALUType(avcc) == h265.NALUTypeVPS {
-						vcodec = h265.AVCCToCodec(avcc)
-						if _, sps, _ := h265.GetParameterSet(vcodec.FmtpLine); client.wantHeight != 0 && time.Now().Before(settle) && len(sps) > 2 {
-							if v := h265.DecodeSPS(sps); v != nil && v.Height() != client.wantHeight {
+				vcodec = videoCodec(codec, payload)
+				if vcodec != nil && codec != tutk.CodecH264 && wantHeight != 0 && time.Now().Before(settle) {
+					if _, sps, _ := h265.GetParameterSet(vcodec.FmtpLine); len(sps) > 2 {
+						if v := h265.DecodeSPS(sps); v != nil {
+							if _, height := v.Size(); height != wantHeight {
 								vcodec = nil
 							}
 						}
@@ -317,6 +334,13 @@ func probe(client *Client) ([]*core.Media, error) {
 		if vcodec != nil && acodec != nil {
 			break
 		}
+
+		// Give audio a bounded grace period after discovering video. Reset the
+		// socket deadline once so packet rate does not affect the probe window.
+		if vcodec != nil && acodec == nil && !audioDeadlineSet {
+			_ = client.SetDeadline(time.Now().Add(probeAudioWait))
+			audioDeadlineSet = true
+		}
 	}
 
 	medias := []*core.Media{
@@ -325,13 +349,33 @@ func probe(client *Client) ([]*core.Media, error) {
 			Direction: core.DirectionRecvonly,
 			Codecs:    []*core.Codec{vcodec},
 		},
-		{
+	}
+	if acodec != nil {
+		medias = append(medias, &core.Media{
 			Kind:      core.KindAudio,
 			Direction: core.DirectionRecvonly,
 			Codecs:    []*core.Codec{acodec},
-		},
+		})
 	}
 	return medias, nil
+}
+
+// videoCodec returns the codec if the frame starts with SPS (H264) or VPS (H265).
+// A frame that is not valid Annex B (some cameras send those at the start of a
+// session) gives an empty AVCC, so it is skipped instead of read out of range.
+func videoCodec(codec byte, payload []byte) *core.Codec {
+	avcc := annexb.EncodeToAVCC(payload)
+	if len(avcc) < 5 {
+		return nil
+	}
+	if codec == tutk.CodecH264 {
+		if h264.NALUType(avcc) == h264.NALUTypeSPS {
+			return h264.AVCCToCodec(avcc)
+		}
+	} else if h265.NALUType(avcc) == h265.NALUTypeVPS {
+		return h265.AVCCToCodec(avcc)
+	}
+	return nil
 }
 
 func (c *Producer) Protocol() string {
@@ -358,12 +402,17 @@ func (c *Producer) Start() error {
 
 		switch codec := hdr[0]; codec {
 		case tutk.CodecH264, tutk.CodecH265:
+			avcc := annexb.EncodeToAVCC(payload)
+			if len(avcc) == 0 {
+				continue // not valid Annex B, skip the frame
+			}
+
 			pkt = &core.Packet{
 				Header: rtp.Header{
 					SequenceNumber: videoSeq,
 					Timestamp:      core.Now90000(),
 				},
-				Payload: annexb.EncodeToAVCC(payload),
+				Payload: avcc,
 			}
 			videoSeq++
 

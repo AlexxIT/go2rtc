@@ -2,6 +2,7 @@ package rtmp
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +21,8 @@ const (
 	TypeData            = 18
 	TypeCommand         = 20
 )
+
+var errInvalidChunkSize = errors.New("rtmp: invalid Set Chunk Size message")
 
 type Conn struct {
 	App    string
@@ -55,8 +58,6 @@ func (c *Conn) readResponse(wait func(items []any) bool) ([]any, error) {
 		//log.Printf("[rtmp] type=%d data=%s", msgType, b)
 
 		switch msgType {
-		case TypeSetPacketSize:
-			c.rdPacketSize = binary.BigEndian.Uint32(b)
 		case TypeCommand:
 			items, _ := amf.NewReader(b).ReadItems()
 			if wait(items) {
@@ -152,33 +153,46 @@ func (c *Conn) readMessage() (byte, uint32, []byte, error) {
 
 	data := make([]byte, ch.dataSize)
 
-	// 2. Response small packet
 	if ch.dataSize <= c.rdPacketSize {
+		// 2. Response small packet
 		if _, err = io.ReadFull(c.rd, data); err != nil {
 			return 0, 0, nil, err
 		}
-		return ch.tagType, ch.timeMS, data, nil
-	}
+	} else {
+		// 3. Response big packet
+		var i0 uint32
+		for i1 := c.rdPacketSize; i1 < ch.dataSize; i1 += c.rdPacketSize {
+			if _, err = io.ReadFull(c.rd, data[i0:i1]); err != nil {
+				return 0, 0, nil, err
+			}
 
-	// 3. Response big packet
-	var i0 uint32
-	for i1 := c.rdPacketSize; i1 < ch.dataSize; i1 += c.rdPacketSize {
-		if _, err = io.ReadFull(c.rd, data[i0:i1]); err != nil {
-			return 0, 0, nil, err
+			// hopefully this will be hdrType=3 with same chunkID
+			if _, err = c.readSize(1); err != nil {
+				return 0, 0, nil, err
+			}
+
+			_ = ch.readExtendedTime()
+
+			i0 = i1
 		}
 
-		// hopefully this will be hdrType=3 with same chunkID
-		if _, err = c.readSize(1); err != nil {
+		if _, err = io.ReadFull(c.rd, data[i0:]); err != nil {
 			return 0, 0, nil, err
 		}
-
-		_ = ch.readExtendedTime()
-
-		i0 = i1
 	}
 
-	if _, err = io.ReadFull(c.rd, data[i0:]); err != nil {
-		return 0, 0, nil, err
+	if ch.tagType == TypeSetPacketSize {
+		if ch.dataSize != 4 {
+			return 0, 0, nil, errInvalidChunkSize
+		}
+
+		// RTMP defines a positive 31-bit chunk size.
+		size := binary.BigEndian.Uint32(data)
+		if size == 0 || size > 0x7FFFFFFF {
+			return 0, 0, nil, errInvalidChunkSize
+		}
+
+		c.rdPacketSize = size
 	}
 
 	return ch.tagType, ch.timeMS, data, nil
@@ -310,7 +324,7 @@ func (c *Conn) writePublish() error {
 		return len(items) >= 3 && items[0] == "onStatus"
 	})
 	if err != nil {
-		return nil
+		return err
 	}
 
 	code := getString(v, 3, "code")
@@ -332,7 +346,7 @@ func (c *Conn) writePlay() error {
 		return len(items) >= 3 && items[0] == "onStatus"
 	})
 	if err != nil {
-		return nil
+		return err
 	}
 
 	code := getString(v, 3, "code")

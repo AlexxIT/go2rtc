@@ -6,10 +6,28 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/aac"
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
+	"github.com/AlexxIT/go2rtc/pkg/mpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 func Init() {
+	format.Register(annexb.StartCode, func(rd core.PeekReader) (core.Producer, error) {
+		return mpeg.Open(rd)
+	})
+	format.Register("\xff\xf1", func(rd core.PeekReader) (core.Producer, error) {
+		return aac.Open(rd)
+	})
+	format.Register("\xff\xf9", func(rd core.PeekReader) (core.Producer, error) {
+		return aac.Open(rd)
+	})
+	format.Register("\x47", func(rd core.PeekReader) (core.Producer, error) {
+		return mpegts.Open(rd)
+	})
+
 	api.HandleFunc("api/stream.ts", apiHandle)
 	api.HandleFunc("api/stream.aac", apiStreamAAC)
 }
@@ -53,7 +71,9 @@ func inputMpegTS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, err := mpegts.Open(r.Body)
+	body := xnet.NewRequestBody(w, r)
+	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
+	client, err := mpegts.Open(rd)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

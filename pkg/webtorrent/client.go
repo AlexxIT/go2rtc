@@ -8,7 +8,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 	pion "github.com/pion/webrtc/v4"
 )
 
@@ -41,7 +41,7 @@ func NewClient(tracker, share, pwd string, pc *pion.PeerConnection) (*webrtc.Con
 	enc := cipher.Encrypt([]byte(offer))
 
 	// 4. Connect to Tracker
-	ws, _, err := websocket.DefaultDialer.Dial(tracker, nil)
+	ws, err := websocket.Dial(tracker)
 	if err != nil {
 		return nil, err
 	}

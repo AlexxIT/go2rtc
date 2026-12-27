@@ -1,67 +1,47 @@
 package wav
 
 import (
+	"errors"
+	"io"
+
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/shell"
-	"github.com/pion/rtp"
+	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 )
 
-type Backchannel struct {
-	core.Connection
-	cmd *shell.Command
-}
-
-func NewBackchannel(cmd *shell.Command) (core.Producer, error) {
-	medias := []*core.Media{
-		{
-			Kind:      core.KindAudio,
-			Direction: core.DirectionSendonly,
-			Codecs: []*core.Codec{
-				//{Name: core.CodecPCML},
-				{Name: core.CodecPCMA},
-				{Name: core.CodecPCMU},
-			},
+// NewBackchannel prepares a WAV sink without writing to the transport.
+// The header is generated later from the codec selected during AddTrack.
+func NewBackchannel(wr io.WriteCloser, audio string) (*pipe.Backchannel, error) {
+	media := &core.Media{
+		Kind:      core.KindAudio,
+		Direction: core.DirectionSendonly,
+		Codecs: []*core.Codec{
+			{Name: core.CodecPCMA},
+			{Name: core.CodecPCMU},
+			{Name: core.CodecPCML},
 		},
+		AllowTranscode: true,
 	}
 
-	return &Backchannel{
+	if audio != "" {
+		codec := core.ParseCodecString(audio)
+
+		// WAV supports little-endian PCM and G.711. A zero rate is automatic.
+		if codec == nil || media.MatchCodec(codec) == nil ||
+			codec.ClockRate != 0 && Header(codec) == nil {
+			return nil, errors.New("wav: unsupported audio format: " + audio)
+		}
+
+		media.Codecs = []*core.Codec{codec}
+	}
+
+	return &pipe.Backchannel{
 		Connection: core.Connection{
 			ID:         core.NewID(),
 			FormatName: "wav",
 			Protocol:   "pipe",
-			Medias:     medias,
-			Transport:  cmd,
+			Medias:     []*core.Media{media},
 		},
-		cmd: cmd,
+		Writer: wr,
+		Header: Header,
 	}, nil
-}
-
-func (c *Backchannel) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, error) {
-	return nil, core.ErrCantGetTrack
-}
-
-func (c *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiver) error {
-	wr, err := c.cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-
-	b := Header(track.Codec)
-	if _, err = wr.Write(b); err != nil {
-		return err
-	}
-
-	sender := core.NewSender(media, track.Codec)
-	sender.Handler = func(packet *rtp.Packet) {
-		if n, err := wr.Write(packet.Payload); err != nil {
-			c.Send += n
-		}
-	}
-	sender.HandleRTP(track)
-	c.Senders = append(c.Senders, sender)
-	return nil
-}
-
-func (c *Backchannel) Start() error {
-	return c.cmd.Run()
 }

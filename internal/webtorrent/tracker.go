@@ -5,29 +5,21 @@ import (
 	"net/http"
 
 	"github.com/AlexxIT/go2rtc/pkg/webtorrent"
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 )
 
-var upgrader *websocket.Upgrader
 var hashes map[string]map[string]*websocket.Conn
 
 func tracker(w http.ResponseWriter, r *http.Request) {
-	if upgrader == nil {
-		upgrader = &websocket.Upgrader{
-			ReadBufferSize:  1024,
-			WriteBufferSize: 2028,
-		}
-		upgrader.CheckOrigin = func(r *http.Request) bool {
-			return true
-		}
-	}
-
-	ws, err := upgrader.Upgrade(w, r, nil)
+	ws, err := websocket.Upgrade(w, r, func(r *http.Request) bool {
+		return true
+	})
 	if err != nil {
 		log.Warn().Err(err).Send()
 		return
 	}
 
+	ws.MaxMessageBytes = 1 << 20
 	defer ws.Close()
 
 	for {

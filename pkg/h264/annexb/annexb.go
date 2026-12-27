@@ -40,7 +40,7 @@ func EncodeToAVCC(annexb []byte) (avc []byte) {
 			i = len(annexb) // move i to data end
 		}
 
-		if start != 0 {
+		if start != 0 && !isAUD(annexb[start:i]) {
 			size := uint32(i - start)
 			avc = binary.BigEndian.AppendUint32(avc, size)
 			avc = append(avc, annexb[start:i]...)
@@ -51,33 +51,100 @@ func EncodeToAVCC(annexb []byte) (avc []byte) {
 			break
 		}
 
-		if isAUD(annexb[i]) {
-			start = 0 // skip this NALU
-		} else {
-			start = i // save this position
-		}
+		// the NALU is checked once its size is known
+		start = i
 	}
 
 	return
 }
 
-func isAUD(b byte) bool {
+// isAUD reports whether a NAL unit is an access unit delimiter, in H.264 or in
+// HEVC. Both codecs share some header values: 0x47 matches an HEVC AUD but is
+// also an H.264 SPS with nal_ref_idc = 2, and 0x46 may occur in noncompliant
+// H.264 SEI units. A HEVC AUD is always three bytes long (two header bytes plus
+// the picture type), has a non-zero nuh_temporal_id_plus1 and valid RBSP data.
+// Dropping an SPS breaks the whole stream, while keeping an AUD is harmless,
+// so the check has to be strict.
+func isAUD(nalu []byte) bool {
 	const h264 = 9
 	const h265 = 35 << 1
-	return b&0b0001_1111 == h264 || b&0b0111_1110 == h265
+
+	if len(nalu) == 0 {
+		return false
+	}
+	if nalu[0]&0b0001_1111 == h264 {
+		return true
+	}
+
+	// HEVC AUD size and NAL unit type.
+	if len(nalu) != 3 || nalu[0]&0b0111_1110 != h265 {
+		return false
+	}
+
+	// nuh_temporal_id_plus1 must be non-zero.
+	if nalu[1]&0b0000_0111 == 0 {
+		return false
+	}
+
+	// Valid pic_type and rbsp_trailing_bits.
+	return nalu[2] == 0x10 || nalu[2] == 0x30 || nalu[2] == 0x50
 }
 
+// AVCCNALUSize returns the size of the first NAL unit including its length prefix,
+// or zero if the prefix or NAL unit is incomplete.
+func AVCCNALUSize(b []byte) int {
+	if len(b) < 4 {
+		return 0
+	}
+	size := int(binary.BigEndian.Uint32(b))
+	// On 32-bit systems, an oversized uint32 becomes negative as an int.
+	// Check the remaining length before adding the 4-byte prefix.
+	if size < 0 || size > len(b)-4 {
+		return 0
+	}
+	return 4 + size
+}
+
+// NormalizeAVCC removes empty NAL units and rejects malformed payloads.
+// It reuses the input slice when every NAL unit is complete and nonempty.
+func NormalizeAVCC(b []byte, headerSize int) []byte {
+	var payload []byte
+
+	for i := 0; i < len(b); {
+		size := AVCCNALUSize(b[i:])
+		switch {
+		case size == 4: // empty NAL unit
+			if payload == nil {
+				payload = make([]byte, i, len(b)-4)
+				copy(payload, b[:i])
+			}
+		case size < 4+headerSize: // malformed payloads
+			return nil
+		case payload != nil:
+			payload = append(payload, b[i:i+size]...)
+		}
+		i += size
+	}
+
+	if payload != nil {
+		return payload
+	}
+
+	return b
+}
+
+// DecodeAVCC converts complete NAL units to Annex B and stops at an invalid unit.
 func DecodeAVCC(b []byte, safeClone bool) []byte {
 	if safeClone {
 		b = bytes.Clone(b)
 	}
 	for i := 0; i < len(b); {
-		size := int(binary.BigEndian.Uint32(b[i:]))
-		b[i] = 0
-		b[i+1] = 0
-		b[i+2] = 0
-		b[i+3] = 1
-		i += 4 + size
+		size := AVCCNALUSize(b[i:])
+		if size <= 4 {
+			return b[:i]
+		}
+		copy(b[i:], StartCode)
+		i += size
 	}
 	return b
 }
@@ -87,8 +154,8 @@ func DecodeAVCCWithAUD(src []byte) []byte {
 	dst := make([]byte, len(startAUD)+len(src))
 	copy(dst, startAUD)
 	copy(dst[len(startAUD):], src)
-	DecodeAVCC(dst[len(startAUD):], false)
-	return dst
+	payload := DecodeAVCC(dst[len(startAUD):], false)
+	return dst[:len(startAUD)+len(payload)]
 }
 
 const (

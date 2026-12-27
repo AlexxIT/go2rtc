@@ -62,31 +62,42 @@ func (r *Reader) ReadBit() byte {
 }
 
 func (r *Reader) ReadBits(n byte) (res uint32) {
-	for i := n - 1; i != 255; i-- {
-		res |= uint32(r.ReadBit()) << i
+	// Consume the remaining bits of the current byte first.
+	if r.bits != 0 {
+		k := min(n, r.bits)
+		r.bits -= k
+		n -= k
+		res = uint32(r.byte>>r.bits) & (1<<k - 1)
+	}
+
+	// Read whole bytes without calling ReadBit for every bit.
+	for n >= 8 {
+		r.byte = r.ReadByte()
+		res = res<<8 | uint32(r.byte)
+		n -= 8
+	}
+	if n != 0 {
+		r.byte = r.ReadByte()
+		r.bits = 8 - n
+		res = res<<n | uint32(r.byte>>r.bits)
 	}
 	return
 }
 
-func (r *Reader) ReadBits8(n byte) (res uint8) {
-	for i := n - 1; i != 255; i-- {
-		res |= r.ReadBit() << i
-	}
-	return
+func (r *Reader) ReadBits8(n byte) uint8 {
+	return uint8(r.ReadBits(n))
 }
 
-func (r *Reader) ReadBits16(n byte) (res uint16) {
-	for i := n - 1; i != 255; i-- {
-		res |= uint16(r.ReadBit()) << i
-	}
-	return
+func (r *Reader) ReadBits16(n byte) uint16 {
+	return uint16(r.ReadBits(n))
 }
 
-func (r *Reader) ReadBits64(n byte) (res uint64) {
-	for i := n - 1; i != 255; i-- {
-		res |= uint64(r.ReadBit()) << i
+func (r *Reader) ReadBits64(n byte) uint64 {
+	if n <= 32 {
+		return uint64(r.ReadBits(n))
 	}
-	return
+	hi := r.ReadBits(n - 32)
+	return uint64(hi)<<32 | uint64(r.ReadBits(32))
 }
 
 func (r *Reader) ReadFloat32() float64 {
