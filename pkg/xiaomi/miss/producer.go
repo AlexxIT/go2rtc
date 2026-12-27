@@ -15,6 +15,7 @@ import (
 type Producer struct {
 	core.Connection
 	client *Client
+	probed []*Packet // packets read by probe, starting with the first keyframe
 }
 
 func Dial(rawURL string) (core.Producer, error) {
@@ -32,7 +33,7 @@ func Dial(rawURL string) (core.Producer, error) {
 		return nil, err
 	}
 
-	medias, err := probe(client, query.Get("audio") != "0")
+	medias, probed, err := probe(client, query.Get("audio") != "0")
 	if err != nil {
 		_ = client.Close()
 		return nil, err
@@ -49,13 +50,18 @@ func Dial(rawURL string) (core.Producer, error) {
 			Transport:  client,
 		},
 		client: client,
+		probed: probed,
 	}, nil
 }
 
-func probe(client *Client, audio bool) ([]*core.Media, error) {
+// probe reads packets until all codecs are known. It also returns the packets
+// from the first keyframe on. Without them, consumers would get frames that
+// depend on a lost keyframe after a reconnect.
+func probe(client *Client, audio bool) ([]*core.Media, []*Packet, error) {
 	_ = client.SetDeadline(time.Now().Add(15 * time.Second))
 
 	var vcodec, acodec *core.Codec
+	var probed []*Packet
 
 	for {
 		pkt, err := client.ReadPacket()
@@ -65,7 +71,7 @@ func probe(client *Client, audio bool) ([]*core.Media, error) {
 			} else if acodec != nil {
 				err = fmt.Errorf("no video")
 			}
-			return nil, fmt.Errorf("xiaomi: probe: %w", err)
+			return nil, nil, fmt.Errorf("xiaomi: probe: %w", err)
 		}
 
 		switch pkt.CodecID {
@@ -91,6 +97,10 @@ func probe(client *Client, audio bool) ([]*core.Media, error) {
 			if acodec == nil {
 				acodec = &core.Codec{Name: core.CodecOpus, ClockRate: 48000, Channels: 2}
 			}
+		}
+
+		if vcodec != nil {
+			probed = append(probed, pkt)
 		}
 
 		if vcodec != nil && (acodec != nil || !audio) {
@@ -122,7 +132,20 @@ func probe(client *Client, audio bool) ([]*core.Media, error) {
 		})
 	}
 
-	return medias, nil
+	return medias, probed, nil
+}
+
+// readPacket returns the probed packets first, then reads new ones.
+func (p *Producer) readPacket() (*Packet, error) {
+	if len(p.probed) > 0 {
+		pkt := p.probed[0]
+		p.probed[0] = nil // free the memory after use
+		p.probed = p.probed[1:]
+		return pkt, nil
+	}
+
+	_ = p.client.SetDeadline(time.Now().Add(10 * time.Second))
+	return p.client.ReadPacket()
 }
 
 const timestamp40ms = 48000 * 0.040
@@ -131,8 +154,7 @@ func (p *Producer) Start() error {
 	var audioTS uint32
 
 	for {
-		_ = p.client.SetDeadline(time.Now().Add(10 * time.Second))
-		pkt, err := p.client.ReadPacket()
+		pkt, err := p.readPacket()
 		if err != nil {
 			// Free the camera slot now: streams stops this producer only after
 			// the reconnect succeeds, and the reconnect may need that slot.
