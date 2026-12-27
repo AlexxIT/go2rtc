@@ -14,7 +14,9 @@ import (
 
 type Producer struct {
 	core.Connection
-	rd *core.ReadBuffer
+	rd      io.Reader
+	demuxer *Demuxer
+	packets core.Probe
 }
 
 func Open(rd io.Reader) (*Producer, error) {
@@ -24,7 +26,8 @@ func Open(rd io.Reader) (*Producer, error) {
 			FormatName: "mpegts",
 			Transport:  rd,
 		},
-		rd: core.NewReadBuffer(rd),
+		rd:      rd,
+		demuxer: NewDemuxer(),
 	}
 	if err := prod.probe(); err != nil {
 		return nil, err
@@ -39,12 +42,13 @@ func (c *Producer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receive
 }
 
 func (c *Producer) Start() error {
-	rd := NewDemuxer()
-
 	for {
-		pkt, err := rd.ReadPacket(c.rd)
-		if err != nil {
-			return err
+		pkt := c.packets.Pop()
+		if pkt == nil {
+			var err error
+			if pkt, err = c.demuxer.ReadPacket(c.rd); err != nil {
+				return err
+			}
 		}
 
 		c.Recv += len(pkt.Payload)
@@ -62,10 +66,7 @@ func (c *Producer) Start() error {
 }
 
 func (c *Producer) probe() error {
-	c.rd.BufferSize = core.ProbeSize
-	defer c.rd.Reset()
-
-	rd := NewDemuxer()
+	rd := &io.LimitedReader{R: c.rd, N: core.ProbeSize}
 
 	// Strategy:
 	// 1. Wait packet with metadata, init other packets for wait
@@ -75,8 +76,12 @@ func (c *Producer) probe() error {
 	timeout := time.Now().Add(core.ProbeTimeout)
 
 	for len(waitType) != 0 && time.Now().Before(timeout) {
-		pkt, err := rd.ReadPacket(c.rd)
+		pkt, err := c.demuxer.ReadPacket(rd)
 		if err != nil {
+			return err
+		}
+
+		if err = c.packets.Add(pkt); err != nil {
 			return err
 		}
 

@@ -14,9 +14,9 @@ const FourCC = "RIFF"
 func Open(r io.Reader) (*Producer, error) {
 	// https://en.wikipedia.org/wiki/WAV
 	// https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/WAVE.html
-	rd := bufio.NewReaderSize(r, core.BufferSize)
+	rd := core.NewBufferedReaderSize(r, core.BufferSize)
 
-	codec, err := ReadHeader(r)
+	codec, err := ReadHeader(rd)
 	if err != nil {
 		return nil, err
 	}

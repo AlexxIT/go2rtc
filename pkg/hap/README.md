@@ -17,7 +17,7 @@
 - ClientPublic/ClientPrivate - static random 32 byte keypair
 - can pair with Device (exchange ClientID/ClientPublic, ServerID/ServerPublic using Pin)
 - can auth to Device using ClientPrivate
-- holding persistant Secure connection to device
+- holding persistent Secure connection to device
 - can read device Accessories
 - can read and write device Characters
 - can subscribe on device Characters change (Event)
@@ -50,5 +50,5 @@ Requires ffmpeg built with `--enable-libfdk-aac`
 - [Extracting HomeKit Pairing Keys](https://pvieito.com/2019/12/extract-homekit-pairing-keys)
 - [HAP in AirPlay2 receiver](https://github.com/openairplay/airplay2-receiver/blob/master/ap2/pairing/hap.py)
 - [HomeKit Secure Video Unofficial Specification](https://github.com/Supereg/secure-video-specification)
-- [Homebridge Camera FFmpeg](https://sunoo.github.io/homebridge-camera-ffmpeg/configs/)
+- [Homebridge Camera FFmpeg](https://github.com/homebridge-plugins/homebridge-camera-ffmpeg/wiki)
 - https://github.com/ljezny/Particle-HAP/blob/master/HAP-Specification-Non-Commercial-Version.pdf

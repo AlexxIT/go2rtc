@@ -13,5 +13,5 @@ func main() {
 
 	rtsp.Init()
 
-	shell.RunUntilSignal()
+	shell.WaitForSignal()
 }

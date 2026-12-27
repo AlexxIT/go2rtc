@@ -6,6 +6,7 @@ import {VideoRTC} from './video-rtc.js';
  */
 class VideoStream extends VideoRTC {
     set divMode(value) {
+        this.video.classList.toggle('mse', value === 'MSE');
         this.querySelector('.mode').innerText = value;
         this.querySelector('.status').innerText = '';
     }
@@ -28,6 +29,10 @@ class VideoStream extends VideoRTC {
         <style>
         video-stream {
             position: relative;
+        }
+        /*noinspection CssInvalidPseudoSelector*/
+        video-stream video.mse::-webkit-media-controls-timeline {
+            display: none;
         }
         .info {
             position: absolute;

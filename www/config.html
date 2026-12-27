@@ -1183,17 +1183,17 @@
         let dump;
 
         document.getElementById('save').addEventListener('click', async () => {
-            let r = await fetch('api/config', {cache: 'no-cache'});
+            let r = await fetch(new URL('api/config', location.href), {cache: 'no-cache'});
             if (r.ok && dump !== await r.text()) {
                 alert('Config was changed from another place. Refresh the page and make changes again');
                 return;
             }
 
-            r = await fetch('api/config', {method: 'POST', body: editor.getValue()});
+            r = await fetch(new URL('api/config', location.href), {method: 'POST', body: editor.getValue()});
             if (r.ok) {
                 alert('OK');
                 dump = editor.getValue();
-                await fetch('api/restart', {method: 'POST'});
+                await fetch(new URL('api/restart', location.href), {method: 'POST'});
             } else {
                 alert(await r.text());
             }
@@ -1205,13 +1205,13 @@
 
         (async () => {
             try {
-                const r = await fetch('schema.json', {cache: 'no-cache'});
+                const r = await fetch(new URL('schema.json', location.href), {cache: 'no-cache'});
                 if (r.ok) setupYamlHints(await r.json());
             } catch (e) {
                 // ignore schema load errors
             }
 
-            const r = await fetch('api/config', {cache: 'no-cache'});
+            const r = await fetch(new URL('api/config', location.href), {cache: 'no-cache'});
             if (r.status === 410) {
                 alert('Config file is not set');
             } else if (r.status === 404) {

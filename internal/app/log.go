@@ -108,7 +108,7 @@ var Logger zerolog.Logger
 var modules = map[string]string{
 	"format": "", // useless, but anyway
 	"level":  "info",
-	"output": "stdout", // TODO: change to stderr someday
+	"output": "stderr",
 	"time":   zerolog.TimeFormatUnixMs,
 }
 

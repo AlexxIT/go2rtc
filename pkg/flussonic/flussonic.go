@@ -7,7 +7,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/iso"
-	"github.com/gorilla/websocket"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 	"github.com/pion/rtp"
 )
 
@@ -21,7 +21,7 @@ type Producer struct {
 
 func Dial(source string) (core.Producer, error) {
 	url, _ := strings.CutPrefix(source, "flussonic:")
-	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	conn, err := websocket.Dial(url)
 	if err != nil {
 		return nil, err
 	}

@@ -16,5 +16,5 @@ func main() {
 
 	hass.Init()
 
-	shell.RunUntilSignal()
+	shell.WaitForSignal()
 }

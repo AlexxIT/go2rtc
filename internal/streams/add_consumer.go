@@ -2,33 +2,61 @@ package streams
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/probe"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 )
 
 func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
+	defer s.stopProducers()
+	return s.addConsumer(cons, cons.GetMedias(), true, nil)
+}
+
+// AddConsumerMedias - match new medias of already added consumer.
+// For example, after WebRTC renegotiation (enable two-way audio).
+func (s *Stream) AddConsumerMedias(cons core.Consumer, medias []*core.Media) (err error) {
+	defer s.stopProducers()
+	return s.addConsumer(cons, medias, false, nil)
+}
+
+// AddConsumerForProducer attaches an input for a producer that is being
+// opened. Its producer lock may already be held by the caller, so unused
+// producer cleanup must not run synchronously. skip lists recursive sources.
+func (s *Stream) AddConsumerForProducer(cons core.Consumer, skip []string) error {
+	err := s.addConsumer(cons, cons.GetMedias(), true, skip)
+	go s.stopProducers()
+	return err
+}
+
+func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew bool, skip []string) (err error) {
 	// support for multiple simultaneous pending from different consumers
 	consN := s.pending.Add(1) - 1
+	defer s.pending.Add(-1)
 
-	var prodErrors = make([]error, len(s.producers))
+	// producers can be added or removed while we are matching medias
+	prods := s.getProducers()
+
+	// Include the consumer's own source in the exclusions without modifying
+	// the caller's slice.
+	if info, ok := cons.(core.Info); ok {
+		skip = append(slices.Clone(skip), info.GetSource())
+	}
+
+	var prodErrors = make([]error, len(prods))
 	var prodMedias []*core.Media
 	var prodStarts []*Producer
 
 	// Step 1. Get consumer medias
-	consMedias := cons.GetMedias()
 	for _, consMedia := range consMedias {
 		log.Trace().Msgf("[streams] check cons=%d media=%s", consN, consMedia)
 
 	producers:
-		for prodN, prod := range s.producers {
-			// check for loop request, ex. `camera1: ffmpeg:camera1`
-			if info, ok := cons.(core.Info); ok && prod.url == info.GetSource() {
-				log.Trace().Msgf("[streams] skip cons=%d prod=%d", consN, prodN)
-				continue
-			}
-
-			if prodErrors[prodN] != nil {
+		for prodN, prod := range prods {
+			// Skip failed and recursive sources.
+			if prodErrors[prodN] != nil || slices.Contains(skip, prod.source()) {
 				log.Trace().Msgf("[streams] skip cons=%d prod=%d", consN, prodN)
 				continue
 			}
@@ -45,7 +73,9 @@ func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
 				prodMedias = append(prodMedias, prodMedia)
 
 				// Step 3. Match consumer/producer codecs list
-				prodCodec, consCodec := prodMedia.MatchMedia(consMedia)
+				// Either side may be the audio destination (backchannel).
+				// Keep the advertised codec pointers for GetTrack and AddTrack.
+				prodCodec, consCodec := transcode.MatchMedia(prodMedia, consMedia)
 				if prodCodec == nil {
 					continue
 				}
@@ -67,9 +97,21 @@ func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
 						log.Info().Err(err).Msg("[streams] can't add track")
 						continue
 					}
+					// request keyframe for a new consumer of a running source (if supported by source)
+					if consMedia.Kind == core.KindVideo && prod.started() {
+						track.RequestKeyframe()
+					}
 
 				case core.DirectionSendonly:
 					log.Trace().Msgf("[streams] match cons=%d => prod=%d", consN, prodN)
+
+					// Frigate probes the microphone for metadata only. Don't open a
+					// backchannel or reconnect an already running producer.
+					// https://github.com/AlexxIT/go2rtc/issues/2505
+					// TODO: This is a workaround that should be replaced in the future.
+					if _, ok := cons.(*probe.Probe); ok {
+						break
+					}
 
 					// Step 4. Get recvonly track from consumer (backchannel)
 					if track, err = cons.(core.Producer).GetTrack(consMedia, consCodec); err != nil {
@@ -93,18 +135,15 @@ func (s *Stream) AddConsumer(cons core.Consumer) (err error) {
 		}
 	}
 
-	// stop producers if they don't have readers
-	if s.pending.Add(-1) == 0 {
-		s.stopProducers()
-	}
-
 	if len(prodStarts) == 0 {
 		return formatError(consMedias, prodMedias, prodErrors)
 	}
 
-	s.mu.Lock()
-	s.consumers = append(s.consumers, cons)
-	s.mu.Unlock()
+	if isNew {
+		s.mu.Lock()
+		s.consumers = append(s.consumers, cons)
+		s.mu.Unlock()
+	}
 
 	// there may be duplicates, but that's not a problem
 	for _, prod := range prodStarts {

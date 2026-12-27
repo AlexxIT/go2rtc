@@ -3,11 +3,16 @@ package wav
 import (
 	"encoding/binary"
 	"io"
+	"math"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
 func Header(codec *core.Codec) []byte {
+	if codec == nil || codec.ClockRate == 0 {
+		return nil
+	}
+
 	var fmt, size, extra byte
 
 	switch codec.Name {
@@ -26,9 +31,11 @@ func Header(codec *core.Codec) []byte {
 		return nil
 	}
 
-	channels := byte(codec.Channels)
-	if channels == 0 {
-		channels = 1
+	channels := uint16(max(codec.Channels, 1))
+	align := uint16(size) * channels
+
+	if codec.ClockRate > math.MaxUint32/uint32(align) {
+		return nil
 	}
 
 	b := make([]byte, 0, 46) // cap with extra
@@ -36,10 +43,10 @@ func Header(codec *core.Codec) []byte {
 
 	b = append(b, 0x10+extra, 0, 0, 0)
 	b = append(b, fmt, 0)
-	b = append(b, channels, 0)
+	b = binary.LittleEndian.AppendUint16(b, channels)
 	b = binary.LittleEndian.AppendUint32(b, codec.ClockRate)
-	b = binary.LittleEndian.AppendUint32(b, uint32(size*channels)*codec.ClockRate)
-	b = append(b, size*channels, 0)
+	b = binary.LittleEndian.AppendUint32(b, uint32(align)*codec.ClockRate)
+	b = binary.LittleEndian.AppendUint16(b, align)
 	b = append(b, size*8, 0)
 	if extra > 0 {
 		b = append(b, 0, 0) // ExtraParamSize (if PCM, then doesn't exist)
