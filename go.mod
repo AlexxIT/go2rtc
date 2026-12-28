@@ -10,6 +10,7 @@ require (
 	github.com/pion/dtls/v3 v3.1.16
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/interceptor v0.1.53
+	github.com/pion/opus v0.2.0
 	github.com/pion/rtcp v1.2.20
 	github.com/pion/rtp v1.10.6
 	github.com/pion/sdp/v3 v3.0.20

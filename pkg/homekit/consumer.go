@@ -5,6 +5,7 @@ import (
 	"io"
 	"math/rand"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -15,12 +16,23 @@ import (
 	"github.com/pion/rtp"
 )
 
+// Talkback receives audio from the paired controller. WriteOpus runs on the
+// shared SRTP read loop and must not block or retain the input buffer.
+type Talkback interface {
+	WriteOpus([]byte)
+	Pause(bool)
+	Close()
+}
+
 type Consumer struct {
+	Talkback Talkback `json:"-"`
+	stopOnce sync.Once
 	core.Connection
 	conn net.Conn
 	srtp *srtp.Server
 
 	deadline *time.Timer
+	stopped  chan struct{}
 
 	sessionID    string
 	videoSession *srtp.Session
@@ -53,8 +65,9 @@ func NewConsumer(conn net.Conn, server *srtp.Server) *Consumer {
 			RemoteAddr: conn.RemoteAddr().String(),
 			Medias:     medias,
 		},
-		conn: conn,
-		srtp: server,
+		stopped: make(chan struct{}),
+		conn:    conn,
+		srtp:    server,
 	}
 }
 
@@ -108,7 +121,10 @@ func (c *Consumer) GetAnswer() *camera.SetupEndpointsResponse {
 }
 
 func (c *Consumer) SetConfig(conf *camera.SelectedStreamConfiguration) bool {
-	if c.sessionID != conf.Control.SessionID {
+	if c.sessionID != conf.Control.SessionID || c.audioSession == nil || c.videoSession == nil ||
+		c.audioSession.Local == nil || c.videoSession.Local == nil || len(conf.VideoCodec.RTPParams) == 0 ||
+		len(conf.AudioCodec.RTPParams) == 0 || len(conf.AudioCodec.CodecParams) == 0 ||
+		len(conf.AudioCodec.CodecParams[0].RTPTime) == 0 {
 		return false
 	}
 
@@ -122,6 +138,14 @@ func (c *Consumer) SetConfig(conf *camera.SelectedStreamConfiguration) bool {
 	c.audioSession.PayloadType = conf.AudioCodec.RTPParams[0].PayloadType
 	c.audioSession.RTCPInterval = toDuration(conf.AudioCodec.RTPParams[0].RTCPInterval)
 	c.audioRTPTime = conf.AudioCodec.CodecParams[0].RTPTime[0]
+
+	if talk := c.Talkback; talk != nil && conf.AudioCodec.CodecType == camera.AudioCodecTypeOpus {
+		c.audioSession.OnReadRTP = func(packet *rtp.Packet) {
+			if packet.PayloadType == c.audioSession.PayloadType {
+				talk.WriteOpus(packet.Payload)
+			}
+		}
+	}
 
 	c.srtp.AddSession(c.videoSession)
 	c.srtp.AddSession(c.audioSession)
@@ -175,16 +199,29 @@ func (c *Consumer) AddTrack(media *core.Media, codec *core.Codec, track *core.Re
 
 func (c *Consumer) WriteTo(io.Writer) (int64, error) {
 	if c.deadline != nil {
-		<-c.deadline.C
+		select {
+		case <-c.deadline.C:
+		case <-c.stopped:
+		}
 	}
 	return 0, nil
 }
 
 func (c *Consumer) Stop() error {
-	if c.deadline != nil {
-		c.deadline.Reset(0)
-	}
-	return c.Connection.Stop()
+	c.stopOnce.Do(func() {
+		if c.Talkback != nil {
+			c.Talkback.Close()
+		}
+		close(c.stopped)
+		_ = c.Connection.Stop()
+		if c.videoSession != nil {
+			c.srtp.DelSession(c.videoSession)
+		}
+		if c.audioSession != nil {
+			c.srtp.DelSession(c.audioSession)
+		}
+	})
+	return nil
 }
 
 func (c *Consumer) srtpEndpoint() *srtp.Endpoint {

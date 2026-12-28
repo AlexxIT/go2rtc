@@ -38,7 +38,7 @@ type server struct {
 	mu       sync.Mutex
 
 	accessory *hap.Accessory // HAP accessory
-	consumer  *homekit.Consumer
+	speaker   *speaker
 	proxyURL  string
 	setupID   string
 	stream    string // stream name from YAML
@@ -110,7 +110,9 @@ func (s *server) Handle(w http.ResponseWriter, r *http.Request) {
 
 		switch {
 		case s.accessory != nil:
-			handler = homekit.ServerHandler(s)
+			view := &controllerView{server: s}
+			defer view.endTalk()
+			handler = homekit.ServerHandler(view)
 		case s.proxyURL != "":
 			client, err := hap.Dial(s.proxyURL)
 			if err != nil {
@@ -225,11 +227,36 @@ func (s *server) PatchConfig() {
 	}
 }
 
+// Keep pending endpoints and the return channel scoped to the paired controller.
+type controllerView struct {
+	*server
+	consumer *homekit.Consumer
+	active   *homekit.Consumer
+}
+
+func (s *controllerView) endTalk() {
+	if s.active != nil && s.active.Talkback != nil {
+		s.active.Talkback.Close()
+	}
+}
+
 func (s *server) GetAccessories(_ net.Conn) []*hap.Accessory {
+	if s.speaker != nil {
+		// The immutable service template is shared by all paired controllers.
+		acc := *s.accessory
+		acc.Services = slices.Clone(acc.Services)
+		index := len(acc.Services) - 1
+		service := *acc.Services[index]
+		mute := *service.Characters[0]
+		mute.Value = s.speaker.gate.Load()&1 != 0
+		service.Characters = []*hap.Character{&mute}
+		acc.Services[index] = &service
+		return []*hap.Accessory{&acc}
+	}
 	return []*hap.Accessory{s.accessory}
 }
 
-func (s *server) GetCharacteristic(conn net.Conn, aid uint8, iid uint64) any {
+func (s *controllerView) GetCharacteristic(conn net.Conn, aid uint8, iid uint64) any {
 	log.Trace().Str("stream", s.stream).Msgf("[homekit] get char aid=%d iid=0x%x", aid, iid)
 
 	char := s.accessory.GetCharacterByID(iid)
@@ -238,6 +265,9 @@ func (s *server) GetCharacteristic(conn net.Conn, aid uint8, iid uint64) any {
 		return nil
 	}
 
+	if s.speaker != nil && iid == s.speaker.muteIID {
+		return s.speaker.gate.Load()&1 != 0
+	}
 	switch char.Type {
 	case camera.TypeSetupEndpoints:
 		consumer := s.consumer
@@ -257,7 +287,7 @@ func (s *server) GetCharacteristic(conn net.Conn, aid uint8, iid uint64) any {
 	return char.Value
 }
 
-func (s *server) SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value any) {
+func (s *controllerView) SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value any) {
 	log.Trace().Str("stream", s.stream).Msgf("[homekit] set char aid=%d iid=0x%x value=%v", aid, iid, value)
 
 	char := s.accessory.GetCharacterByID(iid)
@@ -266,6 +296,17 @@ func (s *server) SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value a
 		return
 	}
 
+	if s.speaker != nil && iid == s.speaker.muteIID {
+		switch v := value.(type) {
+		case bool:
+			s.speaker.setMuted(v)
+		case float64:
+			if v == 0 || v == 1 {
+				s.speaker.setMuted(v == 1)
+			}
+		}
+		return
+	}
 	switch char.Type {
 	case camera.TypeSetupEndpoints:
 		var offer camera.SetupEndpointsRequest
@@ -286,13 +327,13 @@ func (s *server) SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value a
 		log.Trace().Str("stream", s.stream).Msgf("[homekit] stream id=%x cmd=%d", conf.Control.SessionID, conf.Control.Command)
 
 		switch conf.Control.Command {
-		case camera.SessionCommandEnd:
-			for _, consumer := range s.conns {
-				if consumer, ok := consumer.(*homekit.Consumer); ok {
-					if consumer.SessionID() == conf.Control.SessionID {
-						_ = consumer.Stop()
-						return
-					}
+		case camera.SessionCommandEnd, camera.SessionCommandSuspend, camera.SessionCommandResume:
+			if s.active != nil && s.active.SessionID() == conf.Control.SessionID {
+				if conf.Control.Command == camera.SessionCommandEnd {
+					_ = s.active.Stop()
+					s.active = nil
+				} else if s.active.Talkback != nil {
+					s.active.Talkback.Pause(conf.Control.Command == camera.SessionCommandSuspend)
 				}
 			}
 
@@ -302,17 +343,30 @@ func (s *server) SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value a
 				return
 			}
 
+			s.consumer = nil
+			if s.speaker != nil {
+				consumer.Talkback = s.speaker.start()
+				consumer.Talkback.Pause(true)
+			}
 			if !consumer.SetConfig(&conf) {
+				_ = consumer.Stop()
 				log.Warn().Msgf("[homekit] wrong config")
 				return
 			}
 
-			s.AddConn(consumer)
-
 			stream := streams.Get(s.stream)
-			if err := stream.AddConsumer(consumer); err != nil {
+			if stream == nil || stream.AddConsumer(consumer) != nil {
+				_ = consumer.Stop()
 				return
 			}
+			if s.active != nil {
+				_ = s.active.Stop()
+			}
+			if consumer.Talkback != nil {
+				consumer.Talkback.Pause(false)
+			}
+			s.active = consumer
+			s.AddConn(consumer)
 
 			go func() {
 				_, _ = consumer.WriteTo(nil)

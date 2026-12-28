@@ -95,3 +95,32 @@ streams:
 homekit:
   aqara1:  # same stream ID from streams list
 ```
+
+### Talk to a Tapo camera from Apple Home
+
+To enable the **Talk** control in live view, set `talkback: tapo` on the
+exported accessory and use a [Tapo](../tapo/README.md) URL ending in
+`#backchannel=1` as the first stream source. Both settings are required.
+Replace the example address, credential and pairing code with your own.
+
+```yaml
+streams:
+  porch:
+    - "tapo://admin:UPPERCASE-SHA256@192.0.2.10#backchannel=1"
+    - "ffmpeg:porch#audio=opus"
+homekit:
+  porch:
+    name: Porch
+    pin: "YOUR-8-DIGIT-PIN"
+    talkback: tapo
+```
+
+The FFmpeg source lets you hear the camera in Home. For the reverse direction,
+go2rtc decodes Opus in Go and opens a separate Tapo speaker connection on
+demand. The camera must accept mono 8 kHz G.711 A-law while streaming video.
+Tested on a Tapo C410 V2 with firmware 1.3.7.
+
+One controller can speak at a time. Opening the speaker can clip the first
+syllable, especially on battery-powered cameras. The connection closes after
+about a second without audio. Remove `talkback` to disable the speaker in Home.
+Keep the accessory's existing pairing settings when editing a paired camera.

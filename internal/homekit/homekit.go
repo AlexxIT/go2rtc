@@ -25,6 +25,7 @@ func Init() {
 			DeviceID      string   `yaml:"device_id"`
 			DevicePrivate string   `yaml:"device_private"`
 			CategoryID    string   `yaml:"category_id"`
+			Talkback      string   `yaml:"talkback"`
 			Pairings      []string `yaml:"pairings"`
 		} `yaml:"homekit"`
 	}
@@ -105,6 +106,13 @@ func Init() {
 		} else {
 			// 2. Act as basic HomeKit camera
 			srv.accessory = camera.NewAccessory("AlexxIT", "go2rtc", name, "-", app.Version)
+			if conf.Talkback == "tapo" {
+				if srv.enableSpeaker(stream.Sources()) {
+					srv.mdns.Info[hap.TXTConfigNumber] = "2"
+				} else {
+					log.Warn().Msg("[homekit] speaker needs a primary Tapo source with #backchannel=1")
+				}
+			}
 		}
 
 		host := srv.mdns.Host(mdns.ServiceHAP)

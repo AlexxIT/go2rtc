@@ -147,3 +147,12 @@ func ServiceCameraRTPStreamManagement() *hap.Service {
 
 	return service
 }
+
+// AddSpeaker preserves existing service IDs. Speaker mute and microphone mute
+// have the same type but separate instance IDs.
+func AddSpeaker(acc *hap.Accessory) uint64 {
+	mute := &hap.Character{Type: "11A", Format: hap.FormatBool, Value: false, Perms: hap.EVPRPW}
+	acc.Services = append(acc.Services, &hap.Service{Type: "113", Characters: []*hap.Character{mute}})
+	acc.InitIID()
+	return mute.IID
+}

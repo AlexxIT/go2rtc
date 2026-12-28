@@ -22,6 +22,8 @@ func NewServer(address string) *Server {
 }
 
 func (s *Server) Port() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.conn != nil {
 		return s.conn.LocalAddr().(*net.UDPAddr).Port
 	}
@@ -44,7 +46,7 @@ func (s *Server) AddSession(session *Session) {
 		if s.conn, err = net.ListenPacket("udp", s.address); err != nil {
 			return
 		}
-		go s.handle()
+		go s.handle(s.conn)
 	}
 
 	session.conn = s.conn
@@ -54,15 +56,19 @@ func (s *Server) AddSession(session *Session) {
 
 func (s *Server) DelSession(session *Session) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 
+	// An earlier view may finish after its replacement reused the same SSRC.
+	if s.sessions[session.Remote.SSRC] != session {
+		return
+	}
 	delete(s.sessions, session.Remote.SSRC)
 
 	// check s.conn for https://github.com/AlexxIT/go2rtc/issues/734
 	if len(s.sessions) == 0 && s.conn != nil {
 		_ = s.conn.Close()
+		s.conn = nil
 	}
-
-	s.mu.Unlock()
 }
 
 func (s *Server) GetSession(ssrc uint32) (session *Session) {
@@ -72,10 +78,10 @@ func (s *Server) GetSession(ssrc uint32) (session *Session) {
 	return
 }
 
-func (s *Server) handle() error {
+func (s *Server) handle(conn net.PacketConn) error {
 	b := make([]byte, 2048)
 	for {
-		n, _, err := s.conn.ReadFrom(b)
+		n, _, err := conn.ReadFrom(b)
 		if err != nil {
 			return err
 		}
@@ -83,15 +89,21 @@ func (s *Server) handle() error {
 		// Multiplexing RTP Data and Control Packets on a Single Port
 		// https://datatracker.ietf.org/doc/html/rfc5761
 
-		switch packetType := b[1]; packetType {
-		case 99, 110, 0x80 | 99, 0x80 | 110:
+		if n < 8 {
+			continue
+		}
+		switch pt := b[1]; {
+		case n >= 12 && pt&0x7f >= 96:
 			// this is default position for SSRC in RTP packet
 			ssrc := binary.BigEndian.Uint32(b[8:])
-			if session := s.GetSession(ssrc); session != nil {
+			// Preserve the original HomeKit types for existing streams, and
+			// accept other dynamically negotiated types only for their session.
+			payload := pt & 0x7f
+			if session := s.GetSession(ssrc); session != nil && (payload == 99 || payload == 110 || session.PayloadType == payload) {
 				session.ReadRTP(b[:n])
 			}
 
-		case 200, 201, 202, 203, 204, 205, 206, 207:
+		case pt >= 200 && pt <= 207:
 			// this is default position for SSRC in RTCP packet
 			ssrc := binary.BigEndian.Uint32(b[4:])
 			if session := s.GetSession(ssrc); session != nil {
