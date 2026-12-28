@@ -19,6 +19,6 @@ func TestSlicesAggregationPacket(t *testing.T) {
 	s.send(4040, true, b)
 	s.picture(7000, 5)
 
-	s.out = s.out[2:]
+	s.out = s.out[1:]
 	s.check(t, h264.JoinNALU(vps, sps, pps, a, b))
 }

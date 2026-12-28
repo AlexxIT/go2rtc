@@ -12,7 +12,7 @@ import (
 
 func TestRTPDepayIgnoresFUContinuationWithoutStart(t *testing.T) {
 	var output *rtp.Packet
-	depay := RTPDepay(&core.Codec{FmtpLine: "sprop-vps=QAE="}, func(packet *rtp.Packet) {
+	depay := rtpDepay(&core.Codec{FmtpLine: "sprop-vps=QAE="}, func(packet *rtp.Packet) {
 		output = packet
 	})
 
@@ -29,7 +29,7 @@ func TestRTPDepayIgnoresFUContinuationWithoutStart(t *testing.T) {
 
 func TestRTPDepayReassemblesFU(t *testing.T) {
 	var output *rtp.Packet
-	depay := RTPDepay(&core.Codec{}, func(packet *rtp.Packet) {
+	depay := rtpDepay(&core.Codec{}, func(packet *rtp.Packet) {
 		output = packet
 	})
 	fragments := [][]byte{
@@ -54,7 +54,7 @@ func TestRTPDepayReassemblesFU(t *testing.T) {
 }
 
 func TestRTPDepayDropsShortFU(t *testing.T) {
-	depay := RTPDepay(&core.Codec{}, func(*rtp.Packet) {
+	depay := rtpDepay(&core.Codec{}, func(*rtp.Packet) {
 		t.Fatal("forwarded a short FU")
 	})
 	for _, payload := range [][]byte{{0x62, 1, 0x80}, {0x62, 1, 0x40}} {
@@ -250,7 +250,7 @@ func TestRTPDepayMarkedSEIAfterPacketLoss(t *testing.T) {
 
 	var aus [][]byte
 
-	depay := RTPDepay(&core.Codec{}, func(packet *rtp.Packet) {
+	depay := rtpDepay(&core.Codec{}, func(packet *rtp.Packet) {
 		aus = append(aus, bytes.Clone(packet.Payload))
 	})
 
@@ -293,7 +293,7 @@ func TestRTPPayDepayAggregation(t *testing.T) {
 	var aus [][]byte
 	var packets int
 
-	depay := RTPDepay(&core.Codec{}, func(packet *rtp.Packet) {
+	depay := rtpDepay(&core.Codec{}, func(packet *rtp.Packet) {
 		aus = append(aus, bytes.Clone(packet.Payload))
 	})
 
@@ -389,7 +389,7 @@ func testAU(payloads ...[]byte) []*rtp.Packet {
 
 // testDepay returns AVCC access units from consecutive RTP packets.
 func testDepay(codec *core.Codec, aus ...[]*rtp.Packet) (payloads [][]byte) {
-	depay := RTPDepay(codec, func(packet *rtp.Packet) {
+	depay := rtpDepay(codec, func(packet *rtp.Packet) {
 		// RTPDepay reuses its buffer for the next access unit.
 		payloads = append(payloads, bytes.Clone(packet.Payload))
 	})

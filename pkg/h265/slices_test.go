@@ -74,18 +74,15 @@ func (s *testStream) picture(ts uint32, id byte) []byte {
 
 func TestSlicesWithOwnMarker(t *testing.T) {
 	s := newTestStream()
-	s.picture(1000, 1) // detection: both slices pass through
+	p1 := s.picture(1000, 1)
 	p2 := s.picture(4000, 3)
 	p3 := s.picture(7000, 5)
 	s.picture(10000, 7)
 
-	s.check(t,
-		h264.JoinNALU(slice(NALUTypePFrame, true, 1)),
-		h264.JoinNALU(slice(NALUTypePFrame, false, 2)),
-		p2, p3)
+	s.check(t, p1, p2, p3)
 
-	for i, ts := range []uint32{4000, 7000} {
-		got := s.out[2+i]
+	for i, ts := range []uint32{1000, 4000, 7000} {
+		got := s.out[i]
 		if got.Timestamp != ts || !got.Marker || got.Version != h264.RTPPacketVersionAVC {
 			t.Errorf("header = %+v, want timestamp %d", got.Header, ts)
 		}
@@ -108,14 +105,37 @@ func TestSlicesKeyframe(t *testing.T) {
 	s.picture(7000, 5)
 	s.picture(10000, 7)
 
-	if len(s.out) != 4 {
-		t.Fatalf("got %d access units, want 4", len(s.out))
+	if len(s.out) != 3 {
+		t.Fatalf("got %d access units, want 3", len(s.out))
 	}
-	s.out = s.out[2:3]
+	s.out = s.out[1:2]
 	s.check(t, h264.JoinNALU(vps, sps, pps, a, b))
 	if s.out[0].Timestamp != 4000 || !IsKeyframe(s.out[0].Payload) {
 		t.Errorf("timestamp = %d, want keyframe at 4000", s.out[0].Timestamp)
 	}
+}
+
+// A viewer that starts with a keyframe gets both halves of it.
+func TestSlicesStartWithKeyframe(t *testing.T) {
+	s := newTestStream()
+	a, b := slice(NALUTypeIFrame, true, 1), slice(NALUTypeIFrame, false, 2)
+	s.sendFU(1000, true, a)
+	s.sendFU(1040, true, b)
+	p2 := s.picture(4000, 3)
+	s.picture(7000, 5)
+
+	ps := h264.JoinNALU([]byte{0x40, 1}, []byte{0x42, 1}, []byte{0x44, 1})
+	s.check(t, append(ps, h264.JoinNALU(a, b)...), p2)
+}
+
+// A viewer that is connected between two slices does not get the second one.
+func TestSlicesStartBetweenSlices(t *testing.T) {
+	s := newTestStream()
+	s.sendFU(1040, true, slice(NALUTypeIFrame, false, 2))
+	p2 := s.picture(4000, 3)
+	p3 := s.picture(7000, 5)
+	s.picture(10000, 7)
+	s.check(t, p2, p3)
 }
 
 // Slices as single NAL units, with SEI before and between them.
@@ -134,7 +154,7 @@ func TestSlicesSingleNALUAndSEI(t *testing.T) {
 	s.send(4020, true, slice(NALUTypePFrame, false, 6))
 	s.picture(7000, 7)
 
-	s.out = s.out[2:]
+	s.out = s.out[1:]
 	s.check(t, h264.JoinNALU(prefix, a, b, c, suffix, slice(NALUTypePFrame, false, 6)))
 }
 
@@ -145,6 +165,10 @@ func TestSlicesNormalCameraUnchanged(t *testing.T) {
 		a := slice(NALUTypePFrame, true, i)
 		s.sendFU(uint32(i)*3000, true, a)
 		want = append(want, h264.JoinNALU(a))
+		if i == 0 {
+			s.check(t) // held back until the next picture begins
+			continue
+		}
 		s.check(t, want...) // no delay
 		if s.out[i].SequenceNumber != s.seq || s.out[i].Timestamp != uint32(i)*3000 {
 			t.Errorf("header = %+v", s.out[i].Header)
@@ -156,8 +180,10 @@ func TestSlicesNormalCameraUnchanged(t *testing.T) {
 func TestSlicesLossIsNotDetection(t *testing.T) {
 	s := newTestStream()
 	a, b := slice(NALUTypePFrame, true, 1), slice(NALUTypePFrame, false, 2)
-	s.send(1000, false, a)
-	s.send(1000, true, b)
+	for i := uint32(0); i < 2; i++ {
+		s.send(i*1000, false, a)
+		s.send(i*1000, true, b)
+	}
 
 	s.seq++ // lost
 	s.send(4000, true, b)
@@ -166,7 +192,7 @@ func TestSlicesLossIsNotDetection(t *testing.T) {
 	s.send(7000, true, b)
 
 	ab := h264.JoinNALU(a, b)
-	s.check(t, ab, h264.JoinNALU(b), ab)
+	s.check(t, ab, ab, h264.JoinNALU(b), ab)
 }
 
 func TestSlicesPacketLoss(t *testing.T) {
@@ -187,7 +213,7 @@ func TestSlicesPacketLoss(t *testing.T) {
 	p6 := s.picture(16000, 11)
 	s.picture(19000, 13)
 
-	s.out = s.out[2:]
+	s.out = s.out[1:]
 	s.check(t, p2, p6)
 }
 

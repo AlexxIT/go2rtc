@@ -14,17 +14,20 @@ const maxPictureSize = 5 * 1024 * 1024
 // depacketizer as several access units. Decoders like MSE then show only the
 // first slice.
 //
-// Access units are passed through unchanged until one that begins a picture is
-// followed, without loss, by one that begins with a later slice. From then on
-// slices are collected until the next picture begins, which delays the output
-// by one frame.
+// Until it is known how the camera works, the access unit that arrived last is
+// held back. If the next one begins a new picture, the stream is left alone from
+// then on. If it begins with a later slice, slices are collected until the next
+// picture begins, which delays the output by one frame. Holding back the first
+// unit matters: viewers start with a keyframe, and half a keyframe stays visible
+// until the next one.
 type sliceJoiner struct {
 	handler core.HandlerFunc
 
 	split   bool // the stream is known to deliver pictures in pieces
+	whole   bool // the stream is known to deliver whole pictures
 	started bool // the last unit began a picture and nothing was lost since
 
-	pending *rtp.Packet // header of the first slice of the collected picture
+	pending *rtp.Packet // header of the collected picture or the unit held back
 	buf     []byte      // AVCC NAL units of the collected picture
 }
 
@@ -37,36 +40,80 @@ func (j *sliceJoiner) lost() {
 func (j *sliceJoiner) push(packet *rtp.Packet) {
 	first, ok := startsPicture(packet.Payload)
 
-	if !j.split {
+	switch {
+	case j.split:
+		j.collect(packet, ok && first)
+
+	case j.whole:
 		if ok {
 			// The first piece is already gone, so this one passes through too.
 			j.split = !first && j.started
 			j.started = first
 		}
 		j.handler(packet)
-		return
-	}
 
+	default:
+		j.detect(packet, first, ok)
+	}
+}
+
+// detect holds back one unit until the next one shows how the camera works.
+func (j *sliceJoiner) detect(packet *rtp.Packet, first, ok bool) {
 	switch {
-	case !ok || !first:
-		// The rest of the collected picture. Without a beginning it is useless.
-		if j.pending == nil {
-			return
-		}
+	case !ok:
+		// Nothing to learn from a unit without a slice.
+		j.flush()
+		j.handler(packet)
+
+	case j.pending == nil:
+		j.hold(packet)
+		j.started = first
+
+	case first && !j.started:
+		// The unit held back is the rest of a picture that began before the
+		// viewer was connected.
+		j.hold(packet)
+		j.started = true
+
+	case !first && j.started:
+		j.split = true
 		j.append(packet.Payload)
 
 	default:
-		if j.pending != nil {
-			clone := *j.pending
-			clone.Payload = j.buf
-			j.handler(&clone)
-		}
+		// Two beginnings in a row, or a camera which never sets the flag.
+		j.whole = true
+		j.started = first
+		j.flush()
+		j.handler(packet)
+	}
+}
 
-		// The first slice defines the timestamp of the whole picture.
-		header := *packet
-		header.Marker = true
-		j.pending = &header
-		j.buf = append(j.buf[:0], packet.Payload...)
+// collect joins the units of one picture until the next picture begins.
+func (j *sliceJoiner) collect(packet *rtp.Packet, first bool) {
+	if first {
+		j.flush()
+		j.hold(packet)
+	} else if j.pending != nil {
+		// Without a beginning the rest of a picture is useless.
+		j.append(packet.Payload)
+	}
+}
+
+// hold starts a new picture. Its first slice defines the timestamp.
+func (j *sliceJoiner) hold(packet *rtp.Packet) {
+	header := *packet
+	header.Marker = true
+	j.pending = &header
+	j.buf = append(j.buf[:0], packet.Payload...)
+}
+
+// flush sends the collected picture.
+func (j *sliceJoiner) flush() {
+	if j.pending != nil {
+		clone := *j.pending
+		clone.Payload = j.buf
+		j.pending = nil
+		j.handler(&clone)
 	}
 }
 
