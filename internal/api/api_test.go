@@ -49,3 +49,39 @@ func TestMiddlewareAuth(t *testing.T) {
 		})
 	}
 }
+
+func TestMiddlewareCORS(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	auth := middlewareAuth("admin", "secret", true, ok)
+	cors := middlewareCORS(auth)
+
+	tests := []struct {
+		name      string
+		handler   http.Handler
+		method    string
+		preflight bool
+		status    int
+		origin    string
+	}{
+		{"preflight", cors, "OPTIONS", true, http.StatusNoContent, "*"},
+		{"options is not a preflight", cors, "OPTIONS", false, http.StatusUnauthorized, "*"},
+		{"request still needs auth", cors, "GET", false, http.StatusUnauthorized, "*"},
+		{"preflight without cors", auth, "OPTIONS", true, http.StatusUnauthorized, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, "/api/streams", nil)
+			if tt.preflight {
+				r.Header.Set("Access-Control-Request-Method", "PUT")
+			}
+			w := httptest.NewRecorder()
+			tt.handler.ServeHTTP(w, r)
+			if w.Code != tt.status {
+				t.Errorf("status = %d, want %d", w.Code, tt.status)
+			}
+			if got := w.Header().Get("Access-Control-Allow-Origin"); got != tt.origin {
+				t.Errorf("allow origin = %q, want %q", got, tt.origin)
+			}
+		})
+	}
+}
