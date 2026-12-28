@@ -24,6 +24,10 @@ func Init() {
 	format.Register("\xff\xf9", func(rd core.PeekReader) (core.Producer, error) {
 		return aac.Open(rd)
 	})
+	// LOAS has an 11-bit sync word. OpenLOAS validates the remaining bits.
+	format.Register("\x56", func(rd core.PeekReader) (core.Producer, error) {
+		return aac.OpenLOAS(rd)
+	})
 	format.Register("\x47", func(rd core.PeekReader) (core.Producer, error) {
 		return mpegts.Open(rd)
 	})
