@@ -11,9 +11,11 @@ import (
 
 type Stream struct {
 	producers []*Producer
-	consumers []core.Consumer
-	mu        sync.Mutex
-	pending   atomic.Int32
+	// transcoders used by this stream, see transcode.go
+	transcoders []*Producer
+	consumers   []core.Consumer
+	mu          sync.Mutex
+	pending     atomic.Int32
 }
 
 func NewStream(source any) *Stream {
@@ -121,7 +123,10 @@ func (s *Stream) stopProducers() {
 
 	// Never hold the stream lock while waiting for a producer lock. A
 	// producer may be attaching its own input consumer during Dial.
-	for _, producer := range s.getProducers() {
+	s.mu.Lock()
+	producers := slices.Concat(s.producers, s.transcoders)
+	s.mu.Unlock()
+	for _, producer := range producers {
 		producer.mu.Lock()
 		if s.pending.Load() == 0 {
 			producer.stopUnusedLocked()
