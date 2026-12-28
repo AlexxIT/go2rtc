@@ -90,3 +90,18 @@ func TestLOASWrongSync(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestLOASTruncatedFrame(t *testing.T) {
+	// The format registry probes the first byte. The reader must still
+	// check the remaining sync bits and the declared frame length.
+	for _, data := range [][]byte{
+		{0x56},
+		{0x56, 0xE0},
+		{0x56, 0x00, 0x01, 0x00},
+		{0x56, 0xE0, 0x04, 0x80},
+	} {
+		if _, err := OpenLOAS(bytes.NewReader(data)); err == nil {
+			t.Errorf("accepted incomplete or invalid frame %x", data)
+		}
+	}
+}
