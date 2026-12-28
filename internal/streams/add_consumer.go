@@ -137,7 +137,7 @@ func (s *Stream) addConsumer(cons core.Consumer, consMedias []*core.Media, isNew
 		}
 
 		// no source accepts this backchannel: try a transcoder
-		if consMedia.Direction == core.DirectionRecvonly && len(prodStarts) == started {
+		if consMedia.Kind == core.KindAudio && consMedia.Direction == core.DirectionRecvonly && len(prodStarts) == started {
 			if prod := s.matchTranscoder(cons, consMedia, prodMedias); prod != nil {
 				prodStarts = append(prodStarts, prod)
 			}

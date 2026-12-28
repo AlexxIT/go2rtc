@@ -6,16 +6,10 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
-// Transcoders convert a consumer's backchannel (e.g. a browser microphone)
-// into a codec that only a source accepts, e.g. AAC or AAC-ELD. They are
-// named in the config, because only the config can name a program, and used
-// automatically: when no source of a stream accepts a backchannel, a
-// transcoder is tried whose output codec one of the stream's sources accepts.
-// The transcoder plays its output to the stream (Stream.Play).
-
 type transcoder struct {
 	name   string
 	output *core.Codec
+	open   func(*Stream, *core.Codec) (core.Producer, error)
 }
 
 var (
@@ -23,24 +17,21 @@ var (
 	transcodersMu sync.Mutex
 )
 
-// AddTranscoder registers a transcoder for all streams. Its producer is
-// created with the "transcode:<name>#output=<codec>" source, where codec is
-// the one the stream's source takes, and must implement Player. An output
-// without clock rate or channels matches any.
-func AddTranscoder(name string, output *core.Codec) {
+// AddTranscoder registers a fallback for cameras that cannot use a direct
+// track or native conversion. No encoder command is exposed as a stream URL.
+func AddTranscoder(name string, output *core.Codec, open func(*Stream, *core.Codec) (core.Producer, error)) {
 	transcodersMu.Lock()
-	transcoders = append(transcoders, transcoder{name: name, output: output})
+	transcoders = append(transcoders, transcoder{name, output, open})
 	transcodersMu.Unlock()
-}
-
-// Player is a producer that plays its output to the stream it serves.
-type Player interface {
-	SetPlay(play func(core.Producer) error)
 }
 
 // matchTranscoder adds a backchannel media of the consumer to a transcoder
 // whose output one of the stream's sources accepts, and returns it.
 func (s *Stream) matchTranscoder(cons core.Consumer, consMedia *core.Media, prodMedias []*core.Media) *Producer {
+	mic, ok := cons.(core.Producer)
+	if !ok {
+		return nil
+	}
 	transcodersMu.Lock()
 	list := append([]transcoder(nil), transcoders...)
 	transcodersMu.Unlock()
@@ -51,17 +42,11 @@ func (s *Stream) matchTranscoder(cons core.Consumer, consMedia *core.Media, prod
 			continue
 		}
 
-		prod := s.transcoder(t.name + "#output=" + output.String())
+		prod := s.transcoder(t, output)
 		if err := prod.Dial(); err != nil {
 			log.Warn().Err(err).Str("transcoder", t.name).Msg("[streams] can't start transcoder")
 			continue
 		}
-
-		player, ok := prod.connection().(Player)
-		if !ok {
-			continue
-		}
-		player.SetPlay(func(prod core.Producer) error { return s.Play(prod) })
 
 		for _, prodMedia := range prod.GetMedias() {
 			prodCodec, consCodec := prodMedia.MatchMedia(consMedia)
@@ -69,7 +54,7 @@ func (s *Stream) matchTranscoder(cons core.Consumer, consMedia *core.Media, prod
 				continue
 			}
 
-			track, err := cons.(core.Producer).GetTrack(consMedia, consCodec)
+			track, err := mic.GetTrack(consMedia, consCodec)
 			if err != nil {
 				log.Info().Err(err).Msg("[streams] can't get track")
 				continue
@@ -88,8 +73,8 @@ func (s *Stream) matchTranscoder(cons core.Consumer, consMedia *core.Media, prod
 }
 
 // transcoder returns the stream's producer for a transcoder, one per stream.
-func (s *Stream) transcoder(name string) *Producer {
-	url := "transcode:" + name
+func (s *Stream) transcoder(t transcoder, output *core.Codec) *Producer {
+	url := "transcode:" + t.name + "#output=" + output.String()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,7 +85,7 @@ func (s *Stream) transcoder(name string) *Producer {
 		}
 	}
 
-	prod := NewProducer(url)
+	prod := &Producer{url: url, factory: func() (core.Producer, error) { return t.open(s, output) }}
 	s.transcoders = append(s.transcoders, prod)
 	return prod
 }
@@ -109,7 +94,7 @@ func (s *Stream) transcoder(name string) *Producer {
 // matching codec, or nil.
 func acceptedCodec(medias []*core.Media, codec *core.Codec) *core.Codec {
 	for _, media := range medias {
-		if media.Direction != core.DirectionSendonly {
+		if media.Kind != core.KindAudio || media.Direction != core.DirectionSendonly {
 			continue
 		}
 		if accepted := media.MatchCodec(codec); accepted != nil {

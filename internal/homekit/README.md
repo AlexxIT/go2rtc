@@ -45,11 +45,11 @@ RTSP link with "normal" audio for any player: `rtsp://192.168.1.123:8554/aqara_g
 HomeKit cameras and doorbells with a speaker accept two-way audio in the audio codec of the stream: **Opus** or **AAC-ELD**, whichever the camera supports.
 
 - Cameras with Opus work with the microphone of a WebRTC client directly.
-- AAC-ELD-only cameras (e.g. Aqara G410) need an AAC-ELD encoder, which go2rtc doesn't include. If the configured FFmpeg is built with `libfdk_aac`, go2rtc uses it automatically, with no config. Otherwise name any encoder that writes LOAS as a [transcoder](../exec/README.md#transcoding-two-way-audio), e.g. FFmpeg built with `libfdk_aac`, and go2rtc uses it for the microphone automatically:
+- For an AAC-ELD-only speaker such as the Aqara G410, configure an [external encoder](../exec/README.md#transcoding-two-way-audio) if the microphone cannot send AAC-ELD directly. The example uses a separately supplied FFmpeg with `libfdk_aac`. Use a suitable encoder that you are licensed to run. Other cameras do not need this command.
 
 ```yaml
 transcode:
-  eld: ffmpeg -f s16le -ar 16000 -ac 1 -i - -c:a libfdk_aac -profile:a aac_eld -frame_size 480 -b:a 24k -f latm -#audio=pcml/16000#output=eld/16000
+  eld: ffmpeg -hide_banner -loglevel error -f s16le -ar 16000 -ac 1 -i - -c:a libfdk_aac -profile:a aac_eld -frame_size 480 -b:a 24k -f nut -flush_packets 1 -#output=eld/16000/1
 
 streams:
   doorbell: homekit://...

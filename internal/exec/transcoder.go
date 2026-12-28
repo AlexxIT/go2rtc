@@ -1,7 +1,10 @@
 package exec
 
 import (
+	"encoding/hex"
 	"errors"
+	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -9,41 +12,30 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/app"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 
+	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
-	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/nut"
 	"github.com/AlexxIT/go2rtc/pkg/shell"
 	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/pion/rtp"
 )
 
-// transcoder is a backchannel that sends the audio it receives (e.g. a
-// browser's microphone) through an external encoder, and plays the
-// encoder's output to the stream. It lets a microphone talk to cameras that
-// take only a codec browsers can't send. Transcoders are named in the config,
-// because only the config can name a program:
-//
-//	transcode:
-//	  aac: ffmpeg -f s16le -ar 16000 -ac 1 -i - -c:a aac -f adts -#audio=pcml/16000#output=aac/16000
-//
-// and used automatically by every stream with a source that takes the output
-// codec, when no source takes the microphone's codec (see streams.Player).
-//
-// The encoder reads audio in the "audio" codec on stdin (G.711 from the
-// microphone is converted to PCM if needed) and writes any format that format.Open
-// reads, e.g. ADTS, or LOAS for AAC-ELD, to stdout.
+// A configured encoder receives microphone audio on stdin. The stream
+// owns the process and plays its NUT output through the camera backchannel.
 type transcoder struct {
 	core.Connection
-	args  []string
-	input *core.Codec
-	play  func(core.Producer) error
+	args   []string
+	input  *core.Codec
+	output *core.Codec
+	stream *streams.Stream
 
 	mu      sync.Mutex
 	process *exec.Process
 	stopped bool
 }
 
-func newTranscoder(args []string, audio string) (*transcoder, error) {
+func newTranscoder(args []string, audio string, stream *streams.Stream, output *core.Codec) (*transcoder, error) {
 	input := &core.Codec{Name: core.CodecPCML, ClockRate: 16000}
 	if audio != "" {
 		if input = core.ParseCodecString(audio); input == nil {
@@ -54,11 +46,8 @@ func newTranscoder(args []string, audio string) (*transcoder, error) {
 	codecs := []*core.Codec{input}
 	switch input.Name {
 	case core.CodecPCM, core.CodecPCML:
-		// microphones in G.711 are converted to the encoder's PCM input
-		codecs = append(codecs,
-			&core.Codec{Name: core.CodecPCMA, ClockRate: 8000},
-			&core.Codec{Name: core.CodecPCMU, ClockRate: 8000},
-		)
+		// G.722 has an 8 kHz RTP clock and decodes to 16 kHz PCM.
+		codecs = append(codecs, &core.Codec{Name: core.CodecG722, ClockRate: 8000, Channels: 1})
 	}
 
 	return &transcoder{
@@ -70,16 +59,11 @@ func newTranscoder(args []string, audio string) (*transcoder, error) {
 				{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: codecs},
 			},
 		},
-		args:  args,
-		input: input,
+		args:   args,
+		input:  input,
+		output: output,
+		stream: stream,
 	}, nil
-}
-
-// SetPlay sets where the encoder's output goes: the stream (streams.Player).
-func (t *transcoder) SetPlay(play func(core.Producer) error) {
-	t.mu.Lock()
-	t.play = play
-	t.mu.Unlock()
 }
 
 func (t *transcoder) GetTrack(*core.Media, *core.Codec) (*core.Receiver, error) {
@@ -140,78 +124,78 @@ func (t *transcoder) Stop() error {
 
 func (t *transcoder) Start() error {
 	t.mu.Lock()
-	p, play := t.process, t.play
+	p := t.process
 	t.mu.Unlock()
 	if p == nil {
 		return errors.New("exec: transcoder without tracks")
 	}
 	defer p.Close()
-	if play == nil {
-		return errors.New("exec: transcoder without destination")
-	}
-	prod, err := format.Open(core.NewTimeoutReaderSize(p, ioTimeout(nil), core.BufferSize))
+	prod, err := openAudio(core.NewTimeoutReaderSize(p, ioTimeout(nil), core.BufferSize), t.output)
 	if err != nil {
 		return err
 	}
-	if err = play(prod); err != nil {
+	if err = t.stream.Play(prod); err != nil {
 		_ = prod.Stop()
 		return err
 	}
 	return p.Wait()
 }
 
-var sourcesMu sync.RWMutex
-
-// transcodeSources returns a transcoder's command and params for the codec
-// the stream's source takes.
-var transcodeSources = map[string]func(output *core.Codec) string{}
-
-// AddTranscoder registers a transcoder from code, e.g. the ffmpeg module's
-// built-in ones. source returns the command and its params (#audio=) for the
-// codec the stream's source takes, which matches output.
-func AddTranscoder(name string, output *core.Codec, source func(output *core.Codec) string) {
-	sourcesMu.Lock()
-	transcodeSources[name] = source
-	sourcesMu.Unlock()
-	streams.AddTranscoder(name, output)
+// openAudio only adapts the private encoder output. Ordinary NUT readers
+// keep MPEG4-GENERIC for both AAC profiles.
+func openAudio(r io.Reader, output *core.Codec) (*nut.Producer, error) {
+	prod, err := nut.Open(r)
+	if err != nil {
+		return nil, err
+	}
+	medias := prod.GetMedias()
+	if len(medias) != 1 || medias[0].Kind != core.KindAudio {
+		return nil, errors.New("exec: expected one NUT audio stream")
+	}
+	codec := medias[0].Codecs[0]
+	if codec.Name == core.CodecAAC {
+		config, err := hex.DecodeString(core.Between(codec.FmtpLine, "config=", ";"))
+		if err != nil {
+			return nil, err
+		}
+		if typ, _, _, _ := aac.DecodeConfig(config); typ == aac.TypeAACELD {
+			// NUT validates the indexed sample rate. The next bit after the
+			// escaped object type, rate index and channel count selects 480 samples.
+			if len(config) < 3 || config[2]&0x10 == 0 {
+				return nil, errors.New("exec: expected 480-sample AAC-ELD frames")
+			}
+			// NUT receivers identify their track by codec pointer.
+			codec.Name = core.CodecELD
+		}
+	}
+	if !codec.Match(output) {
+		return nil, errors.New("exec: unexpected encoder output: " + codec.String())
+	}
+	return prod, nil
 }
 
-// initTranscoders registers the transcoders named in the config. They are
-// tried before built-in ones.
 func initTranscoders() {
 	var cfg struct {
 		Mod map[string]string `yaml:"transcode"`
 	}
 	app.LoadConfig(&cfg)
-
-	for name, source := range cfg.Mod {
-		_, rawQuery, _ := strings.Cut(source, "#")
-		output := core.ParseCodecString(streams.ParseQuery(rawQuery).Get("output"))
-		if output == nil {
-			log.Warn().Str("transcoder", name).Msg("[exec] transcoder needs #output=<codec>")
-			continue
+	for _, name := range slices.Sorted(maps.Keys(cfg.Mod)) {
+		if err := registerTranscoder(name, cfg.Mod[name]); err != nil {
+			log.Warn().Err(err).Str("transcoder", name).Msg("[exec] invalid transcoder")
 		}
-		AddTranscoder(name, output, func(*core.Codec) string { return source })
 	}
-
-	// Sources can only name a registered transcoder, so the API may add them
-	streams.HandleFunc("transcode", transcodeHandle)
 }
 
-func transcodeHandle(rawURL string) (core.Producer, error) {
-	name, rawQuery, _ := strings.Cut(rawURL[len("transcode:"):], "#")
-	sourcesMu.RLock()
-	source, ok := transcodeSources[name]
-	sourcesMu.RUnlock()
-	if !ok {
-		return nil, errors.New("exec: unknown transcoder: " + name)
-	}
-
-	output := core.ParseCodecString(streams.ParseQuery(rawQuery).Get("output"))
+func registerTranscoder(name, source string) error {
+	cmdline, rawQuery, _ := strings.Cut(source, "#")
+	query := streams.ParseQuery(rawQuery)
+	output := core.ParseCodecString(query.Get("output"))
 	if output == nil {
-		return nil, errors.New("exec: transcoder without output: " + rawURL)
+		return errors.New("exec: missing or unsupported #output codec")
 	}
-
-	cmdline, rawQuery, _ := strings.Cut(source(output), "#")
-	return newTranscoder(shell.QuoteSplit(cmdline), streams.ParseQuery(rawQuery).Get("audio"))
+	args, audio := shell.QuoteSplit(cmdline), query.Get("audio")
+	streams.AddTranscoder(name, output, func(stream *streams.Stream, codec *core.Codec) (core.Producer, error) {
+		return newTranscoder(args, audio, stream, codec)
+	})
+	return nil
 }

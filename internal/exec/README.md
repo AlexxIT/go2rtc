@@ -108,19 +108,15 @@ streams:
 
 ## Transcoding two-way audio
 
-Some cameras take two-way audio only in a codec browsers can't send, e.g. AAC, or AAC-ELD for HomeKit doorbells. A transcoder sends the microphone through any encoder and plays the encoder's output to the camera. Transcoders are named in the config (only the config can name a program) and used automatically: when no source of a stream takes the microphone's codec, go2rtc uses a transcoder whose output codec one of the stream's sources takes.
+go2rtc tries direct audio and native conversion first. For a camera that requires a codec such as AAC-ELD, you can configure a local encoder. No encoder is probed or launched by default.
 
 ```yaml
 transcode:
-  aac: ffmpeg -f s16le -ar 16000 -ac 1 -i - -c:a aac -f adts -#audio=pcml/16000#output=aac/16000
-
-streams:
-  doorbell: rtsp://192.168.1.123/stream1  # a camera that takes AAC
+  doorbell_eld: /path/to/encoder#output=eld/16000/1
 ```
 
-- `audio` is the encoder's input on stdin (default `pcml/16000`). With PCM input, microphones in `PCMA` or `PCMU` are converted to it.
-- `output` is the codec the encoder writes; a source must take it.
-- The encoder writes any format the pipe reads to stdout, e.g. ADTS for AAC, or LOAS for AAC-ELD, which ADTS can't carry (`ffmpeg ... -f latm -`).
-- Streams need no change, so this also works for streams added through the API.
+- The executable reads signed 16-bit little-endian PCM at 16 kHz, mono, from stdin by default. go2rtc can decode a G.722 microphone to that format. Use `#audio=` to specify another input format.
+- Write one audio stream in a NUT container to stdout. Set `#output=` to the codec, sample rate and channels the camera accepts. AAC-ELD requires 480-sample frames. Send diagnostics to stderr.
+- The command comes from local configuration and respects `exec.allow_paths`. The stream starts the process on microphone attachment and stops it when no longer needed.
 
-The [ffmpeg](../ffmpeg/README.md) module adds built-in transcoders, tried after the ones in the config: **AAC** with FFmpeg's own encoder (any FFmpeg), and **AAC-ELD** if the configured FFmpeg has the `libfdk_aac` encoder. So cameras that take AAC need no config at all.
+See the [HomeKit example](../homekit/README.md#two-way-audio).
