@@ -38,6 +38,31 @@ func TestURLParse(t *testing.T) {
 	}
 }
 
+func TestURLParseIPv6(t *testing.T) {
+	tests := []struct{ raw, want string }{
+		{"rtsp://user:pass@::ffff:192.168.1.123/live", "rtsp://user:pass@192.168.1.123/live"},
+		{"rtsp://fd00::12/live", "rtsp://[fd00::12]/live"},
+		{"rtsp://user:pass@fd00::12", "rtsp://user:pass@[fd00::12]"},
+		{"rtsp://[fd00::12]:8554/live", "rtsp://[fd00::12]:8554/live"},
+		{"rtsp://user:pass@192.168.1.123:554/a:b", "rtsp://user:pass@192.168.1.123:554/a:b"},
+	}
+	for _, tt := range tests {
+		u, err := urlParse(tt.raw)
+		if err != nil {
+			t.Errorf("urlParse(%q): %v", tt.raw, err)
+		} else if got := u.String(); got != tt.want {
+			t.Errorf("urlParse(%q) = %q, want %q", tt.raw, got, tt.want)
+		}
+	}
+}
+
+func TestURLParseSlashInPassword(t *testing.T) {
+	// part of the password must not become the host
+	if u, err := urlParse("rtsp://user:pa/ss@192.168.1.123:554/live"); err == nil {
+		t.Fatalf("host = %q, want error", u.Host)
+	}
+}
+
 func TestUnmarshalSDPDuplicateSessionName(t *testing.T) {
 	// https://github.com/AlexxIT/WebRTC/issues/417
 	s := `v=0

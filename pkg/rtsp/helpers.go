@@ -3,6 +3,7 @@ package rtsp
 import (
 	"bytes"
 	"io"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -128,12 +129,32 @@ func urlParse(rawURL string) (*url.URL, error) {
 		rawURL = "rtsp://" + rawURL
 	}
 
-	u, err := url.Parse(rawURL)
-	if err != nil && strings.HasSuffix(err.Error(), "after host") {
-		// Fix URLs like this: rtsp://::ffff:192.168.1.123/
-		rawURL = regexp.MustCompile("/[^/]+:").ReplaceAllString(rawURL, "/")
-		return urlParse(rawURL)
+	return url.Parse(fixIPv6Host(rawURL))
+}
+
+// fixIPv6Host rewrites an IPv6 host without brackets. An IPv4-mapped address
+// becomes IPv4, because a camera that sends one may not accept brackets.
+func fixIPv6Host(rawURL string) string {
+	scheme, host, _ := strings.Cut(rawURL, "://")
+
+	var user, path string
+	if i := strings.IndexByte(host, '/'); i >= 0 {
+		host, path = host[:i], host[i:]
+	}
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		user, host = host[:i+1], host[i+1:]
 	}
 
-	return u, err
+	addr, err := netip.ParseAddr(host)
+	if err != nil || addr.Is4() {
+		return rawURL
+	}
+
+	if addr.Is4In6() {
+		host = addr.Unmap().String()
+	} else {
+		host = "[" + host + "]"
+	}
+
+	return scheme + "://" + user + host + path
 }
