@@ -1,6 +1,7 @@
 package homekit
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha512"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/app"
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg"
@@ -334,16 +336,26 @@ func (s *server) GetImage(conn net.Conn, width, height int) []byte {
 		return nil
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { stream.RemoveConsumer(cons) })
+
 	once := &core.OnceBuffer{} // init and first frame
 	_, _ = cons.WriteTo(once)
-	b := once.Buffer()
-
+	if !stop() {
+		return nil
+	}
 	stream.RemoveConsumer(cons)
+
+	b := once.Buffer()
+	if len(b) == 0 {
+		return nil
+	}
 
 	switch cons.CodecName() {
 	case core.CodecH264, core.CodecH265:
 		var err error
-		if b, err = ffmpeg.JPEGWithScale(b, width, height); err != nil {
+		if b, err = ffmpeg.JPEGWithScale(ctx, b, width, height); err != nil {
 			return nil
 		}
 	}
