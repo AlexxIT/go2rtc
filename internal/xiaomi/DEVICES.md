@@ -20,6 +20,7 @@
 | Xiaomi Smart Camera C300                      | 2022 | xiaomi.camera.c01a01                           | cs2               |            |                     |
 | Xiaomi Smart Camera C400                      | 2022 | chuangmi.camera.039a04                         | cs2               |            |                     |
 | Xiaomi Smart Doorbell 1S                      | 2022 | loock.cateye.v06                               | cs2               | hevc, pcma |                     |
+| Xiaomi Smart Doorbell 3                       | 2022 | madv.cateye.mowl3g                             | cs2+udp           | hevc, pcma | 2048x1536           |
 | Xiaomi Outdoor Camera AW200                   | 2022 | isa.camera.hlc9a                               | cs2+udp           | hevc, opus | subtype=3           |
 | Xiaomi Outdoor Camera AW300                   | 2022 | mxiang.camera.mod11                            | cs2+tcp           | hevc, opus | subtype=3           |
 | IMILAB EC5 Floodlight Camera 2К               | 2023 | chuangmi.camera.055c02                         | сs2               |            |                     |
