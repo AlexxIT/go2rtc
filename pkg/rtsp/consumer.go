@@ -211,7 +211,11 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 
 		if need := n + intHdr + size; need > len(buf) {
 			if need > maxBuf {
-				flushBuf()
+				if c.playOK.Load() {
+					flushBuf()
+				} else {
+					n = 0
+				}
 				need = intHdr + size
 			}
 			if l := len(buf); need > l {

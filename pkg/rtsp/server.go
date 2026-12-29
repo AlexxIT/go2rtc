@@ -112,6 +112,8 @@ func (c *Conn) Accept() error {
 			}
 
 		case MethodDescribe:
+			// Producers may send their first keyframe synchronously in Fire.
+			c.state.Store(StateConn)
 			c.mode = core.ModePassiveConsumer
 			c.Fire(MethodDescribe)
 
