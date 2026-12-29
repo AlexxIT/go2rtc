@@ -196,6 +196,8 @@ func TestStatHasLiveGroupMember(t *testing.T) {
 		{"unrelated pgrp", stat("other", "S", "200", "1"), false},
 		{"dead zombie single thread", stat("gone", "Z", "100", "1"), false},
 		{"zombie leader with live threads", stat("thr", "Z", "100", "2"), true},
+		{"truncated zombie stat", []byte("42 (trunc) Z 1 100"), true},
+		{"malformed stat without paren", []byte("42 bad line"), false},
 	}
 
 	for _, tt := range tests {
@@ -204,5 +206,47 @@ func TestStatHasLiveGroupMember(t *testing.T) {
 				t.Fatalf("statHasLiveGroupMember(%q) = %v, want %v", tt.data, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLinuxGraceWithLiveDescendant(t *testing.T) {
+	t.Parallel()
+
+	const grace = 120 * time.Millisecond
+	// Leader exits immediately on TERM while the descendant ignores TERM.
+	p, err := Start([]string{"sh", "-c", "trap 'exit 0' TERM; (trap '' TERM; sleep 60) & echo $!; wait"}, Options{
+		Stdout: true, KillSignal: syscall.SIGTERM, KillTimeout: grace,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	_ = p.stdout.SetReadDeadline(time.Now().Add(5 * time.Second))
+	line, err := bufio.NewReader(p).ReadString('\n')
+	var pid int
+	if _, scanErr := fmt.Sscan(line, &pid); err != nil || scanErr != nil || pid <= 0 {
+		t.Fatalf("ready = %q, %v", line, err)
+	}
+
+	started := time.Now()
+	_ = p.Close()
+	if err := wait(t, p); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed < grace {
+		t.Fatalf("killed descendant after %v, before %v grace period", elapsed, grace)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if os.IsNotExist(err) || (err == nil && strings.Contains(string(stat), ") Z ")) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("descendant %d still running: %s (%v)", pid, stat, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

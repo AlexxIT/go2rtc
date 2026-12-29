@@ -148,7 +148,10 @@ func hasGroupDescendants(pgid int) bool {
 		}
 		data, err := os.ReadFile("/proc/" + name + "/stat")
 		if err != nil {
-			continue
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return true
 		}
 		if statHasLiveGroupMember(data, want) {
 			return true
@@ -169,7 +172,8 @@ func statHasLiveGroupMember(data []byte, want string) bool {
 		return false
 	}
 	if fields[0] == "Z" {
-		return len(fields) >= 18 && fields[17] != "1"
+		// Truncated stat lines cannot prove the zombie has no live threads.
+		return len(fields) < 18 || fields[17] != "1"
 	}
 	return true
 }
