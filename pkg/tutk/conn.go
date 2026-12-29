@@ -227,6 +227,9 @@ func (c *Conn) handleMsg(msg []byte) int {
 	case 0x08:
 		switch ch := msg[14]; ch {
 		case 0, 1:
+			if len(msg) < msgHhrSize {
+				return msgUnknown
+			}
 			return c.session.SessionRead(ch, msg[28:])
 		case 5:
 			if len(msg) == 48 {
