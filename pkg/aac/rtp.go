@@ -111,7 +111,16 @@ func RTPDepay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 }
 
 func RTPPay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
-	duration := auTime(codec)
+	return rtpPay(auTime(codec), handler)
+}
+
+// RTPPayWithSourceClock expects raw access units timestamped in RTP clock
+// ticks, as provided by the NUT producer. Preserve gaps between packets.
+func RTPPayWithSourceClock(handler core.HandlerFunc) core.HandlerFunc {
+	return rtpPay(0, handler)
+}
+
+func rtpPay(duration uint32, handler core.HandlerFunc) core.HandlerFunc {
 	var seq uint16
 	var ts uint32
 
@@ -122,6 +131,10 @@ func RTPPay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 		}
 		if len(packet.Payload) > 0x1FFF {
 			return
+		}
+
+		if duration == 0 {
+			ts = packet.Timestamp
 		}
 
 		// support ONLY one unit in payload

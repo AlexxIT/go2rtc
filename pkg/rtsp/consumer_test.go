@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"syscall"
 	"testing"
 	"time"
@@ -163,6 +164,48 @@ func TestWriteInterleavedDataBounds(t *testing.T) {
 		if err := c.writeInterleavedData(data); !errors.Is(err, syscall.EINVAL) {
 			t.Fatalf("RTP size %d: expected UDP write error, got %v", size, err)
 		}
+	}
+}
+
+func TestAACPacketClock(t *testing.T) {
+	// A missing AAC-LC access unit across the 32-bit timestamp wrap.
+	stamps := []uint32{0xfffff800, 0xfffffc00, 1024, 2048}
+	for _, tc := range []struct {
+		name  string
+		mode  core.Mode
+		query string
+		want  []uint32
+	}{
+		{"default", core.ModePassiveConsumer, "", []uint32{0, 1024, 2048, 3072}},
+		{"source", core.ModePassiveConsumer, "aac_clock=source", stamps},
+		{"backchannel", core.ModeActiveProducer, "aac_clock=source", []uint32{0, 1024, 2048, 3072}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := &interleavedBufferConn{}
+			c := &Conn{conn: conn, mode: tc.mode, URL: &url.URL{RawQuery: tc.query}}
+			c.state.Store(StatePlay)
+			c.playOK.Store(true)
+			codec := &core.Codec{Name: core.CodecAAC, ClockRate: 8000, PayloadType: core.PayloadTypeRAW, FmtpLine: aac.FMTP + "1588"}
+			write := c.packetWriter(codec, 2, 97)
+			for i, ts := range stamps {
+				conn.buf.Reset()
+				input := &rtp.Packet{Header: rtp.Header{Timestamp: ts}, Payload: []byte{0x42}}
+				write(input)
+				if conn.buf.Len() < intHdr+rtpHdr {
+					t.Fatal("missing interleaved RTP packet")
+				}
+				var got rtp.Packet
+				if err := got.Unmarshal(conn.buf.Bytes()[intHdr:]); err != nil {
+					t.Fatal(err)
+				}
+				if got.Timestamp != tc.want[i] || got.SequenceNumber != uint16(i) {
+					t.Fatalf("packet %d: timestamp %d, sequence %d, want %d, %d", i, got.Timestamp, got.SequenceNumber, tc.want[i], i)
+				}
+				if input.Timestamp != ts || input.Version != aac.RTPPacketVersionAAC {
+					t.Fatal("modified shared input packet")
+				}
+			}
+		})
 	}
 }
 
