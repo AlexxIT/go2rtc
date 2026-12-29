@@ -666,6 +666,29 @@ func TestICEGatheringTURN(t *testing.T) {
 	}
 }
 
+func TestNewUDPMuxIPv6(t *testing.T) {
+	testLoopbackInterface(t, "::1")
+
+	conn, err := net.ListenUDP("udp6", &net.UDPAddr{
+		IP: net.ParseIP("::1"),
+	})
+	if err != nil {
+		t.Skipf("IPv6 is unavailable: %v", err)
+	}
+	_ = conn.Close()
+
+	mux := newUDPMux(":0", &Filters{Loopback: true, IPs: []string{"::1"}})
+	if mux == nil {
+		t.Fatalf("newUDPMux(%q, filters) = nil, want non-nil", ":0")
+	}
+	defer mux.Close()
+
+	addrs := mux.GetListenAddresses()
+	if len(addrs) != 1 || !addrs[0].(*net.UDPAddr).IP.Equal(net.IPv6loopback) {
+		t.Fatalf("mux.GetListenAddresses() = %v, want [::1]", addrs)
+	}
+}
+
 func TestICEGatheringIPv6(t *testing.T) {
 	const (
 		localIP  = "::1"
