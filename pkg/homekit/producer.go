@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -32,6 +33,11 @@ type Client struct {
 	MaxWidth  int `json:"-"`
 	MaxHeight int `json:"-"`
 	Bitrate   int `json:"-"` // in bits/s
+
+	Keyframe string `json:"-"` // how the video track requests keyframes
+
+	keyframeNext atomic.Int64 // earliest time of the next requestKeyframe
+	firSeq       atomic.Uint32
 }
 
 func Dial(rawURL string, server *srtp.Server) (*Client, error) {
@@ -156,6 +162,10 @@ func (c *Client) Start() error {
 	deadline := time.NewTimer(core.ConnDeadline)
 
 	if videoTrack != nil {
+		if c.hasKeyframe() {
+			videoTrack.OnKeyframe(c.requestKeyframe)
+		}
+
 		c.videoSession.OnReadRTP = func(packet *rtp.Packet) {
 			deadline.Reset(core.ConnDeadline)
 			videoTrack.WriteRTP(packet)

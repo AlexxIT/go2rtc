@@ -40,6 +40,17 @@ RTSP link with "normal" audio for any player: `rtsp://192.168.1.123:8554/aqara_g
 
 **This source is in active development!** Tested only with [Aqara Camera Hub G3](https://www.aqara.com/eu/product/camera-hub-g3) (both EU and CN versions).
 
+### Keyframes
+
+An advanced setting that allows you to request an extra keyframe from the camera. This is useful when connecting a new consumer or when the current consumer (such as WebRTC) is dropping frames.
+
+- `#keyframe=pli` / `#keyframe=fir` - request a keyframe with RTCP PLI or FIR. Disabled by default, because not every camera supports it.
+
+```yaml
+streams:
+  aqara_g3: hass:Camera-Hub-G3-AB12#keyframe=fir
+```
+
 ## HomeKit Server
 
 [`new in v1.7.0`](https://github.com/AlexxIT/go2rtc/releases/tag/v1.7.0)
