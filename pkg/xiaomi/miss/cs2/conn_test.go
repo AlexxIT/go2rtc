@@ -161,3 +161,45 @@ func TestWorkerKnownChannelUDP(t *testing.T) {
 		t.Fatalf("got = %x, want %x", got, want)
 	}
 }
+
+func TestWorkerShortDrw(t *testing.T) {
+	_, conn := newTestConn(t, false)
+
+	// DRW message without the channel and seq header.
+	writeConn(t, conn, []byte{magic, msgDrw, 0, 0})
+
+	// Worker must skip it and still be alive.
+	writeConn(t, conn, []byte{magic, msgPing, 0, 0})
+	if want, got := []byte{magic, msgPong, 0, 0}, readConn(t, conn, 4); !bytes.Equal(got, want) {
+		t.Fatalf("readConn(t, conn, 4) = %x, want %x", got, want)
+	}
+}
+
+func TestReadShortMessage(t *testing.T) {
+	c := &Conn{
+		channels: [4]*dataChannel{
+			newDataChannel(0, 10), nil, newDataChannel(250, 100), nil,
+		},
+	}
+
+	c.channels[0].popBuf <- []byte{1, 2}
+	if _, _, err := c.ReadCommand(); err == nil {
+		t.Fatal("ReadCommand() err = nil, want error")
+	}
+
+	c.channels[2].popBuf <- make([]byte, hdrSize-1)
+	if _, _, err := c.ReadPacket(); err == nil {
+		t.Fatal("ReadPacket() err = nil, want error")
+	}
+}
+
+func TestPushTooLarge(t *testing.T) {
+	c := newDataChannel(0, 10)
+
+	b := make([]byte, 8)
+	binary.BigEndian.PutUint32(b, maxMsgSize+1)
+
+	if err := c.Push(b); err == nil {
+		t.Fatal("Push() err = nil, want error")
+	}
+}

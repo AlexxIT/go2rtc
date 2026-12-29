@@ -137,8 +137,16 @@ func (c *Conn) worker() {
 		// 4  d1    magic
 		// 5  00    channel
 		// 6  0000  seq
+		if n < 2 {
+			continue
+		}
+
 		switch buf[1] {
 		case msgDrw:
+			if n < 8 {
+				continue
+			}
+
 			ch := buf[5]
 
 			var channel *dataChannel
@@ -223,6 +231,9 @@ func (c *Conn) ReadCommand() (cmd uint32, data []byte, err error) {
 	if !ok {
 		return 0, nil, c.Error()
 	}
+	if len(buf) < 4 {
+		return 0, nil, fmt.Errorf("cs2: command too small")
+	}
 	cmd = binary.LittleEndian.Uint32(buf)
 	data = buf[4:]
 	return
@@ -272,6 +283,9 @@ func (c *Conn) ReadPacket() (hdr, payload []byte, err error) {
 	data, ok := c.channels[2].Pop()
 	if !ok {
 		return nil, nil, c.Error()
+	}
+	if len(data) < hdrSize {
+		return nil, nil, fmt.Errorf("cs2: packet too small")
 	}
 	return data[:hdrSize], data[hdrSize:], nil
 }
@@ -463,6 +477,9 @@ func newDataChannel(pushSize, popSize int) *dataChannel {
 	return c
 }
 
+// maxMsgSize limits one reassembled message. Much bigger than any key frame.
+const maxMsgSize = 16 * 1024 * 1024
+
 type dataChannel struct {
 	waitSeq  uint16
 	pushBuf  map[uint16][]byte
@@ -479,7 +496,11 @@ func (c *dataChannel) Push(b []byte) error {
 	for len(c.waitData) > 4 {
 		// Every new data starts with size. There can be several data inside one packet.
 		if c.waitSize == 0 {
-			c.waitSize = int(binary.BigEndian.Uint32(c.waitData))
+			size := binary.BigEndian.Uint32(c.waitData)
+			if size > maxMsgSize {
+				return fmt.Errorf("message too large: %d", size)
+			}
+			c.waitSize = int(size)
 			c.waitData = c.waitData[4:]
 		}
 		if c.waitSize > len(c.waitData) {

@@ -75,6 +75,11 @@ func xiaofangLogin(conn *tutk.Conn, password string) error {
 		return err
 	}
 
+	// XXTEADecrypt needs 16 bytes of data (after the 24 byte header) and a 16 byte key.
+	if len(data) < 24+16 || len(password) < 16 {
+		return fmt.Errorf("xiaomi: login request or password too small")
+	}
+
 	enc := data[24:] // data[23] == 3
 	tutk.XXTEADecrypt(enc, enc, []byte(password))
 
@@ -102,6 +107,10 @@ func (c *Client) ReadPacket() (hdr, payload []byte, err error) {
 	hdr, payload, err = c.Conn.ReadPacket()
 	if err != nil {
 		return
+	}
+	// Callers read the codec from the first byte of the header.
+	if len(hdr) == 0 {
+		return nil, nil, fmt.Errorf("xiaomi: empty packet header")
 	}
 	if c.key != nil {
 		payload, err = decodePayload(c.model, hdr[0], payload, c.key)
