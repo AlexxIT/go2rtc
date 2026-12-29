@@ -162,9 +162,10 @@ private process group. Signals can reach descendants that remain in that group.
 `Pdeathsig` also requests SIGTERM for the child if the creating OS thread dies.
 On natural exit, the supervisor kills remaining group members. During timed
 escalation it keeps the group leader unreaped until all group signals have been
-sent. After an abort starts timed escalation, `Wait` also waits out the grace
-period if the leader exits early, even if it was the only group member.
-`waitid` with `WNOWAIT` prevents PID reuse
+sent. If the leader exits early, it skips the remaining grace wait when `/proc`
+shows no other live group members (including zombie thread-group leaders with
+surviving threads), then still sends the final group `SIGKILL` before reaping
+the leader. `waitid` with `WNOWAIT` prevents PID reuse
 before group signaling completes. A supervision failure falls back to killing
 and reaping the direct child.
 

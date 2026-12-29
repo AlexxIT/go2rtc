@@ -1,9 +1,12 @@
 package exec
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -80,8 +83,13 @@ func waitProcess(cmd *exec.Cmd, stop <-chan struct{}, sig os.Signal, grace time.
 				if err != nil {
 					return failWait(cmd, err)
 				}
-				// The leader's exit cannot establish that the group is empty.
-				<-timer.C
+				if hasGroupDescendants(pid) {
+					// Keep the leader PID reserved until the grace period expires.
+					<-timer.C
+				}
+				// Always kill the group before reaping the leader so a descendant
+				// missed by the /proc scan (e.g. forked during the scan) cannot
+				// survive Close.
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
 				_ = cmd.Process.Kill()
 				return cmd.Wait()
@@ -115,4 +123,53 @@ func failWait(cmd *exec.Cmd, err error) error {
 	// The exit status after a forced kill is not useful here.
 	_ = cmd.Wait()
 	return errors.Join(os.NewSyscallError("waitid", err), killErr)
+}
+
+// hasGroupDescendants reports whether any process other than pgid still has
+// live threads in the process group. On /proc read errors, it returns true so
+// the caller conservatively waits out the grace period.
+func hasGroupDescendants(pgid int) bool {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return true
+	}
+	want := strconv.Itoa(pgid)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == want {
+			continue
+		}
+		pid, err := strconv.Atoi(name)
+		if err != nil || pid <= 0 {
+			continue
+		}
+		data, err := os.ReadFile("/proc/" + name + "/stat")
+		if err != nil {
+			continue
+		}
+		if statHasLiveGroupMember(data, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// statHasLiveGroupMember parses a /proc/<pid>/stat line for process group want.
+// A zombie thread-group leader with num_threads > 1 still has live threads.
+func statHasLiveGroupMember(data []byte, want string) bool {
+	i := bytes.LastIndexByte(data, ')')
+	if i < 0 || i+2 >= len(data) {
+		return false
+	}
+	fields := strings.Fields(string(data[i+2:]))
+	if len(fields) < 3 || fields[2] != want {
+		return false
+	}
+	if fields[0] == "Z" {
+		return len(fields) >= 18 && fields[17] != "1"
+	}
+	return true
 }
