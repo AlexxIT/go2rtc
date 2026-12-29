@@ -214,12 +214,20 @@ func TestConsumerSilentAudio(t *testing.T) {
 					audio.Input(&core.Packet{Payload: []byte{0}})
 				}).Stop()
 
-				if n := len(c.Codecs()); n != tt.tracks {
-					t.Fatalf("expected %d tracks, got %d", tt.tracks, n)
+				init := &core.OnceBuffer{} // keeps the first write and ends WriteTo
+				done := make(chan struct{})
+				go func() {
+					_, _ = c.WriteTo(init)
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second): // players give up waiting after that
+					t.Fatal("no init segment in time")
 				}
-				init, err := c.muxer.GetInit()
-				if err != nil || bytes.Contains(init, []byte("mp4a")) != (tt.tracks == 2) {
-					t.Fatalf("unexpected init segment: %v", err)
+
+				if bytes.Contains(init.Buffer(), []byte("mp4a")) != (tt.tracks == 2) || len(c.Codecs()) != tt.tracks {
+					t.Fatalf("expected %d tracks", tt.tracks)
 				}
 			})
 		})

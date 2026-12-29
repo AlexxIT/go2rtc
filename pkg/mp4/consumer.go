@@ -222,8 +222,8 @@ func (c *Consumer) dropSilentAudio() {
 	silent := func(s *core.Sender) bool { return s.Codec.IsAudio() && !s.HasPackets() }
 
 	// Wait 1 second from the first video packet, so a slow source keeps its
-	// audio (and 10 seconds in total if video never arrives). Longer is risky,
-	// Frigate's player gives up after 3 seconds without the codecs.
+	// audio, but never more than 10 seconds. Longer is risky, Frigate's player
+	// gives up after 3 seconds without the codecs.
 	for total, live := 0, 0; total < 200 && live < 20 && slices.ContainsFunc(c.Senders, silent); total++ {
 		time.Sleep(50 * time.Millisecond)
 		if c.Senders[video].HasPackets() {
