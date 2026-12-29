@@ -2,7 +2,6 @@ package ring
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var clientCache = map[string]*RingApi{}
@@ -175,10 +176,11 @@ func NewRestClient(auth interface{}, onTokenRefresh func(string)) (*RingApi, err
 	defer cacheMutex.Unlock()
 
 	if cachedClient, ok := clientCache[cacheKey]; ok {
-		// Reuse it even with an expired access token: it holds the latest refresh
-		// token, and ensureAuth renews it. Rebuilding from the original source
-		// would send Ring a refresh token it has already rotated.
-		if cachedClient.authConfig != nil {
+		// A refresh token client is reused even after its access token expires: it
+		// holds the latest refresh token, while the one in auth is already rotated.
+		// An expired email client is rebuilt, so the user can always log in again.
+		_, isRefreshToken := auth.(RefreshTokenAuth)
+		if isRefreshToken || cachedClient.authToken != nil && time.Now().Before(cachedClient.tokenExpiry) {
 			cachedClient.onTokenRefresh = onTokenRefresh
 			return cachedClient, nil
 		}
@@ -694,11 +696,7 @@ func encodeAuthConfig(config *AuthConfig) string {
 // is rejected by Ring with "406 Not Acceptable". The ID is stored inside the encoded
 // refresh token, so a session keeps the same ID after login.
 func generateHardwareID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	b[6] = (b[6] & 0x0f) | 0x40 // version 4
-	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	return uuid.NewString()
 }
 
 // OnRefreshTokenChange, when set, is called after Ring rotates a refresh token
