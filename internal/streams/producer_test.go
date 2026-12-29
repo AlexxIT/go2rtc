@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -374,11 +375,10 @@ func TestReconnectAfterStartFailure(t *testing.T) {
 					synctest.Wait()
 				}()
 
-				attempts := 0
+				var attempts atomic.Int32
 				HandleFunc("reconnect", func(string) (core.Producer, error) {
-					attempts++
 					// Bound the number of failures so the test cannot spin forever.
-					if attempts > 2 {
+					if attempts.Add(1) > 2 {
 						return newReconnectTestProducer(), nil
 					}
 					return &startTestProducer{err: tt.err}, nil
@@ -386,16 +386,16 @@ func TestReconnectAfterStartFailure(t *testing.T) {
 
 				go p.worker(conn, 1)
 				synctest.Wait()
-				if attempts != 0 || p.Dial() != errReconnecting {
+				if attempts.Load() != 0 || p.Dial() != errReconnecting {
 					t.Fatal("producer did not enter reconnect backoff")
 				}
 
 				// Successful dialing must not bypass the delay between failures.
-				for want := 1; want <= 2; want++ {
+				for want := int32(1); want <= 2; want++ {
 					time.Sleep(time.Second)
 					synctest.Wait()
-					if attempts != want {
-						t.Fatalf("attempts = %d, want %d", attempts, want)
+					if got := attempts.Load(); got != want {
+						t.Fatalf("attempts = %d, want %d", got, want)
 					}
 				}
 			})

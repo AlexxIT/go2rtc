@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/exec"
@@ -47,7 +48,15 @@ func (p *producer) GetTrack(media *core.Media, codec *core.Codec) (*core.Receive
 
 func (p *producer) Start() error {
 	var err error
-	if prod, ok := p.connection.(core.Producer); ok {
+	prod, ok := p.connection.(core.Producer)
+	if ok && p.transport == "pipe" {
+		// A metadata-only pipe has no stdout read loop. Keep the child
+		// alive for reverse audio even though stdout has already ended.
+		ok = slices.ContainsFunc(prod.GetMedias(), func(media *core.Media) bool {
+			return media.Direction == core.DirectionRecvonly
+		})
+	}
+	if ok {
 		err = prod.Start()
 	} else {
 		// Write-only endpoints have no media loop. They live as long as

@@ -23,6 +23,7 @@ import (
 type keyframeCamera struct {
 	uri      string
 	redirect string // answer DESCRIBE with a redirect to this URI
+	server   string // Server header to include on DESCRIBE 200 OK
 
 	mu      sync.Mutex
 	methods []string
@@ -76,6 +77,9 @@ func (c *keyframeCamera) serve(conn net.Conn) {
 			if c.redirect != "" {
 				res = "RTSP/1.0 302 Found\r\nCseq: " + header.Get("Cseq") + "\r\nLocation: " + c.redirect + "\r\n\r\n"
 				break
+			}
+			if c.server != "" {
+				res += "Server: " + c.server + "\r\n"
 			}
 			sdp := "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n" +
 				"m=audio 0 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\n" +
@@ -440,5 +444,114 @@ func TestRequestKeyframeRTCPNoUDPPort(t *testing.T) {
 	}
 	if got := conn.keyframeNext.Load(); got != 0 {
 		t.Fatalf("conn.keyframeNext.Load() = %v, want %v", got, 0)
+	}
+}
+
+// UniFi Protect RTSP servers auto-enable KeyframeReSETUP unless explicitly
+// overridden or disabled with #keyframe=0.
+func TestAutoKeyframeUniFiProtect(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		server       string
+		initial      string
+		wantKeyframe string
+		wantHelper   []string
+	}{
+		{
+			name:         "unifi_auto_enabled",
+			server:       unifiProtectServer,
+			initial:      "",
+			wantKeyframe: KeyframeReSETUP,
+			wantHelper:   []string{MethodDescribe, MethodSetup, MethodTeardown},
+		},
+		{
+			name:         "unifi_explicit_disable",
+			server:       unifiProtectServer,
+			initial:      KeyframeNone,
+			wantKeyframe: KeyframeNone,
+		},
+		{
+			name:         "unifi_explicit_override",
+			server:       unifiProtectServer,
+			initial:      KeyframeRePLAY,
+			wantKeyframe: KeyframeRePLAY,
+			wantHelper:   []string{MethodDescribe, MethodSetup, MethodPlay, MethodTeardown},
+		},
+		{
+			name:         "other_server_unchanged",
+			server:       "Other Media Server",
+			initial:      "",
+			wantKeyframe: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			camera := newKeyframeCamera(t)
+			camera.server = tc.server
+
+			conn := NewClient(camera.uri)
+			conn.Keyframe = tc.initial
+			if err := conn.Dial(); err != nil {
+				t.Fatal(err)
+			}
+			if err := conn.Describe(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.conn.Close() })
+
+			if got := conn.Keyframe; got != tc.wantKeyframe {
+				t.Fatalf("conn.Keyframe = %q, want %q", got, tc.wantKeyframe)
+			}
+
+			var track *core.Receiver
+			for _, media := range conn.Medias {
+				if media.Kind == core.KindVideo {
+					var err error
+					track, err = conn.GetTrack(media, media.Codecs[0])
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if track == nil {
+				t.Fatal("video track = nil, want non-nil")
+			}
+
+			main := len(camera.sessions())
+			sender := core.NewSender(nil, track.Codec)
+			sender.Bind(track)
+			sender.RequestKeyframe()
+
+			if len(tc.wantHelper) > 0 {
+				camera.waitClosed(t)
+				if got := camera.sessions()[main:]; !slices.Equal(got, tc.wantHelper) {
+					t.Fatalf("camera.sessions()[main:] = %v, want %v", got, tc.wantHelper)
+				}
+			} else {
+				time.Sleep(100 * time.Millisecond)
+				if got := len(camera.sessions()); got != main {
+					t.Fatalf("len(camera.sessions()) = %v, want %v", got, main)
+				}
+			}
+		})
+	}
+}
+
+func TestAutoKeyframeUniFiProtectAfterRedirect(t *testing.T) {
+	target := newKeyframeCamera(t)
+	target.server = unifiProtectServer
+	camera := newKeyframeCamera(t)
+	camera.redirect = target.uri
+
+	conn := NewClient(camera.uri)
+	if err := conn.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Describe(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.conn.Close() })
+
+	if got := conn.Keyframe; got != KeyframeReSETUP {
+		t.Fatalf("conn.Keyframe = %q, want %q", got, KeyframeReSETUP)
 	}
 }

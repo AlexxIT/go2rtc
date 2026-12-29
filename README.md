@@ -224,6 +224,7 @@ A summary table of all modules and features can be found [here](internal/README.
 - [`tapo`](internal/tapo/README.md) - [TP-Link Tapo](https://www.tapo.com/) cameras with two-way audio support.
 - [`vigi`](internal/tapo/README.md#tp-link-vigi) - TP-Link Vigi cameras.
 - [`tuya`](internal/tuya/README.md) - [Tuya](https://www.tuya.com/) ecosystem cameras with two-way audio support.
+- [`unifi`](internal/unifi/README.md) - UniFi Protect cameras with talkback support.
 - [`webtorrent`](internal/webtorrent/README.md) - Stream from another go2rtc via [WebTorrent](https://en.wikipedia.org/wiki/WebTorrent) protocol.
 - [`wyze`](internal/wyze/README.md) - [Wyze](https://wyze.com/) cameras using native P2P protocol
 - [`xiaomi`](internal/xiaomi/README.md) - [Xiaomi Mi Home](https://home.mi.com/) ecosystem cameras with two-way audio support.
@@ -307,6 +308,7 @@ Supported for:
 [`rtsp`](internal/rtsp/README.md#two-way-audio), 
 [`tapo`](internal/tapo/README.md), 
 [`tuya`](internal/tuya/README.md), 
+[`unifi`](internal/unifi/README.md), 
 [`webrtc`](internal/webrtc/README.md), 
 [`wyze`](internal/wyze/README.md), 
 [`xiaomi`](internal/xiaomi/README.md).
@@ -520,7 +522,7 @@ PS. Additionally, WebRTC will try to use the 8555 UDP port to transmit encrypted
 ## Projects using go2rtc
 
 - [Home Assistant](https://www.home-assistant.io/) [2024.11+](https://www.home-assistant.io/integrations/go2rtc/) - open-source home automation platform
-- [Frigate](https://frigate.video/) [0.12+](https://docs.frigate.video/guides/configuring_go2rtc/) - open-source NVR with real-time AI object detection
+- [Frigate](https://frigate.video/) [0.12+](https://docs.frigate.video/configuration/go2rtc) - open-source NVR with real-time AI object detection
 - [camera.ui](https://www.cameraui.com/) - local-first video surveillance platform
 - [OpenIPC](https://github.com/OpenIPC/firmware/tree/master/general/package/go2rtc) - open-source IP camera firmware
 - [Advanced Camera Card](https://github.com/dermotduffy/advanced-camera-card) - custom camera card for Home Assistant

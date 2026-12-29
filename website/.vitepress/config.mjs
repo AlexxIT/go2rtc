@@ -44,7 +44,7 @@ export default defineConfig({
         // second line of Telegram card (black bold), autodetect from site description
         ['meta', { property: 'og:title', content: 'go2rtc - Ultimate camera streaming application' }],
         // third line of Telegram card, autodetect from site description
-        ['meta', { property: 'og:description', content: 'Support alsa, doorbird, dvrip, eseecloud, ffmpeg, gopro, hass, hls, homekit, mjpeg, mp4, mpeg, nest, onvif, ring, roborock, rtmp, rtsp, tapo, vigi, tuya, v4l2, webrtc, wyze, xiaomi.' }],
+        ['meta', { property: 'og:description', content: 'Support alsa, doorbird, dvrip, eseecloud, ffmpeg, gopro, hass, hls, homekit, mjpeg, mp4, mpeg, nest, onvif, ring, roborock, rtmp, rtsp, tapo, vigi, tuya, unifi, v4l2, webrtc, wyze, xiaomi.' }],
         ['meta', { property: 'og:url', content: 'https://go2rtc.org/' }],
         ['meta', { property: 'og:image', content: 'https://go2rtc.org/images/logo.png' }],
         // important for Telegram - the image will be at the bottom and large
@@ -57,6 +57,7 @@ export default defineConfig({
     themeConfig: {
         nav: [
             {text: 'Home', link: '/'},
+            {text: 'Blog', link: '/blog/'},
             {text: 'API', link: '/api/'},
         ],
         sidebar: [
@@ -163,6 +164,7 @@ export default defineConfig({
                     {text: 'roborock', link: '/internal/roborock/'},
                     {text: 'tapo', link: '/internal/tapo/'},
                     {text: 'tuya', link: '/internal/tuya/'},
+                    {text: 'unifi', link: '/internal/unifi/'},
                     {text: 'v4l2', link: '/internal/v4l2/'},
                     {text: 'wyze', link: '/internal/wyze/'},
                     {text: 'xiaomi', link: '/internal/xiaomi/'},
@@ -190,6 +192,7 @@ export default defineConfig({
 
     rewrites(id) {
         if (id === 'website/api.md') return 'api/index.md';
+        if (id.startsWith('website/blog/')) return id.replace(/^website\//, '');
         // change file names
         return id.replace('README.md', 'index.md');
     },

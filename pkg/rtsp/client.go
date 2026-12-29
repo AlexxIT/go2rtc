@@ -223,6 +223,10 @@ func (c *Conn) Describe() error {
 		return err
 	}
 
+	if c.Keyframe == "" && res.Header.Get("Server") == unifiProtectServer {
+		c.Keyframe = KeyframeReSETUP
+	}
+
 	if val := res.Header.Get("Content-Base"); val != "" {
 		c.URL, err = urlParse(val)
 		if err != nil {

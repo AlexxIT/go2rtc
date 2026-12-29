@@ -23,6 +23,7 @@ Run selected scenarios or list available tests:
 go run ./tests -list
 go run ./tests -bin /tmp/go2rtc -run '^(HomeAssistant|Frigate)'
 go run ./tests -bin /tmp/go2rtc -run 'WebRTC' -failfast
+go run ./tests -bin /tmp/go2rtc -run '^(Output|ExecOutput)' -failfast
 go run ./tests -bin /tmp/go2rtc -parallel 2
 ```
 

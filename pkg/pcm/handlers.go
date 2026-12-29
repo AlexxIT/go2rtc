@@ -59,6 +59,11 @@ func LittleToBig(handler core.HandlerFunc) core.HandlerFunc {
 	}
 }
 
+// Is reports whether the codec is linear PCM or G.711.
+func Is(codec *core.Codec) bool {
+	return BytesPerSample(codec) != 0
+}
+
 func BytesPerSample(codec *core.Codec) int {
 	switch codec.Name {
 	case core.CodecPCML, core.CodecPCM:

@@ -121,6 +121,7 @@ func scenarios(root, binary string) []testCase {
 	cases = append(cases, webRTCConfigScenarios(root, binary)...)
 	cases = append(cases, webRTCMediaScenarios(root, binary)...)
 	cases = append(cases, webRTCLiveScenarios(root, binary)...)
+	cases = append(cases, outputScenarios(root, binary)...)
 	return append(append(cases, additionalScenarios(root, binary)...), execScenarios(root, binary)...)
 }
 

@@ -2,7 +2,9 @@ package mp4
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +26,8 @@ func Init() {
 
 	api.HandleFunc("api/frame.mp4", handlerKeyframe)
 	api.HandleFunc("api/stream.mp4", handlerMP4)
+
+	streams.HandleOutputFunc("mp4", outputMP4)
 }
 
 var log zerolog.Logger
@@ -160,4 +164,18 @@ func handlerMP4(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	_, _ = cons.WriteTo(w)
+}
+
+// outputMP4 writes fragmented MP4 to stdout without a seekable writer.
+func outputMP4(stream *streams.Stream, query url.Values, _ io.ReadCloser, w io.WriteCloser) error {
+	cons := mp4.NewConsumer(mp4.ParseQuery(query))
+	cons.FormatName = "mp4"
+	cons.Protocol = "pipe"
+	if err := stream.AddConsumer(cons); err != nil {
+		return err
+	}
+	defer stream.RemoveConsumer(cons)
+
+	_, err := cons.WriteTo(w)
+	return err
 }

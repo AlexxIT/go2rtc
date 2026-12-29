@@ -71,7 +71,7 @@ Hass Addon users should install **go2rtc master hardware** version.
 
 Docker users should install: `alexxit/go2rtc:master-hardware`.
 
-Read more [here](https://docs.frigate.video/configuration/hardware_acceleration) and [here](https://jellyfin.org/docs/general/administration/hardware-acceleration/#nvidia-hardware-acceleration-on-docker-linux).
+Read more [here](https://docs.frigate.video/configuration/hardware_acceleration_video) and [here](https://jellyfin.org/docs/general/administration/hardware-acceleration/#nvidia-hardware-acceleration-on-docker-linux).
 
 **PS.** Supported via [CUDA](https://trac.ffmpeg.org/wiki/HWAccelIntro#CUDANVENCNVDEC) engine.
 

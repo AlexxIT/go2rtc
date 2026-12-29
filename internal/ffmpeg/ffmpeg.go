@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -10,13 +11,9 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/device"
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/hardware"
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg/virtual"
-	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/ffmpeg"
-	"github.com/AlexxIT/go2rtc/pkg/format"
-	"github.com/AlexxIT/go2rtc/pkg/nut"
-	"github.com/AlexxIT/go2rtc/pkg/wav"
 	"github.com/rs/zerolog"
 )
 
@@ -41,14 +38,6 @@ func Init() {
 		cfg.Log.Level = "warning"
 	}
 	defaults["global"] += " -v " + cfg.Log.Level
-
-	format.Register(nut.Signature, func(rd core.PeekReader) (core.Producer, error) {
-		return nut.Open(rd)
-	})
-	// FFmpeg is not the best place to register WAV, but there is no better module for it yet.
-	format.Register(wav.FourCC, func(rd core.PeekReader) (core.Producer, error) {
-		return wav.Open(rd)
-	})
 
 	streams.HandleFunc("ffmpeg", newProducer)
 
@@ -163,6 +152,9 @@ func newProducer(source string) (core.Producer, error) {
 	}
 
 	args := parseArgs(source[7:])
+	if args == nil {
+		return nil, errors.New("ffmpeg: RTSP server is not available")
+	}
 
 	// Auto selection opens the actual FFmpeg producer once the output
 	// codec is known. Its rewritten URL selects the input transport.
@@ -270,7 +262,13 @@ func parseArgs(s string) *sourceArgs {
 			inputStream = stream
 			args.Input = inputTemplate("input", "pipe:0", query)
 		} else {
-			s = "rtsp://127.0.0.1:" + rtsp.Port + "/" + url.PathEscape(s)
+			// Resolve the local stream URL without depending on the RTSP server.
+			location, err := streams.Location("rtsp:" + s)
+			if err != nil || location == "" {
+				return nil
+			}
+			s = location
+
 			switch {
 			case args.Video > 0 && args.Audio == 0:
 				s += "?video"

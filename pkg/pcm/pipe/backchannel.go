@@ -22,7 +22,8 @@ type Backchannel struct {
 	// Header is optional for raw PCM and describes the negotiated output codec.
 	Header func(*core.Codec) []byte
 
-	sent atomic.Int64
+	sent   atomic.Int64
+	waiter core.Waiter
 }
 
 // NewBackchannel prepares a raw audio sink. No data is written until a track
@@ -41,12 +42,10 @@ func NewBackchannel(wr io.WriteCloser, audio string) (*Backchannel, error) {
 			FormatName: "pcm",
 			Protocol:   "pipe",
 			Medias: []*core.Media{{
-				Kind:      core.KindAudio,
-				Direction: core.DirectionSendonly,
-				Codecs:    []*core.Codec{codec},
-
-				// Only concrete formats supported by the PCM converter.
-				AllowTranscode: transcode.CanTranscode(codec, codec),
+				Kind:           core.KindAudio,
+				Direction:      core.DirectionSendonly,
+				Codecs:         []*core.Codec{codec},
+				AllowTranscode: true,
 			}},
 		},
 		Writer: wr,
@@ -68,23 +67,19 @@ func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 		if err != nil {
 			// Notify the transport owner of a failed write by closing the writer.
 			_ = p.Writer.Close()
+			p.waiter.Done(err)
 		}
 	}
 
-	// Copy-only consumers use the original track format because
-	// the negotiated codec may contain wildcard parameters.
+	// Keep the input format for copy-only and automatic passthrough.
 	dst := track.Codec
 
-	if media.AllowTranscode {
-		dst = codec
-
-		// Codec negotiation has already checked conversion support.
-		// Avoid converting identical formats.
-		if !transcode.SameFormat(dst, track.Codec) {
-			handler = transcode.Handler(dst, track.Codec, handler)
-			if handler == nil {
-				return fmt.Errorf("%s: unsupported audio transcoding", p.FormatName)
-			}
+	// Resolve the output format only when transcoding is required.
+	if media.AllowTranscode && !transcode.CanCopy(codec, dst) {
+		dst = transcode.OutputCodec(codec, track.Codec)
+		handler = transcode.Handler(dst, track.Codec, handler)
+		if handler == nil {
+			return fmt.Errorf("%s: unsupported audio transcoding", p.FormatName)
 		}
 	}
 
@@ -99,7 +94,9 @@ func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 		n, err := p.Writer.Write(b)
 		p.sent.Add(int64(n))
 		if err != nil {
-			return errors.Join(err, p.Writer.Close())
+			err = errors.Join(err, p.Writer.Close())
+			p.waiter.Done(err)
+			return err
 		}
 	}
 
@@ -110,12 +107,18 @@ func (p *Backchannel) AddTrack(media *core.Media, codec *core.Codec, track *core
 	return nil
 }
 
+// Wait blocks until a write fails or Stop is called.
+func (p *Backchannel) Wait() error {
+	return p.waiter.Wait()
+}
+
 func (p *Backchannel) Stop() error {
 	// Interrupt blocked writes before closing and joining the sender.
 	err := errors.Join(p.Writer.Close(), p.Connection.Stop())
 	for _, sender := range p.Senders {
 		sender.Wait()
 	}
+	p.waiter.Done(nil)
 	return err
 }
 

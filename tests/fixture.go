@@ -229,7 +229,7 @@ func runFixture(mode, dir string, args []string) error {
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
-	case "sink":
+	case "sink", "sink-drain":
 		n, e := strconv.Atoi(args[0])
 		if e != nil || n < 0 || n > 32<<20 {
 			return errors.New("invalid sink size")
@@ -238,7 +238,14 @@ func runFixture(mode, dir string, args []string) error {
 		if _, e = io.ReadFull(os.Stdin, b); e != nil {
 			return e
 		}
-		return writeMarker(filepath.Join(dir, "received.bin"), b)
+		if e = writeMarker(filepath.Join(dir, "received.bin"), b); e != nil {
+			return e
+		}
+		if mode == "sink-drain" {
+			_, e = io.Copy(io.Discard, os.Stdin)
+			return e
+		}
+		return nil
 	case "sink-stall", "sink-close":
 		if mode == "sink-close" {
 			_ = os.Stdin.Close()

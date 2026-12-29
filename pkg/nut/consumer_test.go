@@ -305,3 +305,51 @@ func TestConsumerInvalidCodec(t *testing.T) {
 		}
 	}
 }
+
+func TestConsumerWaitWriteError(t *testing.T) {
+	r, w := io.Pipe()
+	_ = r.Close()
+	defer w.Close()
+
+	c := NewConsumer(w, nil)
+	defer c.Stop()
+
+	media := c.Medias[1]
+	codec := &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
+	receiver := core.NewReceiver(media, codec)
+	if err := c.AddTrack(media, codec, receiver); err != nil {
+		t.Fatal(err)
+	}
+
+	c.Start()
+	receiver.WriteRTP(&rtp.Packet{Payload: []byte{1}})
+
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait blocked after write error")
+	}
+}
+
+func TestConsumerWaitStop(t *testing.T) {
+	c := NewConsumer(&consumerBuffer{}, nil)
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+
+	if err := c.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait blocked after Stop")
+	}
+}
