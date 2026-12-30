@@ -66,9 +66,9 @@ func TestAudioTranscode(t *testing.T) {
 		pt      byte
 		want    byte
 	}{
-		{&core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, bytes.Repeat([]byte{0xd5}, 1024), 8, 0xd5},
-		{&core.Codec{Name: core.CodecPCML, ClockRate: 16000, PayloadType: core.PayloadTypeRAW}, make([]byte, 4096), 8, 0xd5},
-		{&core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, bytes.Repeat([]byte{0xff}, 1024), 0, 0xff},
+		{&core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, bytes.Repeat([]byte{0xd5}, 160), 8, 0xd5},
+		{&core.Codec{Name: core.CodecPCML, ClockRate: 16000, PayloadType: core.PayloadTypeRAW}, make([]byte, 640), 8, 0xd5},
+		{&core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, bytes.Repeat([]byte{0xff}, 160), 0, 0xff},
 	} {
 		src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
 		input, dst := transcode.MatchMedia(src, media)
@@ -90,8 +90,8 @@ func TestAudioTranscode(t *testing.T) {
 		track.Input(&rtp.Packet{Payload: tt.payload})
 		select {
 		case packet := <-wr.packets:
-			if packet.PayloadType != tt.pt || packet.Timestamp != uint32(i)*1024 || packet.SequenceNumber != uint16(i+1) ||
-				!bytes.Equal(packet.Payload, bytes.Repeat([]byte{tt.want}, 1024)) {
+			if packet.PayloadType != tt.pt || packet.Timestamp != uint32(i)*160 || packet.SequenceNumber != uint16(i+1) ||
+				!bytes.Equal(packet.Payload, bytes.Repeat([]byte{tt.want}, 160)) {
 				t.Fatalf("step %d: unexpected RTP: PT=%d TS=%d seq=%d len=%d", i, packet.PayloadType, packet.Timestamp, packet.SequenceNumber, len(packet.Payload))
 			}
 		case <-time.After(5 * time.Second):
@@ -176,11 +176,11 @@ func TestAudioTranscodePassiveConsumer(t *testing.T) {
 		want    byte
 	}{
 		// Negative zero must be copied verbatim, not decoded and encoded again.
-		{&core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, bytes.Repeat([]byte{0x7f}, 1024), 0x7f},
-		// 2048 little-endian samples of value 1024 become 1024 mu-law samples.
-		{&core.Codec{Name: core.CodecPCML, ClockRate: 16000, PayloadType: core.PayloadTypeRAW}, bytes.Repeat([]byte{0, 4}, 2048), 0xcd},
+		{&core.Codec{Name: core.CodecPCMU, ClockRate: 8000}, bytes.Repeat([]byte{0x7f}, 160), 0x7f},
+		// 320 little-endian samples of value 1024 become 160 mu-law samples.
+		{&core.Codec{Name: core.CodecPCML, ClockRate: 16000, PayloadType: core.PayloadTypeRAW}, bytes.Repeat([]byte{0, 4}, 320), 0xcd},
 		// PCMA is not offered, so A-law input must also be converted to mu-law.
-		{&core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, bytes.Repeat([]byte{0xd5}, 1024), 0xfe},
+		{&core.Codec{Name: core.CodecPCMA, ClockRate: 8000}, bytes.Repeat([]byte{0xd5}, 160), 0xfe},
 	} {
 		src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}
 		input, dst := transcode.MatchMedia(src, media)
@@ -221,8 +221,8 @@ func TestAudioTranscodePassiveConsumer(t *testing.T) {
 		track.WriteRTP(&core.Packet{Payload: tt.payload})
 		select {
 		case packet := <-packets:
-			if packet.PayloadType != 0 || packet.Timestamp != uint32(i)*1024 || packet.SequenceNumber != uint16(i+1) ||
-				!bytes.Equal(packet.Payload, bytes.Repeat([]byte{tt.want}, 1024)) {
+			if packet.PayloadType != 0 || packet.Timestamp != uint32(i)*160 || packet.SequenceNumber != uint16(i+1) ||
+				!bytes.Equal(packet.Payload, bytes.Repeat([]byte{tt.want}, 160)) {
 				t.Fatalf("step %d: unexpected RTP: PT=%d TS=%d seq=%d len=%d", i, packet.PayloadType, packet.Timestamp, packet.SequenceNumber, len(packet.Payload))
 			}
 		case <-time.After(5 * time.Second):
@@ -282,7 +282,7 @@ func TestG722AudioTranscode(t *testing.T) {
 	}{
 		{linear, wide, make([]byte, 640), want},
 		{wide, wide, bytes.Repeat([]byte{0x55}, 160), bytes.Repeat([]byte{0x55}, 160)},
-		{narrow, narrow, bytes.Repeat([]byte{0xff}, 1024), bytes.Repeat([]byte{0xff}, 1024)},
+		{narrow, narrow, bytes.Repeat([]byte{0xff}, 160), bytes.Repeat([]byte{0xff}, 160)},
 		{linear, wide, make([]byte, 640), want},
 	} {
 		src := &core.Media{Kind: core.KindAudio, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{tt.src}}

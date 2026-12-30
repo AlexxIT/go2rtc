@@ -135,7 +135,7 @@ func (c *Conn) backchannelWriter(dst, src *core.Codec, channel byte) core.Handle
 	// Apply the existing A-law workaround to the output, not the input.
 	if wire.Name == core.CodecPCMA {
 		// Fix Reolink Doorbell https://github.com/AlexxIT/go2rtc/issues/331
-		handler = pcm.RepackG711(true, handler)
+		handler = pcm.RepackG711(true, 1024, handler)
 	}
 
 	// Wrap the writer last so samples are converted before repacketization.
