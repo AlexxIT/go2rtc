@@ -76,20 +76,38 @@ func Init() {
 		Handler = middlewareLog(Handler) // 1st
 	}
 
+	pendingListeners = nil
+
 	if cfg.Mod.Listen != "" {
 		_, port, _ := net.SplitHostPort(cfg.Mod.Listen)
 		Port, _ = strconv.Atoi(port)
-		go listen("tcp", cfg.Mod.Listen)
+		addr := cfg.Mod.Listen
+		pendingListeners = append(pendingListeners, func() { listen("tcp", addr) })
 	}
 
 	if cfg.Mod.UnixListen != "" {
-		_ = syscall.Unlink(cfg.Mod.UnixListen)
-		go listen("unix", cfg.Mod.UnixListen)
+		addr := cfg.Mod.UnixListen
+		pendingListeners = append(pendingListeners, func() {
+			_ = syscall.Unlink(addr)
+			listen("unix", addr)
+		})
 	}
 
 	// Initialize the HTTPS server
 	if cfg.Mod.TLSListen != "" && cfg.Mod.TLSCert != "" && cfg.Mod.TLSKey != "" {
-		go tlsListen("tcp", cfg.Mod.TLSListen, cfg.Mod.TLSCert, cfg.Mod.TLSKey)
+		addr, cert, key := cfg.Mod.TLSListen, cfg.Mod.TLSCert, cfg.Mod.TLSKey
+		pendingListeners = append(pendingListeners, func() { tlsListen("tcp", addr, cert, key) })
+	}
+}
+
+var pendingListeners []func()
+
+// Start launches configured HTTP listeners after all modules have registered routes.
+func Start() {
+	listeners := pendingListeners
+	pendingListeners = nil
+	for _, fn := range listeners {
+		go fn()
 	}
 }
 

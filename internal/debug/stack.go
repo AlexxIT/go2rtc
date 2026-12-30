@@ -18,7 +18,7 @@ var stackSkip = [][]byte{
 	[]byte("github.com/AlexxIT/go2rtc/internal/api.stackHandler"),
 
 	// api/api.go
-	[]byte("created by github.com/AlexxIT/go2rtc/internal/api.Init"),
+	[]byte("created by github.com/AlexxIT/go2rtc/internal/api.Start"),
 	[]byte("created by net/http.(*connReader).startBackgroundRead"),
 	[]byte("created by net/http.(*Server).Serve"), // TODO: why two?
 
