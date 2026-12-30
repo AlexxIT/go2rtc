@@ -115,9 +115,15 @@ child may block on a full pipe. For bidirectional streaming, read and write
 concurrently when necessary to avoid pipe deadlocks.
 
 `Close` does not wait for the signal grace period; use `Wait` to join the
-process. Closing a blocked pipe can itself block on platforms without native
-pipe deadlines. Without forced termination, `Wait` can block indefinitely if
-the child does not exit.
+process. On an intentional `Close` with a soft `KillSignal` (`!= nil` and
+`!= os.Kill`) and native pipe deadlines, stdout is unblocked immediately with
+`os.ErrClosed` and drained in the background until EOF or process exit so the
+child can finish graceful shutdown without hitting `SIGPIPE` or blocking on a
+full pipe buffer. With `KillSignal == nil`, `os.Kill`, an I/O deadline timeout,
+or pipes without native deadlines, both media pipes are closed immediately.
+Closing a blocked pipe can itself block on platforms without native pipe
+deadlines. Without forced termination, `Wait` can block indefinitely if the
+child does not exit.
 
 `Wait` reports the exit error, the first abort cause (such as an I/O deadline),
 or nil on success or intentional close. Errors from process waiting or resource

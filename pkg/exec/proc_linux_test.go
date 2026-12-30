@@ -150,3 +150,129 @@ func TestLinuxExitWithoutGroupCleanup(t *testing.T) {
 		t.Fatalf("descendant %d was stopped: %s (%v)", pid, stat, err)
 	}
 }
+
+func TestLinuxSoftStopDrainsStdout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("blocked-read", func(t *testing.T) {
+		t.Parallel()
+
+		p := startHelper(t, "soft-wait", Options{
+			Stdout: true, KillSignal: syscall.SIGINT, KillTimeout: 5 * time.Second,
+		})
+		_ = p.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := bufio.NewReader(p).ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+		_ = p.SetReadDeadline(time.Time{})
+
+		readErr := make(chan error, 1)
+		go func() {
+			_, err := p.Read(make([]byte, 16))
+			readErr <- err
+		}()
+		time.Sleep(30 * time.Millisecond)
+
+		started := time.Now()
+		_ = p.Close()
+		if elapsed := time.Since(started); elapsed >= 50*time.Millisecond {
+			t.Fatalf("Close blocked for %v", elapsed)
+		}
+
+		select {
+		case err := <-readErr:
+			if !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("Read error = %v, want os.ErrClosed", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Read stayed blocked after Close")
+		}
+
+		if err := wait(t, p); err != nil {
+			t.Fatalf("Wait: %v (stderr=%q)", err, p.Stderr())
+		}
+		if !strings.Contains(p.Stderr(), "cleaned") {
+			t.Fatalf("child did not finish cleanup: stderr=%q", p.Stderr())
+		}
+		if _, err := p.stdout.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("stdout still open after Wait: %v", err)
+		}
+	})
+
+	t.Run("continuous-writer", func(t *testing.T) {
+		t.Parallel()
+
+		p := startHelper(t, "soft-stream", Options{
+			Stdout: true, KillSignal: syscall.SIGINT, KillTimeout: 5 * time.Second,
+		})
+		buf := make([]byte, 64)
+		if _, err := p.Read(buf); err != nil {
+			t.Fatal(err)
+		}
+
+		_ = p.Close()
+		if err := wait(t, p); err != nil {
+			t.Fatalf("Wait: %v (stderr=%q)", err, p.Stderr())
+		}
+		if !strings.Contains(p.Stderr(), "cleaned") {
+			t.Fatalf("child did not finish cleanup: stderr=%q", p.Stderr())
+		}
+		if _, err := p.stdout.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("stdout still open after Wait: %v", err)
+		}
+	})
+
+	t.Run("descendant-holds-stdout", func(t *testing.T) {
+		t.Parallel()
+
+		p, err := Start([]string{"sh", "-c", "trap 'exit 0' TERM; sleep 60 & echo ready; wait"}, Options{
+			Stdout: true, KillSignal: syscall.SIGTERM, KillTimeout: 5 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+
+		_ = p.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := bufio.NewReader(p).ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+
+		_ = p.Close()
+		if err := wait(t, p); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.stdout.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("stdout still open after Wait: %v", err)
+		}
+	})
+
+	t.Run("immediate-close-when-not-soft", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name     string
+			sig      os.Signal
+			fallback bool
+		}{
+			{"nil-signal", nil, false},
+			{"sigkill", os.Kill, false},
+			{"fallback-timer", syscall.SIGTERM, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				p := startHelper(t, "hold", Options{
+					Stdout: true, KillSignal: tc.sig, KillTimeout: 2 * time.Second,
+				})
+				if tc.fallback {
+					p.readTimer = &pipeTimer{p: p}
+				}
+				_ = p.Close()
+				if _, err := p.stdout.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+					t.Fatalf("stdout not closed immediately on Close: %v", err)
+				}
+			})
+		}
+	})
+}

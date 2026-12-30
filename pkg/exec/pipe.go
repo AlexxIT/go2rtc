@@ -13,15 +13,30 @@ func (p *Process) Read(b []byte) (int, error) {
 		return 0, os.ErrInvalid
 	}
 	if len(b) == 0 {
+		if p.isReadClosed() {
+			return 0, os.ErrClosed
+		}
 		return p.stdout.Read(b)
 	}
 
-	if err := p.readTimer.begin(); err != nil {
-		return 0, p.ioError(err)
+	if p.readTimer != nil {
+		if err := p.readTimer.begin(); err != nil {
+			return 0, p.ioError(err)
+		}
+
+		n, err := p.stdout.Read(b)
+		return n, p.ioError(p.readTimer.end(err))
+	}
+
+	if !p.beginRead() {
+		return 0, os.ErrClosed
 	}
 
 	n, err := p.stdout.Read(b)
-	return n, p.ioError(p.readTimer.end(err))
+	if p.endRead() {
+		return 0, os.ErrClosed
+	}
+	return n, p.ioError(err)
 }
 
 // Write writes to the child stdin. Stdin must be enabled in Options.
@@ -62,6 +77,11 @@ func (p *Process) SetReadDeadline(t time.Time) error {
 	}
 	if p.readTimer != nil {
 		return p.readTimer.set(t)
+	}
+	p.drainMu.Lock()
+	defer p.drainMu.Unlock()
+	if p.readClosed {
+		return os.ErrClosed
 	}
 	return p.stdout.SetReadDeadline(t)
 }
