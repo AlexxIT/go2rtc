@@ -11,6 +11,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/flv"
+	"github.com/AlexxIT/go2rtc/pkg/format"
 	"github.com/AlexxIT/go2rtc/pkg/rtmp"
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/rs/zerolog"
@@ -26,6 +27,10 @@ func Init() {
 	app.LoadConfig(&conf)
 
 	log = app.GetLogger("rtmp")
+
+	format.Register(flv.Signature, func(rd core.PeekReader) (core.Producer, error) {
+		return flv.Open(rd)
+	})
 
 	streams.HandleFunc("rtmp", streamsHandle)
 	streams.HandleFunc("rtmps", streamsHandle)

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
@@ -289,7 +290,7 @@ func (h *FrameHandler) Handle(data []byte) {
 		if hdr.HasFrameInfo {
 			fiStr = " +FI"
 		}
-		fmt.Printf("[RX] ch=0x%02x type=0x%02x #%d pkt=%d/%d data=%dB%s\n",
+		fmt.Fprintf(os.Stderr, "[RX] ch=0x%02x type=0x%02x #%d pkt=%d/%d data=%dB%s\n",
 			hdr.Channel, hdr.FrameType,
 			hdr.FrameNo, hdr.PktIdx, hdr.PktTotal, len(payload), fiStr)
 	}
@@ -376,7 +377,7 @@ func (h *FrameHandler) handleVideo(channel byte, hdr *PacketHeader, payload []by
 	if hdr.FrameNo != cs.frameNo {
 		// Check if previous frame was incomplete
 		if cs.hasStarted && cs.waitSeq < cs.pktTotal {
-			fmt.Printf("[DROP] ch=0x%02x #%d INCOMPLETE: got %d/%d pkts\n",
+			fmt.Fprintf(os.Stderr, "[DROP] ch=0x%02x #%d INCOMPLETE: got %d/%d pkts\n",
 				channel, cs.frameNo, cs.waitSeq, cs.pktTotal)
 		}
 		cs.reset()
@@ -386,7 +387,7 @@ func (h *FrameHandler) handleVideo(channel byte, hdr *PacketHeader, payload []by
 
 	// If packet index doesn't match expected, reset (data loss)
 	if hdr.PktIdx != cs.waitSeq {
-		fmt.Printf("[OOO] ch=0x%02x #%d frameType=0x%02x pktTotal=%d expected pkt %d, got %d - reset\n",
+		fmt.Fprintf(os.Stderr, "[OOO] ch=0x%02x #%d frameType=0x%02x pktTotal=%d expected pkt %d, got %d - reset\n",
 			channel, hdr.FrameNo, hdr.FrameType, hdr.PktTotal, cs.waitSeq, hdr.PktIdx)
 		cs.reset()
 		return
@@ -414,7 +415,7 @@ func (h *FrameHandler) handleVideo(channel byte, hdr *PacketHeader, payload []by
 	defer cs.reset()
 
 	if fi.PayloadSize > 0 && uint32(len(cs.waitData)) != fi.PayloadSize {
-		fmt.Printf("[SIZE] ch=0x%02x #%d mismatch: expected %d, got %d\n",
+		fmt.Fprintf(os.Stderr, "[SIZE] ch=0x%02x #%d mismatch: expected %d, got %d\n",
 			channel, cs.frameNo, fi.PayloadSize, len(cs.waitData))
 		return
 	}
@@ -440,16 +441,16 @@ func (h *FrameHandler) handleVideo(channel byte, hdr *PacketHeader, payload []by
 		if fi.IsKeyframe() {
 			frameType = "KEY"
 		}
-		fmt.Printf("[OK] ch=0x%02x #%d codec=0x%02x %s size=%d\n",
+		fmt.Fprintf(os.Stderr, "[OK] ch=0x%02x #%d codec=0x%02x %s size=%d\n",
 			channel, fi.FrameNo, fi.CodecID, frameType, len(pkt.Payload))
-		fmt.Printf("  [0-1]codec=0x%02x [2]flags=0x%x [3]=%d [4]=%d\n",
+		fmt.Fprintf(os.Stderr, "  [0-1]codec=0x%02x [2]flags=0x%x [3]=%d [4]=%d\n",
 			fi.CodecID, fi.Flags, fi.CamIndex, fi.OnlineNum)
-		fmt.Printf("  [5]=%d [6]=%d [7]=%d [8-11]ts=%d\n",
+		fmt.Fprintf(os.Stderr, "  [5]=%d [6]=%d [7]=%d [8-11]ts=%d\n",
 			fi.FPS, fi.ResTier, fi.Bitrate, fi.Timestamp)
-		fmt.Printf("  [12-15]=0x%x [16-19]payload=%d [20-23]frameNo=%d\n",
+		fmt.Fprintf(os.Stderr, "  [12-15]=0x%x [16-19]payload=%d [20-23]frameNo=%d\n",
 			fi.SessionID, fi.PayloadSize, fi.FrameNo)
-		fmt.Printf("  rtp_ts=%d accum_us=%d\n", rtpTS, accumUS)
-		fmt.Printf("  hex: %s\n", dumpHex(fi))
+		fmt.Fprintf(os.Stderr, "  rtp_ts=%d accum_us=%d\n", rtpTS, accumUS)
+		fmt.Fprintf(os.Stderr, "  hex: %s\n", dumpHex(fi))
 	}
 
 	h.queue(pkt)
@@ -492,13 +493,13 @@ func (h *FrameHandler) handleAudio(payload []byte, fi *FrameInfo) {
 		if fi.Flags&0x02 != 0 {
 			bits = 16
 		}
-		fmt.Printf("[OK] Audio #%d codec=0x%02x size=%d\n",
+		fmt.Fprintf(os.Stderr, "[OK] Audio #%d codec=0x%02x size=%d\n",
 			fi.FrameNo, fi.CodecID, len(payload))
-		fmt.Printf("  [0-1]codec=0x%02x [2]flags=0x%x(%dHz/%dbit/%dch)\n",
+		fmt.Fprintf(os.Stderr, "  [0-1]codec=0x%02x [2]flags=0x%x(%dHz/%dbit/%dch)\n",
 			fi.CodecID, fi.Flags, sampleRate, bits, channels)
-		fmt.Printf("  [8-11]ts=%d [12-15]=0x%x rtp_ts=%d\n",
+		fmt.Fprintf(os.Stderr, "  [8-11]ts=%d [12-15]=0x%x rtp_ts=%d\n",
 			fi.Timestamp, fi.SessionID, rtpTS)
-		fmt.Printf("  hex: %s\n", dumpHex(fi))
+		fmt.Fprintf(os.Stderr, "  hex: %s\n", dumpHex(fi))
 	}
 
 	h.queue(pkt)

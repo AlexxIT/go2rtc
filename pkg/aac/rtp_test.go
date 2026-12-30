@@ -3,6 +3,7 @@ package aac
 import (
 	"bytes"
 	"encoding/hex"
+	"slices"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -28,7 +29,7 @@ func TestRTPBuggyAAC(t *testing.T) {
 	}
 
 	var packets int
-	RTPDepay(func(packet *core.Packet) {
+	RTPDepay(nil, func(packet *core.Packet) {
 		packets++
 		if want := payload[ADTSHeaderSize:]; !bytes.Equal(packet.Payload, want) {
 			t.Errorf("payload = %x, want %x", packet.Payload, want)
@@ -59,7 +60,7 @@ func TestMalformedRTP(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			called := false
 			packet := &rtp.Packet{Payload: tt.payload}
-			RTPDepay(func(*core.Packet) { called = true })(packet)
+			RTPDepay(codec, func(*core.Packet) { called = true })(packet)
 			if called {
 				t.Fatalf("called = true, want false")
 			}
@@ -72,6 +73,84 @@ func TestMalformedRTP(t *testing.T) {
 			RTPTimeSize(tt.payload)
 			if got := RTPToCodec(tt.payload); got != nil {
 				t.Fatalf("RTPToCodec(tt.payload) = %v, want nil", got)
+			}
+		})
+	}
+}
+
+func TestRTPDepayTimestamp(t *testing.T) {
+	var timestamps []uint32
+	depay := RTPDepay(nil, func(packet *core.Packet) {
+		timestamps = append(timestamps, packet.Timestamp)
+	})
+
+	// Two one-byte AUs, crossing the 32-bit timestamp boundary.
+	depay(&rtp.Packet{
+		Header:  rtp.Header{Timestamp: 0xfffffc00},
+		Payload: []byte{0, 32, 0, 8, 0, 8, 1, 2},
+	})
+
+	// One AU was lost: preserve the gap in the source clock.
+	depay(&rtp.Packet{
+		Header:  rtp.Header{Timestamp: 2048},
+		Payload: []byte{0, 16, 0, 8, 3},
+	})
+
+	// Cameras sending ADTS directly must also retain the input timestamp.
+	depay(&rtp.Packet{
+		Header:  rtp.Header{Timestamp: 3072},
+		Payload: []byte{0xff, 0xf1, 0x60, 0x40, 0x01, 0x1f, 0xfc, 4},
+	})
+
+	want := []uint32{0xfffffc00, 0, 2048, 3072}
+	if !slices.Equal(timestamps, want) {
+		t.Fatalf("timestamps = %v, want %v", timestamps, want)
+	}
+}
+
+func TestRTPFrameLength(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		conf string
+		want uint32
+	}{
+		{"default", "", 1024},
+		{"invalid", "zz", 1024},
+		{"truncated", "f8ec", 1024},
+		{"LC", "1408", 1024},
+		{"LC short", "140c", 960},
+		{"LD", hex.EncodeToString(EncodeConfig(TypeAACLD, 24000, 1, false)), 512},
+		{"LD short", hex.EncodeToString(EncodeConfig(TypeAACLD, 24000, 1, true)), 480},
+		{"ELD", "f8ec2000", 512},
+		{"ELD short", "f8ec3000", 480},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			codec := &core.Codec{FmtpLine: FMTP + tt.conf}
+			var timestamps []uint32
+			depay := RTPDepay(codec, func(packet *core.Packet) {
+				timestamps = append(timestamps, packet.Timestamp)
+			})
+			depay(&rtp.Packet{
+				Header:  rtp.Header{Timestamp: 100},
+				Payload: []byte{0, 32, 0, 8, 0, 8, 1, 2},
+			})
+			depay(&rtp.Packet{
+				Header:  rtp.Header{Timestamp: 100 + 3*tt.want},
+				Payload: []byte{0, 16, 0, 8, 3},
+			})
+			if want := []uint32{100, 100 + tt.want, 100 + 3*tt.want}; !slices.Equal(timestamps, want) {
+				t.Fatalf("depay timestamps = %v, want %v", timestamps, want)
+			}
+
+			timestamps = nil
+			pay := RTPPay(codec, func(packet *core.Packet) {
+				timestamps = append(timestamps, packet.Timestamp)
+			})
+			for range 3 {
+				pay(&rtp.Packet{Payload: []byte{1}})
+			}
+			if want := []uint32{0, tt.want, 2 * tt.want}; !slices.Equal(timestamps, want) {
+				t.Fatalf("pay timestamps = %v, want %v", timestamps, want)
 			}
 		})
 	}

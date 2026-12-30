@@ -7,17 +7,19 @@ import (
 )
 
 func AppendDOT(dot []byte, stream *Stream) []byte {
-	for _, prod := range stream.producers {
-		if prod.conn == nil {
+	producers, consumers := stream.snapshot()
+	for _, prod := range producers {
+		conn := prod.connection()
+		if conn == nil {
 			continue
 		}
-		c, err := marshalConn(prod.conn)
+		c, err := marshalConn(conn)
 		if err != nil {
 			continue
 		}
 		dot = c.appendDOT(dot, "producer")
 	}
-	for _, cons := range stream.consumers {
+	for _, cons := range consumers {
 		c, err := marshalConn(cons)
 		if err != nil {
 			continue
@@ -65,7 +67,11 @@ type node struct {
 	//Drops   uint32         `json:"drops"`
 }
 
-var codecKeys = []string{"codec_name", "sample_rate", "channels", "profile", "level"}
+var codecKeys = []string{
+	"codec_name", "profile", "level",
+	"width", "height", "pix_fmt",
+	"sample_rate", "channels",
+}
 
 func (n *node) name() string {
 	if name, ok := n.Codec["codec_name"].(string); ok {

@@ -111,7 +111,7 @@ func TestAACRTP(t *testing.T) {
 	r := core.NewReceiver(nil, codec)
 	var got *core.Packet
 	var count int
-	r.Input = aac.RTPPay(func(pkt *core.Packet) {
+	r.Input = aac.RTPPay(codec, func(pkt *core.Packet) {
 		count++
 		got = pkt
 	})
@@ -171,7 +171,7 @@ func TestAACADTS(t *testing.T) {
 }
 
 // TestProducerBufferedReader follows the same reader path as exec after
-// magic has inspected the NUT signature.
+// format.Open has inspected the NUT signature.
 func TestProducerBufferedReader(t *testing.T) {
 	b, err := os.ReadFile("testdata/multi.nut")
 	if err != nil {

@@ -25,7 +25,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/hap/hds"
 	"github.com/AlexxIT/go2rtc/pkg/hap/tlv8"
 	"github.com/AlexxIT/go2rtc/pkg/homekit"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
+	"github.com/AlexxIT/go2rtc/pkg/keyframe"
 	"github.com/AlexxIT/go2rtc/pkg/mdns"
 )
 
@@ -328,7 +328,7 @@ func (s *server) GetImage(conn net.Conn, width, height int) []byte {
 	log.Trace().Str("stream", s.stream).Msgf("[homekit] get image width=%d height=%d", width, height)
 
 	stream := streams.Get(s.stream)
-	cons := magic.NewKeyframe()
+	cons := keyframe.New()
 
 	if err := stream.AddConsumer(cons); err != nil {
 		return nil

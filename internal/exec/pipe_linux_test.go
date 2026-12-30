@@ -2,6 +2,7 @@ package exec
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,8 +16,8 @@ func TestPipeProbeReapsProcess(t *testing.T) {
 
 	// Keep the process alive after producing an unsupported header.
 	// The probe must stop and reap it before returning an error.
-	args := []string{"sh", "-c", `echo $$ > "$1"; head -c 4096 /dev/zero; exec sleep 60`, "sh", pidFile}
-	prod, err := handlePipe("exec:test", args, nil)
+	command := fmt.Sprintf(`sh -c 'echo $$ > "$1"; head -c 4096 /dev/zero; exec sleep 60' sh "%s"`, pidFile)
+	prod, err := Open("exec:test", command, nil, nil)
 	if prod != nil {
 		t.Fatalf("producer = %v, want nil", prod)
 	}

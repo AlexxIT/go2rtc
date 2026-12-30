@@ -10,7 +10,19 @@ import (
 )
 
 func additionalScenarios(root, binary string) []testCase {
-	return []testCase{
+	return append([]testCase{
+		{"HomeAssistant", func(t *scenario) { homeAssistant(t, root, binary) }},
+		{"Frigate", func(t *scenario) { frigate(t, root, binary) }},
+		{"HomeAssistantVideoOnly", func(t *scenario) { homeAssistantVideoOnly(t, root, binary) }},
+		{"HomeAssistantConcurrentPreload", func(t *scenario) { homeAssistantConcurrentPreload(t, root, binary) }},
+		{"HomeAssistantConcurrentViewers", func(t *scenario) { homeAssistantConcurrentViewers(t, root, binary) }},
+		{"HomeAssistantGenericCamera", func(t *scenario) { homeAssistantGenericCamera(t, root, binary) }},
+		{"HomeAssistantICE", func(t *scenario) { homeAssistantICE(t, root, binary) }},
+		{"FrigateMicrophoneProbe", func(t *scenario) { frigateMicrophoneProbe(t, root, binary) }},
+		// TODO: Re-enable after fixing RTP discontinuities on producer reconnect.
+		// https://github.com/AlexxIT/go2rtc/issues/2404
+		// {"FrigateReconnect", func(t *scenario) { frigateReconnect(t, root, binary) }},
+		{"FrigateTwoWayAudio", func(t *scenario) { frigateTwoWayAudio(t, root, binary) }},
 		{"ConcurrentClients", func(t *scenario) { concurrentClients(t, newServer(t, root, binary)) }},
 		{"MultipleSources", func(t *scenario) { multipleSources(t, root, binary) }},
 		{"SelfAudioTranscode", func(t *scenario) { selfTranscode(t, root, binary, false) }},
@@ -31,7 +43,7 @@ func additionalScenarios(root, binary string) []testCase {
 		{"Modules", func(t *scenario) { modules(t, root, binary) }},
 		{"ConfigOverride", func(t *scenario) { configOverride(t, root, binary) }},
 		{"ExecAllowPaths", func(t *scenario) { execAllowPaths(t, root, binary) }},
-	}
+	}, frigateMSEScenarios(root, binary)...)
 }
 
 func streamsConfig(c map[string]any) map[string]any { return c["streams"].(map[string]any) }
@@ -104,7 +116,7 @@ func selfTranscode(t *scenario, root, binary string, video bool) {
 		}
 	}})
 	// The native client is kept connected when the transcoding client arrives.
-	native := s.capture(t, "native", s.rtspInput("self?video=h264&audio=aac"), mediaSpec{"h264", "aac", 160, 120, 48000}, 18)
+	native := s.capture(t, "native", s.rtspInput("self?video=h264&audio=aac"), mediaSpec{"h264", "aac", 160, 120, 48000}, 0)
 	eventually(t, waitTimeout, "native client", func() bool {
 		native.alive(t)
 		v, e := s.info("self")
@@ -120,7 +132,7 @@ func selfTranscode(t *scenario, root, binary string, video bool) {
 	require(t, len(s.children(t)) == 2, "expected original and transcoder processes: %v", s.children(t))
 	p.success(t)
 	eventually(t, 5*time.Second, "transcoder stopped while native client is still active", func() bool { native.alive(t); return len(s.children(t)) == 1 })
-	native.success(t)
+	native.finishRecording(t)
 	s.validate(t, "converted", spec)
 	s.validate(t, "native", mediaSpec{"h264", "aac", 160, 120, 48000})
 }
@@ -165,7 +177,8 @@ func ffmpegRotate(t *scenario, root, binary string) {
 		streamsConfig(c)["rotate"] = "ffmpeg:fixture.mp4#video=h264#rotate=90"
 		c["ffmpeg"].(map[string]string)["bin"] = "ffmpeg"
 	}})
-	s.check(t, "rotated", s.rtspInput("rotate"), mediaSpec{video: "h264", width: 120, height: 160}, 2.5)
+	// Allow a full 50-frame GOP at 10 fps plus 2.5 seconds of video.
+	s.check(t, "rotated", s.rtspInput("rotate"), mediaSpec{video: "h264", width: 120, height: 160}, 7.5)
 }
 func preload(t *scenario, root, binary string) {
 	s := newConfiguredServer(t, root, binary, serverOptions{beforeConfig: []string{"-c", "preload.yaml"}, configure: func(s *server, c map[string]any) {

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"runtime/debug"
+	"time"
 )
 
 type testCase struct {
@@ -51,4 +52,45 @@ func runCase(tc testCase) []error {
 		s.execute(fn)
 	}
 	return s.errors
+}
+
+// Run independent scenarios concurrently, including their cleanup. Only the
+// scheduler prints results, so a failed scenario's diagnostics stay together.
+// Failfast stops scheduling new cases but always waits for active cleanups.
+func runCases(cases []testCase, parallel int, failfast bool) (passed, failed int) {
+	type result struct {
+		name     string
+		duration time.Duration
+		errs     []error
+	}
+	results := make(chan result)
+	next, running := 0, 0
+	for {
+		for running < parallel && next < len(cases) && !(failfast && failed > 0) {
+			tc := cases[next]
+			next++
+			running++
+			fmt.Println("RUN ", tc.name)
+			go func(tc testCase) {
+				start := time.Now()
+				errs := runCase(tc)
+				results <- result{tc.name, time.Since(start).Round(time.Millisecond), errs}
+			}(tc)
+		}
+		if running == 0 {
+			return
+		}
+		r := <-results
+		running--
+		if len(r.errs) == 0 {
+			passed++
+			fmt.Printf("PASS %s (%s)\n", r.name, r.duration)
+		} else {
+			failed++
+			fmt.Printf("FAIL %s (%s)\n", r.name, r.duration)
+			for _, err := range r.errs {
+				fmt.Println(err)
+			}
+		}
+	}
 }

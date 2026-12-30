@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 )
 
 func TestHTTPErrorClosesBody(t *testing.T) {
@@ -39,7 +41,11 @@ func TestHTTPErrorClosesBody(t *testing.T) {
 }
 
 // Format detection must inspect the decoded body, not the HTTP chunk framing.
-func TestHTTPMagicChunked(t *testing.T) {
+func TestHTTPFormatChunked(t *testing.T) {
+	format.Register("\xff\xd8", func(rd core.PeekReader) (core.Producer, error) {
+		return mjpeg.Open(rd)
+	})
+
 	frame := []byte{0xFF, 0xD8, 0xFF, 0xDB, 0, 1, 0xFF, 0xD9}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")

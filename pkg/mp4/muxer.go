@@ -4,10 +4,10 @@ import (
 	"encoding/hex"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/flac"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
 	"github.com/AlexxIT/go2rtc/pkg/iso"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 )
 
@@ -45,11 +45,12 @@ func (m *Muxer) GetInit() ([]byte, error) {
 
 			var width, height uint16
 			if s := h264.DecodeSPS(sps); s != nil {
-				width = s.Width()
-				height = s.Height()
-			} else {
-				width = 1920
-				height = 1080
+				width, height = s.Size()
+			}
+
+			// Fall back when the SPS is missing or its dimensions are invalid.
+			if width == 0 || height == 0 {
+				width, height = 1920, 1080
 			}
 
 			mv.WriteVideoTrack(
@@ -71,11 +72,12 @@ func (m *Muxer) GetInit() ([]byte, error) {
 
 			var width, height uint16
 			if s := h265.DecodeSPS(sps); s != nil {
-				width = s.Width()
-				height = s.Height()
-			} else {
-				width = 1920
-				height = 1080
+				width, height = s.Size()
+			}
+
+			// Fall back when the SPS is missing or its dimensions are invalid.
+			if width == 0 || height == 0 {
+				width, height = 1920, 1080
 			}
 
 			mv.WriteVideoTrack(
@@ -147,7 +149,7 @@ func (m *Muxer) GetPayload(trackID byte, packet *rtp.Packet) []byte {
 		duration = 1024         // important for Apple Finder and QuickTime
 		flags = iso.SampleAudio // not important?
 	case core.CodecFLAC:
-		duration = pcm.FLACFrameSamples(packet.Payload)
+		duration = flac.FrameSamples(packet.Payload)
 		flags = iso.SampleAudio
 	default:
 		flags = iso.SampleAudio // important for FLAC on Android Telegram

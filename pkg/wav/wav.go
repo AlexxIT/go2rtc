@@ -9,7 +9,7 @@ import (
 )
 
 func Header(codec *core.Codec) []byte {
-	if codec == nil || codec.ClockRate == 0 || codec.Channels > 1 {
+	if codec == nil || codec.ClockRate == 0 {
 		return nil
 	}
 
@@ -31,7 +31,10 @@ func Header(codec *core.Codec) []byte {
 		return nil
 	}
 
-	if codec.ClockRate > math.MaxUint32/uint32(size) {
+	channels := uint16(max(codec.Channels, 1))
+	align := uint16(size) * channels
+
+	if codec.ClockRate > math.MaxUint32/uint32(align) {
 		return nil
 	}
 
@@ -40,10 +43,10 @@ func Header(codec *core.Codec) []byte {
 
 	b = append(b, 0x10+extra, 0, 0, 0)
 	b = append(b, fmt, 0)
-	b = append(b, 1, 0) // mono
+	b = binary.LittleEndian.AppendUint16(b, channels)
 	b = binary.LittleEndian.AppendUint32(b, codec.ClockRate)
-	b = binary.LittleEndian.AppendUint32(b, uint32(size)*codec.ClockRate)
-	b = append(b, size, 0)
+	b = binary.LittleEndian.AppendUint32(b, uint32(align)*codec.ClockRate)
+	b = binary.LittleEndian.AppendUint16(b, align)
 	b = append(b, size*8, 0)
 	if extra > 0 {
 		b = append(b, 0, 0) // ExtraParamSize (if PCM, then doesn't exist)

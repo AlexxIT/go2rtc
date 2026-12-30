@@ -60,6 +60,7 @@ Some formats and protocols go2rtc supports exclusively. They have no equivalent 
 | [`tapo`]       | `mpegts`        | `http`           | yes   |        |        | yes     |
 | [`tuya`]       | `srtp`          | `webrtc`         | yes   |        |        | yes     |
 | [`ufanet`]     | `hls`           | `http`           | yes   |        |        |         |
+| [`unifi`]      | `rtp`           | `http`, `udp`    |       |        |        | yes     |
 | [`v4l2`]       | `rawvideo`      | `ioctl`          | yes   |        |        |         |
 | [`webrtc`]     | `srtp`          | `webrtc`         | yes   | yes    | yes    | yes     |
 | [`webtorrent`] | `srtp`          | `webrtc`         | yes   | yes    |        |         |
@@ -105,6 +106,7 @@ Some formats and protocols go2rtc supports exclusively. They have no equivalent 
 [`tapo`]: tapo/README.md
 [`tuya`]: tuya/README.md
 [`ufanet`]: ufanet/README.md
+[`unifi`]: unifi/README.md
 [`v4l2`]: v4l2/README.md
 [`webrtc`]: webrtc/README.md
 [`webtorrent`]: webtorrent/README.md

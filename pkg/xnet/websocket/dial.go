@@ -154,7 +154,7 @@ func validateHandshake(res *http.Response, key string, offered []string) error {
 func offeredProtocols(header http.Header) []string {
 	var offered []string
 	for _, value := range header.Values("Sec-WebSocket-Protocol") {
-		for protocol := range strings.SplitSeq(value, ",") {
+		for _, protocol := range strings.Split(value, ",") {
 			protocol = strings.TrimSpace(protocol)
 			if protocol != "" {
 				offered = append(offered, protocol)

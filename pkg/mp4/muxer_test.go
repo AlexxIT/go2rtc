@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/flac"
 	"github.com/pion/rtp"
 )
 
@@ -14,7 +14,7 @@ func TestMuxerFLACDuration(t *testing.T) {
 	m.AddTrack(&core.Codec{Name: core.CodecFLAC, ClockRate: rate, Channels: 1})
 
 	var want uint64
-	h := pcm.FLACEncoder(core.CodecPCMA, rate, func(p *rtp.Packet) {
+	h := flac.Encoder(core.CodecPCMA, rate, 1, func(p *rtp.Packet) {
 		m.GetPayload(0, p)
 		if got := m.dts[0]; got != want {
 			t.Fatalf("DTS: got %d, want %d", got, want)
@@ -37,5 +37,25 @@ func TestMuxerFLACDuration(t *testing.T) {
 	want += rate/1000 + 1
 	if got := m.dts[0]; got != want {
 		t.Fatalf("fallback DTS: got %d, want %d", got, want)
+	}
+}
+
+func TestMuxerFLACStereoDuration(t *testing.T) {
+	const rate = 96000
+	var m Muxer
+	m.AddTrack(&core.Codec{Name: core.CodecFLAC, ClockRate: rate, Channels: 2})
+
+	var want uint64
+	h := flac.Encoder(core.CodecPCML, rate, 2, func(p *rtp.Packet) {
+		m.GetPayload(0, p)
+		if got := m.dts[0]; got != want {
+			t.Fatalf("DTS: got %d, want %d", got, want)
+		}
+	})
+	for _, n := range []int{1920, 1921, 960, 32768} {
+		p := &rtp.Packet{Payload: make([]byte, n*4)}
+		p.Timestamp = uint32(want)
+		want += uint64(n)
+		h(p)
 	}
 }

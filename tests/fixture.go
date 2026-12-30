@@ -25,21 +25,31 @@ type fixturePID struct {
 	Start uint64 `json:"start"`
 }
 
-func readPID(pid int) (fixturePID, string, error) {
-	b, e := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if e != nil {
-		return fixturePID{}, "", e
+// Return the stat fields starting at state (field 3). The process name in
+// parentheses can contain spaces and closing parentheses.
+func procStat(pid string) ([]string, error) {
+	b, err := os.ReadFile(filepath.Join("/proc", pid, "stat"))
+	if err != nil {
+		return nil, err
 	}
 	i := strings.LastIndexByte(string(b), ')')
 	if i < 0 {
-		return fixturePID{}, "", errors.New("malformed proc stat")
+		return nil, errors.New("malformed proc stat")
 	}
 	f := strings.Fields(string(b[i+1:]))
 	if len(f) < 20 {
-		return fixturePID{}, "", errors.New("short proc stat")
+		return nil, errors.New("short proc stat")
 	}
-	start, e := strconv.ParseUint(f[19], 10, 64)
-	return fixturePID{pid, start}, f[0], e
+	return f, nil
+}
+
+func readPID(pid int) (fixturePID, string, error) {
+	f, err := procStat(strconv.Itoa(pid))
+	if err != nil {
+		return fixturePID{}, "", err
+	}
+	start, err := strconv.ParseUint(f[19], 10, 64)
+	return fixturePID{pid, start}, f[0], err
 }
 func readMarker(path string) (p fixturePID, err error) {
 	b, err := os.ReadFile(path)
@@ -219,7 +229,7 @@ func runFixture(mode, dir string, args []string) error {
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
-	case "sink":
+	case "sink", "sink-drain":
 		n, e := strconv.Atoi(args[0])
 		if e != nil || n < 0 || n > 32<<20 {
 			return errors.New("invalid sink size")
@@ -228,7 +238,14 @@ func runFixture(mode, dir string, args []string) error {
 		if _, e = io.ReadFull(os.Stdin, b); e != nil {
 			return e
 		}
-		return writeMarker(filepath.Join(dir, "received.bin"), b)
+		if e = writeMarker(filepath.Join(dir, "received.bin"), b); e != nil {
+			return e
+		}
+		if mode == "sink-drain" {
+			_, e = io.Copy(io.Discard, os.Stdin)
+			return e
+		}
+		return nil
 	case "sink-stall", "sink-close":
 		if mode == "sink-close" {
 			_ = os.Stdin.Close()

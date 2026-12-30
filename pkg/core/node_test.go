@@ -118,6 +118,25 @@ func TestNodeChildrenSnapshot(t *testing.T) {
 	}
 }
 
+func TestNodeHasParent(t *testing.T) {
+	var parent, other, child Node
+	if child.HasParent() {
+		t.Fatal("unattached node has a parent")
+	}
+	parent.AppendChild(&child)
+	if !child.HasParent() {
+		t.Fatal("attached node has no parent")
+	}
+	MoveNode(&other, &parent)
+	if !child.HasParent() {
+		t.Fatal("moved node has no parent")
+	}
+	other.Close()
+	if child.HasParent() {
+		t.Fatal("detached node still has a parent")
+	}
+}
+
 func TestNodeCloseChildren(t *testing.T) {
 	var parent, a, b, c Node
 	parent.AppendChild(&a)

@@ -1,7 +1,6 @@
 package streams
 
 import (
-	"maps"
 	"net/http"
 	"strings"
 	"unicode"
@@ -22,7 +21,7 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 
 	// without source - return all streams list
 	if src == "" && r.Method != "POST" {
-		api.ResponseJSON(w, streamSnapshot())
+		api.ResponseJSON(w, snapshot())
 		return
 	}
 
@@ -146,16 +145,15 @@ func apiStreamsDOT(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	dot := make([]byte, 0, 1024)
-	current := streamSnapshot()
 	dot = append(dot, "digraph {\n"...)
 	if query.Has("src") {
 		for _, name := range query["src"] {
-			if stream := current[name]; stream != nil {
+			if stream := Get(name); stream != nil {
 				dot = AppendDOT(dot, stream)
 			}
 		}
 	} else {
-		for _, stream := range current {
+		for _, stream := range snapshot() {
 			dot = AppendDOT(dot, stream)
 		}
 	}
@@ -164,12 +162,6 @@ func apiStreamsDOT(w http.ResponseWriter, r *http.Request) {
 	dot = []byte(creds.SecretString(string(dot)))
 
 	api.Response(w, dot, "text/vnd.graphviz")
-}
-
-func streamSnapshot() map[string]*Stream {
-	streamsMu.Lock()
-	defer streamsMu.Unlock()
-	return maps.Clone(streams)
 }
 
 func apiPreload(w http.ResponseWriter, r *http.Request) {

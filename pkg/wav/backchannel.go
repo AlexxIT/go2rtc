@@ -2,41 +2,44 @@ package wav
 
 import (
 	"errors"
+	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/pcm/pipe"
 )
 
-func NewBackchannel(wr pcm.PipeWriter, audio string) (*pcm.Backchannel, error) {
-	var codecs []*core.Codec
-	if audio != "" {
-		codec := core.ParseCodecString(audio)
-		if codec == nil || Header(codec) == nil {
-			return nil, errors.New("wav: unsupported audio format: " + audio)
-		}
-		codecs = []*core.Codec{codec}
-	} else {
-		// Codec.Match treats zero on the remote side as a wildcard only.
-		// Advertise concrete formats rather than changing global matching.
-		for _, name := range []string{core.CodecPCMA, core.CodecPCMU, core.CodecPCML} {
-			for _, rate := range []uint32{8000, 16000, 24000, 32000, 44100, 48000} {
-				for _, channels := range []uint8{0, 1} {
-					codecs = append(codecs, &core.Codec{Name: name, ClockRate: rate, Channels: channels})
-				}
-			}
-		}
+// NewBackchannel prepares a WAV sink without writing to the transport.
+// The header is generated later from the codec selected during AddTrack.
+func NewBackchannel(wr io.WriteCloser, audio string) (*pipe.Backchannel, error) {
+	media := &core.Media{
+		Kind:      core.KindAudio,
+		Direction: core.DirectionSendonly,
+		Codecs: []*core.Codec{
+			{Name: core.CodecPCMA},
+			{Name: core.CodecPCMU},
+			{Name: core.CodecPCML},
+		},
+		AllowTranscode: true,
 	}
 
-	return &pcm.Backchannel{
+	if audio != "" {
+		codec := core.ParseCodecString(audio)
+
+		// WAV supports little-endian PCM and G.711. A zero rate is automatic.
+		if codec == nil || media.MatchCodec(codec) == nil ||
+			codec.ClockRate != 0 && Header(codec) == nil {
+			return nil, errors.New("wav: unsupported audio format: " + audio)
+		}
+
+		media.Codecs = []*core.Codec{codec}
+	}
+
+	return &pipe.Backchannel{
 		Connection: core.Connection{
 			ID:         core.NewID(),
 			FormatName: "wav",
 			Protocol:   "pipe",
-			Medias: []*core.Media{{
-				Kind:      core.KindAudio,
-				Direction: core.DirectionSendonly,
-				Codecs:    codecs,
-			}},
+			Medias:     []*core.Media{media},
 		},
 		Writer: wr,
 		Header: Header,

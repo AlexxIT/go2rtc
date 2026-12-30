@@ -78,7 +78,8 @@ func dtlsPair(t *testing.T, ctx context.Context) (client, server *dtls.Conn) {
 // Close clears clientConn while the ACK ticker started by AVClientStart is
 // still running. Run with -race: the ticker must not read the field unlocked.
 func TestCloseWhileAckTickerRunning(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	client, server := dtlsPair(t, ctx)
 	acks := make(chan struct{}, 2)

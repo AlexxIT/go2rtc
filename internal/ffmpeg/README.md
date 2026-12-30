@@ -32,7 +32,7 @@ streams:
   rotate: ffmpeg:rtsp://12345678@192.168.1.123/av_stream/ch0#video=h264#rotate=90
 ```
 
-All transcoding formats have [built-in templates](ffmpeg.go): `h264`, `h265`, `opus`, `pcmu`, `pcmu/16000`, `pcmu/48000`, `pcma`, `pcma/16000`, `pcma/48000`, `aac`, `aac/16000`.
+All transcoding formats have [built-in templates](ffmpeg.go): `h264`, `h265`, `opus`, `pcmu`, `pcmu/16000`, `pcmu/48000`, `pcma`, `pcma/16000`, `pcma/48000`, `g722`, `aac`, `aac/16000`.
 
 But you can override them via YAML config. You can also add your own formats to the config and use them with source params.
 
@@ -49,7 +49,7 @@ ffmpeg:
   output/myoutput: "-f mpegts -"
 ```
 
-- You can use go2rtc stream name as ffmpeg input (ex. `ffmpeg:camera1#video=h264`)
+- You can use go2rtc stream name as ffmpeg input (ex. `ffmpeg:camera1#video=h264`). Named streams use NUT over stdin by default. Use `#input=rtsp` for the previous RTSP input, including codecs not yet supported by the NUT muxer, or `#input=nut` to select NUT explicitly. Use `#input=rtsp` with RTSP query parameters (`#query`). Other input templates continue to use an RTSP URL. Input and output are independent: both NUT and RTSP outputs work with either input.
 - You can use `video` and `audio` params multiple times (ex. `#video=copy#audio=copy#audio=pcmu`)
 - You can use `rotate` param with `90`, `180`, `270` or `-90` values, important with transcoding (ex. `#video=h264#rotate=90`)
 - You can use `width` and/or `height` params, important with transcoding (ex. `#video=h264#width=1280`)
@@ -76,6 +76,7 @@ Built-in output templates:
 
 | Param | Output |
 | --- | --- |
+| `#output=nut` | NUT pipe (default) |
 | `#output=rtsp` | RTSP over TCP (requires the RTSP server) |
 | `#output=mjpeg` | Raw MJPEG |
 | `#output=raw` | YUV4MPEG pipe |

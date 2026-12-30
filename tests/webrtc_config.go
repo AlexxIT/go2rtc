@@ -50,11 +50,8 @@ func webRTCConfigScenarios(root, binary string) []testCase {
 	add("WebRTCFilterNetworkIPv6", func(t *scenario) {
 		// Pion's automatic interface gathering excludes ::1. An explicit
 		// IPv6 UDP mux can advertise loopback without that restriction.
-		ln, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
-		must(t, err)
-		address := ln.LocalAddr().String()
-		port := strconv.Itoa(ln.LocalAddr().(*net.UDPAddr).Port)
-		must(t, ln.Close())
+		port := strconv.Itoa(webRTCFreePort(t))
+		address := net.JoinHostPort("::1", port)
 		filters := map[string]any{"loopback": true, "networks": []string{"udp6"}, "ips": []string{"::1"}}
 		c := webRTCConfigCandidates(t, root, binary, address+"/udp", filters, nil)
 		checkWebRTCHosts(t, c, "::1")
@@ -166,24 +163,15 @@ func checkWebRTCHosts(t *scenario, c iceCandidates, want string) {
 }
 
 func webRTCFreePort(t *scenario) int {
-	// Both transports must be available at the same port for a fixed mux.
-	for i := 0; i < 10; i++ {
-		ln, err := net.Listen("tcp4", "127.0.0.1:0")
-		must(t, err)
-		port := ln.Addr().(*net.TCPAddr).Port
-		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-		_ = ln.Close()
-		if err == nil {
-			_ = udp.Close()
-			return port
-		}
-	}
-	t.failf("no free TCP/UDP port")
-	return 0
+	return allocatePorts(t, 1)
 }
 
 func webRTCListen(t *scenario, root, binary, mode string) {
-	port := webRTCFreePort(t)
+	count := 1
+	if mode == "range" {
+		count = 4
+	}
+	port := allocatePorts(t, count) + count - 1
 	listen := ""
 	filters := map[string]any{"loopback": true, "networks": []string{"udp4", "tcp4"}, "ips": []string{"127.0.0.1"}}
 	switch mode {
@@ -196,7 +184,7 @@ func webRTCListen(t *scenario, root, binary, mode string) {
 			listen += "/" + mode
 		}
 	case "range":
-		// The selected free port is in the range. Only one IPv4 address
+		// All four ports have been allocated to this scenario. Only one IPv4 address
 		// and no STUN/TURN servers are configured.
 		filters["udp_ports"] = []int{port - 3, port}
 	}

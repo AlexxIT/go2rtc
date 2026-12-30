@@ -361,10 +361,8 @@ func (d *Demuxer) parseMain(b []byte) error {
 	}
 
 	// Bound the stream table to 256 entries; frame stream IDs then fit in uint8.
+	// Zero streams are used for speaker-only pipe discovery.
 	count := f.readUint32(256)
-	if count == 0 {
-		return errInvalid
-	}
 
 	d.Streams = make([]Stream, count)
 	d.streamHeaders = make([][]byte, count)
@@ -417,7 +415,7 @@ func (d *Demuxer) parseFrameCodes(f *fieldReader, streamCount uint32) error {
 		}
 
 		if fieldCount > 2 {
-			code.streamID = uint8(f.readUint32(streamCount - 1))
+			code.streamID = uint8(f.readUint32(max(streamCount, 1) - 1))
 		}
 
 		code.size = 0
@@ -453,6 +451,10 @@ func (d *Demuxer) parseFrameCodes(f *fieldReader, streamCount uint32) error {
 
 		if f.err != nil {
 			return f.err
+		}
+
+		if streamCount == 0 && code.flags&flagInvalid == 0 {
+			return errInvalid
 		}
 
 		if run == 0 || run > 256 || uint32(code.size)+run-1 > math.MaxUint16 {
@@ -604,6 +606,10 @@ func (d *Demuxer) parseSyncpoint(b []byte) error {
 // found. It accepts repeated identical headers, updates syncpoint state,
 // and skips unused metadata and index packets. No seek support is needed.
 func (d *Demuxer) ReadFrame() (Frame, error) {
+	if len(d.Streams) == 0 {
+		return Frame{}, errInvalid
+	}
+
 	for {
 		code, err := d.rd.ReadByte()
 		if err != nil {

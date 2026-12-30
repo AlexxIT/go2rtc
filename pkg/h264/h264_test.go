@@ -35,11 +35,8 @@ func TestGetParameterSetStartCode(t *testing.T) {
 	}
 
 	info := DecodeSPS(sps)
-	if got := info.Width(); got != uint16(800) {
-		t.Fatalf("info.Width() = %v, want %v", got, uint16(800))
-	}
-	if got := info.Height(); got != uint16(448) {
-		t.Fatalf("info.Height() = %v, want %v", got, uint16(448))
+	if w, h := info.Size(); w != 800 || h != 448 {
+		t.Fatalf("info.Size() = %dx%d, want 800x448", w, h)
 	}
 
 	if got := GetProfileLevelID(s); got != "4D0029" {

@@ -10,9 +10,9 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/format"
 	"github.com/AlexxIT/go2rtc/pkg/hls"
 	"github.com/AlexxIT/go2rtc/pkg/image"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
@@ -105,7 +105,7 @@ func do(req *http.Request) (prod core.Producer, err error) {
 	}
 
 	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
-	return magic.Open(rd)
+	return format.Open(rd)
 }
 
 func handleTCP(rawURL string) (core.Producer, error) {
@@ -120,7 +120,7 @@ func handleTCP(rawURL string) (core.Producer, error) {
 	}
 
 	rd := core.NewTimeoutReaderSize(conn, core.ConnDeadline, core.BufferSize)
-	prod, err := magic.Open(rd)
+	prod, err := format.Open(rd)
 	if err != nil {
 		_ = rd.Close()
 	}
@@ -137,7 +137,7 @@ func apiStream(w http.ResponseWriter, r *http.Request) {
 
 	body := xnet.NewRequestBody(w, r)
 	rd := core.NewTimeoutReaderSize(body, core.ConnDeadline, core.BufferSize)
-	client, err := magic.Open(rd)
+	client, err := format.Open(rd)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

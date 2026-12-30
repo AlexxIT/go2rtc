@@ -247,8 +247,8 @@ func (c *DTLSConn) AVServStart() error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[DTLS] Server handshake complete on channel %d\n", iotcChannelBack)
-		fmt.Printf("[SERVER] Waiting for AV Login request from camera...\n")
+		fmt.Fprintf(os.Stderr, "[DTLS] Server handshake complete on channel %d\n", iotcChannelBack)
+		fmt.Fprintf(os.Stderr, "[SERVER] Waiting for AV Login request from camera...\n")
 	}
 
 	// Wait for AV Login request from camera
@@ -261,7 +261,7 @@ func (c *DTLSConn) AVServStart() error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[SERVER] AV Login request len=%d data:\n%s", n, hexDump(buf[:n]))
+		fmt.Fprintf(os.Stderr, "[SERVER] AV Login request len=%d data:\n%s", n, hexDump(buf[:n]))
 	}
 
 	if n < 24 {
@@ -273,7 +273,7 @@ func (c *DTLSConn) AVServStart() error {
 	resp := c.msgAVLoginResponse(checksum)
 
 	if c.verbose {
-		fmt.Printf("[SERVER] Sending AV Login response: %d bytes\n", len(resp))
+		fmt.Fprintf(os.Stderr, "[SERVER] Sending AV Login response: %d bytes\n", len(resp))
 	}
 
 	if _, err = conn.Write(resp); err != nil {
@@ -282,14 +282,14 @@ func (c *DTLSConn) AVServStart() error {
 	}
 
 	if c.verbose {
-		fmt.Printf("[SERVER] AV Login response sent, waiting for possible resend...\n")
+		fmt.Fprintf(os.Stderr, "[SERVER] AV Login response sent, waiting for possible resend...\n")
 	}
 
 	// Camera may resend, respond again
 	conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	if n, _ = conn.Read(buf); n > 0 {
 		if c.verbose {
-			fmt.Printf("[SERVER] Received AV Login resend: %d bytes\n", n)
+			fmt.Fprintf(os.Stderr, "[SERVER] Received AV Login resend: %d bytes\n", n)
 		}
 		conn.Write(resp)
 	}
@@ -297,7 +297,7 @@ func (c *DTLSConn) AVServStart() error {
 	conn.SetReadDeadline(time.Time{})
 
 	if c.verbose {
-		fmt.Printf("[SERVER] AV Login complete, ready for two way streaming\n")
+		fmt.Fprintf(os.Stderr, "[SERVER] AV Login complete, ready for two way streaming\n")
 	}
 
 	c.mu.Lock()
@@ -368,9 +368,9 @@ func (c *DTLSConn) AVSendAudioData(codec byte, payload []byte, timestampUS uint3
 	n, err := conn.Write(frame)
 	if c.verbose {
 		if err != nil {
-			fmt.Printf("[SERVER TX] DTLS Write ERROR: %v\n", err)
+			fmt.Fprintf(os.Stderr, "[SERVER TX] DTLS Write ERROR: %v\n", err)
 		} else {
-			fmt.Printf("[SERVER TX] len=%d, data:\n%s", n, hexDump(frame))
+			fmt.Fprintf(os.Stderr, "[SERVER TX] len=%d, data:\n%s", n, hexDump(frame))
 		}
 	}
 	return err
@@ -633,7 +633,7 @@ func (c *DTLSConn) connect() error {
 	c.mu.Unlock()
 
 	if c.verbose {
-		fmt.Printf("[DTLS] Client handshake complete on channel %d\n", iotcChannelMain)
+		fmt.Fprintf(os.Stderr, "[DTLS] Client handshake complete on channel %d\n", iotcChannelMain)
 	}
 
 	return nil
@@ -673,7 +673,7 @@ func (c *DTLSConn) worker() {
 		magic := binary.LittleEndian.Uint16(data)
 
 		if c.verbose {
-			fmt.Printf("[DTLS RX] magic=0x%04x len=%d\n", magic, n)
+			fmt.Fprintf(os.Stderr, "[DTLS RX] magic=0x%04x len=%d\n", magic, n)
 		}
 
 		switch magic {
@@ -738,7 +738,7 @@ func (c *DTLSConn) reader() {
 
 		if !addr.IP.Equal(c.addr.IP) {
 			if c.verbose {
-				fmt.Printf("Ignored packet from unknown IP: %s\n", addr.IP.String())
+				fmt.Fprintf(os.Stderr, "Ignored packet from unknown IP: %s\n", addr.IP.String())
 			}
 			continue
 		}

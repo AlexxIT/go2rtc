@@ -176,7 +176,8 @@ func TestSkipUint(t *testing.T) {
 func BenchmarkNUTUint32(b *testing.B) {
 	data := []byte{0x81, 0x82, 0x03}
 	b.ReportAllocs()
-	for b.Loop() {
+	b.ResetTimer()
+	for range b.N {
 		f := fieldReader{buf: data}
 		f.readUint32(1 << 24)
 	}

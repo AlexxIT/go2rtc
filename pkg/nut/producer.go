@@ -1,7 +1,6 @@
 package nut
 
 import (
-	"errors"
 	"io"
 	"strconv"
 	"sync"
@@ -75,10 +74,6 @@ func Open(r io.Reader) (*Producer, error) {
 			Codecs:    []*core.Codec{codec},
 		}
 		prod.Medias = append(prod.Medias, media)
-	}
-
-	if len(prod.Medias) == 0 {
-		return nil, errors.New("nut: no supported streams")
 	}
 
 	return prod, nil

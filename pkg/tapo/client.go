@@ -21,8 +21,8 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
+	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
@@ -213,7 +213,7 @@ func (c *Client) Handle() error {
 	rd := multipart.NewReader(c.conn1, "--device-stream-boundary--")
 	demux := mpegts.NewDemuxer()
 
-	var transcode func([]byte) []byte
+	var convert func([]byte) []byte
 
 	for {
 		p, err := rd.NextRawPart()
@@ -263,14 +263,14 @@ func (c *Client) Handle() error {
 				// I don't know why Tapo considers this an improvement. The codec is no better than the previous one.
 				// Unfortunately, we don't know in advance what codec the camera will use.
 				// Therefore, it's easier to transcode to a standard codec that all Tapo cameras have.
-				if transcode == nil {
-					transcode = pcm.Transcode(
+				if convert == nil {
+					convert = transcode.Bytes(
 						&core.Codec{Name: core.CodecPCMA, ClockRate: 8000},
 						&core.Codec{Name: core.CodecPCMU, ClockRate: 16000},
 					)
 				}
 				pkt.PayloadType = mpegts.StreamTypePCMATapo
-				pkt.Payload = transcode(pkt.Payload)
+				pkt.Payload = convert(pkt.Payload)
 			}
 
 			for _, receiver := range c.receivers {

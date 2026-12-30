@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/pion/sdp/v3"
@@ -48,6 +49,10 @@ func TestUnmarshalCodec(t *testing.T) {
 			want:  Codec{Name: CodecPCMU, ClockRate: 8000},
 		},
 		{
+			name: "static G722", payloadType: "9",
+			want: Codec{Name: CodecG722, ClockRate: 8000, PayloadType: 9},
+		},
+		{
 			name: "static stereo", payloadType: "10",
 			want: Codec{Name: CodecPCM, ClockRate: 44100, Channels: 2, PayloadType: 10},
 		},
@@ -67,12 +72,12 @@ func TestUnmarshalCodec(t *testing.T) {
 			want: Codec{Name: CodecG722, ClockRate: 8000, PayloadType: 9, FmtpLine: "test=1"},
 		},
 		{
-			name: "ignore other payload type", payloadType: "9",
+			name: "ignore other payload type", payloadType: "97",
 			attrs: []sdp.Attribute{
 				{Key: "rtpmap", Value: "96 H264/90000"},
 				{Key: "fmtp", Value: "96 packetization-mode=1"},
 			},
-			want: Codec{Name: "9", PayloadType: 9},
+			want: Codec{Name: "97", PayloadType: 97},
 		},
 		{
 			name: "valid mapping after malformed mapping", payloadType: "96",
@@ -121,5 +126,44 @@ func TestUnmarshalCodecMalformedRtpmap(t *testing.T) {
 				t.Fatalf("UnmarshalCodec() = %#v, want %#v", *got, want)
 			}
 		})
+	}
+}
+
+func TestG722Codec(t *testing.T) {
+	for _, name := range []string{"g722", "adpcm_g722"} {
+		codec := ParseCodecString(name)
+		if want := (Codec{Name: CodecG722, ClockRate: 8000}); codec == nil || *codec != want {
+			t.Fatalf("ParseCodecString(%s) = %#v, want %#v", name, codec, want)
+		}
+	}
+
+	codec := ParseCodecString("g722")
+	if got := codec.SampleRate(); got != 16000 {
+		t.Fatalf("SampleRate() = %d, want 16000", got)
+	}
+}
+
+func TestCodecMarshalJSON(t *testing.T) {
+	// The callback is a startup option, not a setting to change concurrently.
+	prev := CodecJSON
+	t.Cleanup(func() { CodecJSON = prev })
+
+	c := &Codec{Name: CodecG722, ClockRate: 8000}
+	b, err := json.Marshal(c)
+	if want := `"G722/8000"`; err != nil || string(b) != want {
+		t.Fatalf("default JSON = %s, error = %v, want %s", b, err, want)
+	}
+
+	CodecJSON = func(c *Codec) ([]byte, error) {
+		return json.Marshal(c.Name)
+	}
+	b, err = json.Marshal(c)
+	if err != nil || string(b) != `"G722"` {
+		t.Fatalf("custom JSON = %s, error = %v", b, err)
+	}
+
+	b, err = json.Marshal((*Codec)(nil))
+	if err != nil || string(b) != "null" {
+		t.Fatalf("nil codec JSON = %s, error = %v", b, err)
 	}
 }

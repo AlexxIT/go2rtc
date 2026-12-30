@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"os"
 	"os/signal"
 	"strings"
@@ -36,8 +37,10 @@ func QuoteSplit(s string) []string {
 	return a
 }
 
-func RunUntilSignal() {
+func WaitForSignal() {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	println("exit with signal:", (<-sigs).String())
+	defer signal.Stop(sigs)
+
+	fmt.Fprintln(os.Stderr, "exit with signal:", <-sigs)
 }

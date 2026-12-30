@@ -2,7 +2,7 @@ package iso
 
 import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
+	"github.com/AlexxIT/go2rtc/pkg/flac"
 )
 
 func (m *Movie) WriteVideo(codec string, width, height uint16, conf []byte) {
@@ -70,15 +70,30 @@ func (m *Movie) WriteAudio(codec string, channels uint16, sampleRate uint32, con
 	}
 
 	m.Skip(6)
-	m.WriteUint16(1)                    // data_reference_index
-	m.Skip(2)                           // version
-	m.Skip(2)                           // revision
-	m.Skip(4)                           // vendor
-	m.WriteUint16(channels)             // channel_count
-	m.WriteUint16(16)                   // sample_size
-	m.Skip(2)                           // compression id
-	m.Skip(2)                           // reserved
-	m.WriteFloat32(float64(sampleRate)) // sample_rate
+	m.WriteUint16(1)        // data_reference_index
+	m.Skip(2)               // version
+	m.Skip(2)               // revision
+	m.Skip(4)               // vendor
+	m.WriteUint16(channels) // channel_count
+	m.WriteUint16(16)       // sample_size
+	m.Skip(2)               // compression id
+	m.Skip(2)               // reserved
+
+	// The 16.16 sample entry cannot represent rates above 65535 Hz.
+	// The actual AAC/FLAC rate is stored in the codec configuration and
+	// the track timescale. Use a representable rate in the sample entry.
+	entryRate := sampleRate
+	if sampleRate > 65535 {
+		switch codec {
+		case core.CodecFLAC:
+			entryRate = 48000 // required by FLAC-in-MP4
+		case core.CodecAAC:
+			for entryRate > 65535 {
+				entryRate /= 2
+			}
+		}
+	}
+	m.WriteFloat32(float64(entryRate)) // sample_rate
 
 	switch codec {
 	case core.CodecAAC:
@@ -87,7 +102,7 @@ func (m *Movie) WriteAudio(codec string, channels uint16, sampleRate uint32, con
 		m.WriteEsdsMP3()
 	case core.CodecFLAC:
 		m.StartAtom("dfLa")
-		m.Write(pcm.FLACHeader(false, sampleRate))
+		m.Write(flac.Header(false, sampleRate, channels))
 		m.EndAtom()
 	case core.CodecOpus:
 		m.WriteOpus(channels, sampleRate)

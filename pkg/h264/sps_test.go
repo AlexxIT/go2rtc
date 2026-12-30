@@ -14,11 +14,8 @@ func TestDecodeSPS(t *testing.T) {
 	}
 
 	sps := DecodeSPS(b)
-	if got := sps.Width(); got != uint16(2560) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(2560))
-	}
-	if got := sps.Height(); got != uint16(1920) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(1920))
+	if w, h := sps.Size(); w != 2560 || h != 1920 {
+		t.Fatalf("sps.Size() = %dx%d, want 2560x1920", w, h)
 	}
 
 	s = "R00AKZmgHgCJ+WEAAAMD6AAATiCE" // Sonoff
@@ -28,11 +25,8 @@ func TestDecodeSPS(t *testing.T) {
 	}
 
 	sps = DecodeSPS(b)
-	if got := sps.Width(); got != uint16(1920) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(1920))
-	}
-	if got := sps.Height(); got != uint16(1080) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(1080))
+	if w, h := sps.Size(); w != 1920 || h != 1080 {
+		t.Fatalf("sps.Size() = %dx%d, want 1920x1080", w, h)
 	}
 
 	s = "Z01AMqaAKAC1kAA=" // Dahua
@@ -42,11 +36,8 @@ func TestDecodeSPS(t *testing.T) {
 	}
 
 	sps = DecodeSPS(b)
-	if got := sps.Width(); got != uint16(2560) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(2560))
-	}
-	if got := sps.Height(); got != uint16(1440) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(1440))
+	if w, h := sps.Size(); w != 2560 || h != 1440 {
+		t.Fatalf("sps.Size() = %dx%d, want 2560x1440", w, h)
 	}
 
 	s = "Z2QAM6wVFKAoAPGQ" // Reolink
@@ -56,11 +47,8 @@ func TestDecodeSPS(t *testing.T) {
 	}
 
 	sps = DecodeSPS(b)
-	if got := sps.Width(); got != uint16(2560) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(2560))
-	}
-	if got := sps.Height(); got != uint16(1920) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(1920))
+	if w, h := sps.Size(); w != 2560 || h != 1920 {
+		t.Fatalf("sps.Size() = %dx%d, want 2560x1920", w, h)
 	}
 
 	s = "Z2QAKKwa0AoAt03AQEBQAAADABAAAAMB6PFCKg==" // TP-Link
@@ -70,11 +58,8 @@ func TestDecodeSPS(t *testing.T) {
 	}
 
 	sps = DecodeSPS(b)
-	if got := sps.Width(); got != uint16(1280) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(1280))
-	}
-	if got := sps.Height(); got != uint16(720) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(720))
+	if w, h := sps.Size(); w != 1280 || h != 720 {
+		t.Fatalf("sps.Size() = %dx%d, want 1280x720", w, h)
 	}
 
 	s = "Z2QAFqwa0BQF/yzcBAQFAAADAAEAAAMAHo8UIqA=" // TP-Link sub
@@ -84,11 +69,8 @@ func TestDecodeSPS(t *testing.T) {
 	}
 
 	sps = DecodeSPS(b)
-	if got := sps.Width(); got != uint16(640) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(640))
-	}
-	if got := sps.Height(); got != uint16(360) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(360))
+	if w, h := sps.Size(); w != 640 || h != 360 {
+		t.Fatalf("sps.Size() = %dx%d, want 640x360", w, h)
 	}
 }
 
@@ -100,11 +82,8 @@ func TestDecodeSPS2(t *testing.T) {
 	}
 
 	sps := DecodeSPS(b)
-	if got := sps.Width(); got != uint16(928) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(928))
-	}
-	if got := sps.Height(); got != uint16(576) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(576))
+	if w, h := sps.Size(); w != 928 || h != 576 {
+		t.Fatalf("sps.Size() = %dx%d, want 928x576", w, h)
 	}
 
 	s = "Z2QAHq2EAQwgCGEAQwgCGEAQwgCEO1BQF/yzcBAQFAAAD6AAAXcCEA==" // unknown
@@ -114,10 +93,7 @@ func TestDecodeSPS2(t *testing.T) {
 	}
 
 	sps = DecodeSPS(b)
-	if got := sps.Width(); got != uint16(640) {
-		t.Fatalf("sps.Width() = %v, want %v", got, uint16(640))
-	}
-	if got := sps.Height(); got != uint16(360) {
-		t.Fatalf("sps.Height() = %v, want %v", got, uint16(360))
+	if w, h := sps.Size(); w != 640 || h != 360 {
+		t.Fatalf("sps.Size() = %dx%d, want 640x360", w, h)
 	}
 }

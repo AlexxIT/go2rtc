@@ -41,6 +41,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/tapo"
 	"github.com/AlexxIT/go2rtc/internal/tuya"
 	"github.com/AlexxIT/go2rtc/internal/ufanet"
+	"github.com/AlexxIT/go2rtc/internal/unifi"
 	"github.com/AlexxIT/go2rtc/internal/v4l2"
 	"github.com/AlexxIT/go2rtc/internal/webrtc"
 	"github.com/AlexxIT/go2rtc/internal/webtorrent"
@@ -53,7 +54,7 @@ import (
 
 func main() {
 	// version will be set later from -buildvcs info, this used only as fallback
-	app.Version = "1.10.0"
+	app.Version = "1.11.0"
 
 	type module struct {
 		name string
@@ -106,6 +107,7 @@ func main() {
 		{"tapo", tapo.Init},
 		{"tuya", tuya.Init},
 		{"ufanet", ufanet.Init},
+		{"unifi", unifi.Init},
 		{"wyze", wyze.Init},
 		{"xiaomi", xiaomi.Init},
 		{"yandex", yandex.Init},
@@ -113,6 +115,8 @@ func main() {
 		{"debug", debug.Init},
 		{"ngrok", ngrok.Init},
 		{"srtp", srtp.Init},
+		// Start
+		{"", streams.Start},
 	}
 
 	for _, m := range modules {
@@ -121,5 +125,5 @@ func main() {
 		}
 	}
 
-	shell.RunUntilSignal()
+	shell.WaitForSignal()
 }

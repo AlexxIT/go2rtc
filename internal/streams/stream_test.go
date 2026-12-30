@@ -1,7 +1,9 @@
 package streams
 
 import (
+	"encoding/json"
 	"net/url"
+	"sync"
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -17,6 +19,79 @@ func resetTestStreams(t *testing.T) {
 	streams = map[string]*Stream{}
 	handlers = map[string]Handler{}
 	redirects = map[string]Redirect{}
+}
+
+func TestProducerMetadataDuringDial(t *testing.T) {
+	resetTestStreams(t)
+	p := NewProducer("race:camera")
+	HandleFunc("race", func(string) (core.Producer, error) {
+		// Dial holds p.mu while calling the handler. Metadata must remain
+		// readable here (for example during an FFmpeg loopback request).
+		if got := p.source(); got != "race:camera" {
+			t.Fatalf("source = %q", got)
+		}
+		if _, err := json.Marshal(p); err != nil {
+			t.Fatal(err)
+		}
+		return &testProducer{}, nil
+	})
+	if err := p.Dial(); err != nil {
+		t.Fatal(err)
+	}
+	p.stopUnused()
+}
+
+func TestStreamConcurrentSerialization(t *testing.T) {
+	resetTestStreams(t)
+	HandleFunc("race", func(string) (core.Producer, error) { return &testProducer{}, nil })
+	s, err := New("camera", "race:camera")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.producers[0]
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			if _, err := Patch("camera", "race:other"); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := p.Dial(); err != nil {
+				t.Error(err)
+				return
+			}
+			p.stopUnused()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			prod, cons := &testProducer{}, &testConsumer{}
+			s.AddProducer(prod)
+			s.AddInternalConsumer(cons)
+			s.RemoveInternalConsumer(cons)
+			s.RemoveProducer(prod)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 100; i++ {
+			if _, err := json.Marshal(s); err != nil {
+				t.Error(err)
+				return
+			}
+			_ = AppendDOT(nil, s)
+			_ = GetAllSources()
+		}
+	}()
+	close(start)
+	wg.Wait()
 }
 
 func TestStreamAlias(t *testing.T) {
@@ -75,5 +150,62 @@ func TestStreamTemplate(t *testing.T) {
 	}
 	if got := stream1.producers[0].url; got != "ffmpeg:rtsp://example.com#video=copy" {
 		t.Fatalf("source = %q, want ffmpeg:rtsp://example.com#video=copy", got)
+	}
+}
+
+type cleanupTestProducer struct {
+	core.Connection
+	onStop func()
+}
+
+func (p *cleanupTestProducer) Start() error { return nil }
+
+func (p *cleanupTestProducer) Stop() error {
+	p.onStop()
+	return p.Connection.Stop()
+}
+
+func TestStopProducersDoesNotHoldStreamLock(t *testing.T) {
+	s := NewStream(nil)
+	conn := &cleanupTestProducer{onStop: func() {
+		// Stop may call back into the same stream to detach an input.
+		if !s.mu.TryLock() {
+			t.Error("stream lock held during producer stop")
+			return
+		}
+		s.mu.Unlock()
+	}}
+	p := &Producer{conn: conn, state: stateTracks}
+	s.producers = []*Producer{p}
+
+	s.stopProducers()
+
+	if p.state != stateNone {
+		t.Fatal("producer was not stopped")
+	}
+}
+
+func TestStopProducersRechecksPending(t *testing.T) {
+	s := NewStream(nil)
+	first := &Producer{
+		conn: &cleanupTestProducer{onStop: func() {
+			// A consumer starts matching before cleanup reaches the next producer.
+			s.pending.Add(1)
+		}},
+		state: stateTracks,
+	}
+	second := &Producer{conn: &testProducer{}, state: stateTracks}
+	s.producers = []*Producer{first, second}
+
+	s.stopProducers()
+	if first.state != stateNone || second.state != stateTracks {
+		t.Fatal("cleanup stopped a producer during consumer negotiation")
+	}
+
+	// The next cleanup can stop the unused producer once matching finishes.
+	s.pending.Add(-1)
+	s.stopProducers()
+	if second.state != stateNone {
+		t.Fatal("unused producer was not stopped after negotiation")
 	}
 }

@@ -116,13 +116,10 @@ func GetParameterSet(fmtp string) (sps, pps []byte) {
 		return
 	}
 
-	i := strings.IndexByte(s, ',')
-	if i < 0 {
-		return
-	}
-
-	sps, _ = base64.StdEncoding.DecodeString(s[:i])
-	pps, _ = base64.StdEncoding.DecodeString(s[i+1:])
+	// An SDP can carry the SPS before the PPS is available.
+	a, b, _ := strings.Cut(s, ",")
+	sps, _ = base64.StdEncoding.DecodeString(a)
+	pps, _ = base64.StdEncoding.DecodeString(b)
 
 	// some cameras put an Annex B start code before each parameter set
 	// https://github.com/AlexxIT/go2rtc/issues/2729

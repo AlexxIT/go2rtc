@@ -104,7 +104,7 @@ func sameHostOrigin(r *http.Request) bool {
 // fields, rather than relying on a case-sensitive whole-value comparison.
 func hasToken(h http.Header, name, want string) bool {
 	for _, value := range h.Values(name) {
-		for token := range strings.SplitSeq(value, ",") {
+		for _, token := range strings.Split(value, ",") {
 			if strings.EqualFold(strings.TrimSpace(token), want) {
 				return true
 			}
