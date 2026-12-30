@@ -1,17 +1,40 @@
 package nest
 
 import (
+	"errors"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
+	"github.com/AlexxIT/go2rtc/internal/app"
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/nest"
 )
 
 func Init() {
+	var config struct {
+		Nest struct {
+			Local map[string]struct {
+				nest.Local `yaml:",inline"`
+				TokenFile  string `yaml:"token_file"`
+			} `yaml:"local"`
+		} `yaml:"nest"`
+	}
+	app.LoadConfig(&config)
+
 	streams.HandleFunc("nest", func(source string) (core.Producer, error) {
+		if name, ok := strings.CutPrefix(source, "nest:local/"); ok {
+			camera, exists := config.Nest.Local[name]
+			if !exists || camera.TokenFile == "" {
+				return nil, errors.New("nest: unknown local camera")
+			}
+			return camera.Dial(func() (string, error) {
+				data, err := os.ReadFile(camera.TokenFile)
+				return strings.TrimSpace(string(data)), err
+			})
+		}
 		return nest.Dial(source)
 	})
 
