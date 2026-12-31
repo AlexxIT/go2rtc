@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/tutk"
@@ -72,7 +73,9 @@ func NewClient(rawURL string) (*Client, error) {
 		return nil, err
 	}
 
-	return &Client{Conn: conn, key: key, model: model, subdid: query.Get("subdid")}, nil
+	c := &Client{Conn: conn, key: key, model: model, subdid: query.Get("subdid"), motorRes: make(chan []byte, 1)}
+	go c.readCommands()
+	return c, nil
 }
 
 type Client struct {
@@ -80,6 +83,9 @@ type Client struct {
 	key    []byte
 	model  string
 	subdid string // camera DID behind a hub (mxiang.camera.mwc10)
+
+	motorMu  sync.Mutex  // one Position question at a time
+	motorRes chan []byte // motor replies (0x113), see readCommands
 }
 
 const (
@@ -202,6 +208,14 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
 	default:
 		data = fmt.Appendf(data, `{"videoquality":-1,"videoquality2":%s,"enableaudio":%s}`, quality, audio)
 	}
+	return c.WriteCommand(data)
+}
+
+// Motor moves a pan/tilt camera one step, the same way the Mi Home app does:
+// operation 1 - left, 2 - right, 3 - up, 4 - down.
+func (c *Client) Motor(operation int) error {
+	data := binary.BigEndian.AppendUint32(nil, cmdMotorReq)
+	data = fmt.Appendf(data, `{"operation":%d}`, operation)
 	return c.WriteCommand(data)
 }
 
