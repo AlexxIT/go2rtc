@@ -2,12 +2,15 @@ package streams
 
 import (
 	"net/http"
+	"strings"
+	"unicode"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/app"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/creds"
 	"github.com/AlexxIT/go2rtc/pkg/probe"
+	"go.yaml.in/yaml/v3"
 )
 
 func apiStreams(w http.ResponseWriter, r *http.Request) {
@@ -52,14 +55,44 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 			name = src
 		}
 
-		if _, err := New(name, query["src"]...); err != nil {
+		sources := query["src"]
+		stream, err := newValidatedStream(sources)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-
-		if err := app.PatchConfig([]string{"streams", name}, query["src"]); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if err = r.ParseForm(); err != nil {
+			http.Error(w, "invalid stream form", http.StatusBadRequest)
+			return
 		}
+
+		config := any(sources)
+		comment := strings.Join(strings.FieldsFunc(r.PostForm.Get("comment"), func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r)
+		}), " ")
+		if comment != "" {
+			items := make([]any, len(sources))
+			items[0] = &yaml.Node{
+				Kind: yaml.ScalarNode, Tag: "!!str", Value: sources[0],
+				LineComment: "# " + comment,
+			}
+			for i := 1; i < len(sources); i++ {
+				items[i] = sources[i]
+			}
+			config = items
+		}
+
+		streamsMu.Lock()
+		defer streamsMu.Unlock()
+		if r.Header.Get("If-None-Match") == "*" && streams[name] != nil {
+			http.Error(w, "stream already exists", http.StatusPreconditionFailed)
+			return
+		}
+		if err := app.PatchConfig([]string{"streams", name}, config); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		streams[name] = stream
 
 	case "PATCH":
 		name := query.Get("name")
@@ -98,11 +131,13 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case "DELETE":
-		Delete(src)
-
+		streamsMu.Lock()
+		defer streamsMu.Unlock()
 		if err := app.PatchConfig([]string{"streams", src}, nil); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
+		delete(streams, src)
 	}
 }
 

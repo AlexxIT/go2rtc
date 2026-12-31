@@ -106,4 +106,4 @@ www_lint_fix:
 	npx --no-install eslint www --ext .js,.html,.mjs --fix
 
 www_test:
-	node --test www/video-rtc.test.mjs
+	node --test www/*.test.mjs

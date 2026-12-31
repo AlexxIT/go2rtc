@@ -40,6 +40,7 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/internal/tapo"
 	"github.com/AlexxIT/go2rtc/internal/tuya"
+	"github.com/AlexxIT/go2rtc/internal/ufanet"
 	"github.com/AlexxIT/go2rtc/internal/unifi"
 	"github.com/AlexxIT/go2rtc/internal/v4l2"
 	"github.com/AlexxIT/go2rtc/internal/webrtc"
@@ -105,6 +106,7 @@ func main() {
 		{"roborock", roborock.Init},
 		{"tapo", tapo.Init},
 		{"tuya", tuya.Init},
+		{"ufanet", ufanet.Init},
 		{"unifi", unifi.Init},
 		{"wyze", wyze.Init},
 		{"xiaomi", xiaomi.Init},
