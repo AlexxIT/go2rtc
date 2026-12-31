@@ -32,6 +32,10 @@ func (m *Muxer) GetInit() ([]byte, error) {
 	mv.WriteMovieHeader()
 
 	for i, codec := range m.codecs {
+		if codec == nil {
+			continue // removed track, the others keep their IDs
+		}
+
 		switch codec.Name {
 		case core.CodecH264:
 			sps, pps := h264.GetParameterSet(codec.FmtpLine)
@@ -103,8 +107,10 @@ func (m *Muxer) GetInit() ([]byte, error) {
 	}
 
 	mv.StartAtom(iso.MoovMvex)
-	for i := range m.codecs {
-		mv.WriteTrackExtend(uint32(i + 1))
+	for i, codec := range m.codecs {
+		if codec != nil {
+			mv.WriteTrackExtend(uint32(i + 1))
+		}
 	}
 	mv.EndAtom() // MVEX
 

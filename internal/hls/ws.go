@@ -30,6 +30,7 @@ func handlerWSHLS(tr *ws.Transport, msg *ws.Message) error {
 	}
 
 	session := NewSession(cons)
+	main := session.Main() // may wait for audio, so before the keepalive starts
 
 	session.alive = time.AfterFunc(keepalive, func() {
 		sessionsMu.Lock()
@@ -45,7 +46,6 @@ func handlerWSHLS(tr *ws.Transport, msg *ws.Message) error {
 
 	go session.Run()
 
-	main := session.Main()
 	tr.Write(&ws.Message{Type: "hls", Value: string(main)})
 
 	return nil

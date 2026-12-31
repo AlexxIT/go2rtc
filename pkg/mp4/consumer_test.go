@@ -3,6 +3,8 @@ package mp4
 import (
 	"bytes"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -178,5 +180,56 @@ func TestConsumerAACEncode(t *testing.T) {
 	}
 	if rtpCodec.PayloadType != 97 {
 		t.Fatal("negotiated AAC codec modified")
+	}
+}
+
+func TestConsumerSilentAudio(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		delay  time.Duration // of the first audio packet
+		tracks int
+	}{
+		{"late audio", 500 * time.Millisecond, 2},
+		{"silent audio", time.Minute, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := NewConsumer(nil)
+				defer c.Stop()
+				video := core.NewReceiver(&core.Media{}, &core.Codec{
+					Name: core.CodecH264, ClockRate: 90000, PayloadType: core.PayloadTypeRAW,
+				})
+				audio := core.NewReceiver(&core.Media{}, &core.Codec{
+					Name: core.CodecAAC, ClockRate: 8000, Channels: 1, FmtpLine: "config=1588", PayloadType: core.PayloadTypeRAW,
+				})
+				for i, track := range []*core.Receiver{video, audio} {
+					if err := c.AddTrack(c.Medias[i], track.Codec, track); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				video.Input(&core.Packet{Payload: []byte{0, 0, 0, 1, 0x65}})
+				synctest.Wait()
+				defer time.AfterFunc(tt.delay, func() {
+					audio.Input(&core.Packet{Payload: []byte{0}})
+				}).Stop()
+
+				init := &core.OnceBuffer{} // keeps the first write and ends WriteTo
+				done := make(chan struct{})
+				go func() {
+					_, _ = c.WriteTo(init)
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second): // players give up waiting after that
+					t.Fatal("no init segment in time")
+				}
+
+				if bytes.Contains(init.Buffer(), []byte("mp4a")) != (tt.tracks == 2) || len(c.Codecs()) != tt.tracks {
+					t.Fatalf("expected %d tracks", tt.tracks)
+				}
+			})
+		})
 	}
 }

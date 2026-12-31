@@ -134,6 +134,13 @@ func (s *Sender) WithParent(parent *Receiver) *Sender {
 	return s
 }
 
+// HasPackets reports whether anything has arrived from the source.
+func (s *Sender) HasPackets() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Packets > 0
+}
+
 func (s *Sender) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

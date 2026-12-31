@@ -3,7 +3,9 @@ package mp4
 import (
 	"errors"
 	"io"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -19,6 +21,7 @@ type Consumer struct {
 	muxer *Muxer
 	mu    sync.Mutex
 	start bool
+	once  sync.Once
 
 	Rotate int `json:"-"`
 	ScaleX int `json:"-"`
@@ -201,7 +204,45 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 	return nil
 }
 
+// Codecs describes the init segment, so it waits for the audio first.
+func (c *Consumer) Codecs() []*core.Codec {
+	c.once.Do(c.dropSilentAudio)
+	// not the senders: a dropped track keeps its sender, but leaves the muxer
+	return slices.DeleteFunc(slices.Clone(c.muxer.codecs), func(codec *core.Codec) bool { return codec == nil })
+}
+
+// dropSilentAudio removes audio tracks that the source declares but never
+// sends, because players don't start until every track has data.
+func (c *Consumer) dropSilentAudio() {
+	video := slices.IndexFunc(c.Senders, func(s *core.Sender) bool { return s.Codec.IsVideo() })
+	if video < 0 {
+		return
+	}
+
+	silent := func(s *core.Sender) bool { return s.Codec.IsAudio() && !s.HasPackets() }
+
+	// Wait 1 second from the first video packet, so a slow source keeps its
+	// audio, but never more than 10 seconds. Longer is risky, Frigate's player
+	// gives up after 3 seconds without the codecs.
+	for total, live := 0, 0; total < 200 && live < 20 && slices.ContainsFunc(c.Senders, silent); total++ {
+		time.Sleep(50 * time.Millisecond)
+		if c.Senders[video].HasPackets() {
+			live++
+		}
+	}
+
+	for trackID, sender := range c.Senders {
+		if silent(sender) {
+			sender.Close()
+			sender.Wait() // no fragments after the track is gone
+			c.muxer.codecs[trackID] = nil
+		}
+	}
+}
+
 func (c *Consumer) WriteTo(wr io.Writer) (int64, error) {
+	c.once.Do(c.dropSilentAudio)
+
 	if len(c.Senders) == 1 && c.Senders[0].Codec.IsAudio() {
 		c.start = true
 	}

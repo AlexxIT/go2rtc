@@ -78,6 +78,7 @@ func handlerStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	session := NewSession(cons)
+	main := session.Main() // may wait for audio, so before the keepalive starts
 	session.alive = time.AfterFunc(keepalive, func() {
 		sessionsMu.Lock()
 		delete(sessions, session.id)
@@ -92,7 +93,7 @@ func handlerStream(w http.ResponseWriter, r *http.Request) {
 
 	go session.Run()
 
-	if _, err := w.Write(session.Main()); err != nil {
+	if _, err := w.Write(main); err != nil {
 		log.Error().Err(err).Caller().Send()
 	}
 }
