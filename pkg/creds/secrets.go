@@ -29,6 +29,7 @@ var secrets []string
 var secretsMu sync.Mutex
 var secretsReplacer *strings.Replacer
 var userinfoRegexp *regexp.Regexp
+var queryRegexp *regexp.Regexp
 
 func getReplacer() *strings.Replacer {
 	secretsMu.Lock()
@@ -49,6 +50,7 @@ func getReplacer() *strings.Replacer {
 
 	if userinfoRegexp == nil {
 		userinfoRegexp = regexp.MustCompile(`://[` + userinfo + `]+@`)
+		queryRegexp = regexp.MustCompile(`(?i)((?:[?&]|\\u0026)(?:` + queryKeys + `)=)` + queryValue)
 	}
 
 	return secretsReplacer
@@ -62,9 +64,18 @@ const (
 	userinfo   = unreserved + subdelims + `%:`
 )
 
+const (
+	// Query params that carry credentials in the stream sources
+	queryKeys = `password|passwd|pass|pwd|token|access_token|refresh_token|x_token|` +
+		`client_secret|client_private|secret|api_key|key|sign|enr`
+	// JSON encoder writes &, < and > as \u0026, \u003c and \u003e
+	queryValue = `(?:[^&#\s"'\\]|\\u003[ce])+`
+)
+
 func SecretString(s string) string {
 	re := getReplacer()
 	s = userinfoRegexp.ReplaceAllString(s, `://***@`)
+	s = queryRegexp.ReplaceAllString(s, `${1}***`)
 	return re.Replace(s)
 }
 

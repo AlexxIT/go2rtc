@@ -2,6 +2,7 @@ package creds
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -77,6 +78,47 @@ func TestStripUserinfo(t *testing.T) {
     - ffmpeg:rtsp://***@10.1.2.3:554/stream1
     - ffmpeg:rtsp://10.1.2.3:554/stream1@#video=copy
 `)
+	}
+}
+
+func TestStripQueryCredentials(t *testing.T) {
+	isolateTestSecrets(t)
+
+	for s, want := range map[string]string{
+		"nest:?client_id=a&client_secret=b&refresh_token=c&project_id=d": "nest:?client_id=a&client_secret=***&refresh_token=***&project_id=d",
+		"ring:?device_id=a&refresh_token=b%3D%3D&snapshot":               "ring:?device_id=a&refresh_token=***&snapshot",
+		"http://10.1.2.3/flv?user=admin&password=p@$$#video=copy":        "http://10.1.2.3/flv?user=admin&password=***#video=copy",
+		"wyze://10.1.2.3?uid=a&enr=b&mac=c":                              "wyze://10.1.2.3?uid=a&enr=***&mac=c",
+		"unifi://10.1.2.3/id?api_key=a":                                  "unifi://10.1.2.3/id?api_key=***",
+		"http://10.1.2.3/?Token=a next":                                  "http://10.1.2.3/?Token=*** next",
+		"exec:ffmpeg -i 'http://10.1.2.3/?pwd=a' -f rtsp {output}":       "exec:ffmpeg -i 'http://10.1.2.3/?pwd=***' -f rtsp {output}",
+		// other params with similar names
+		"rtsp://10.1.2.3/?keyframe=1&tokens=2&monkey=3&key=":  "rtsp://10.1.2.3/?keyframe=1&tokens=2&monkey=3&key=",
+		"rtsp://10.1.2.3/password=a?channel=1#media=password": "rtsp://10.1.2.3/password=a?channel=1#media=password",
+	} {
+		if got := SecretString(s); got != want {
+			t.Errorf("SecretString(%q) = %q, want %q", s, got, want)
+		}
+	}
+}
+
+func TestStripQueryCredentialsJSON(t *testing.T) {
+	isolateTestSecrets(t)
+
+	b, err := json.Marshal(map[string]string{
+		"source": "hass",
+		"url":    "hass://10.1.2.3?password=a<b>c&token=d&entity_id=e",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]string
+	if err = json.Unmarshal([]byte(SecretString(string(b))), &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "hass://10.1.2.3?password=***&token=***&entity_id=e"; got["url"] != want || got["source"] != "hass" {
+		t.Fatalf("got = %v, want url %q", got, want)
 	}
 }
 
