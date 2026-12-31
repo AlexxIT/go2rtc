@@ -150,3 +150,103 @@ func TestLinuxExitWithoutGroupCleanup(t *testing.T) {
 		t.Fatalf("descendant %d was stopped: %s (%v)", pid, stat, err)
 	}
 }
+
+func TestLinuxFastExitWithoutDescendants(t *testing.T) {
+	t.Parallel()
+
+	p, err := Start([]string{"sh", "-c", "trap 'exit 0' INT; echo ready; read _"}, Options{
+		Stdin: true, Stdout: true, KillSignal: syscall.SIGINT, KillTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	_ = p.stdout.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err = bufio.NewReader(p).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	_ = p.Close()
+	if err := wait(t, p); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("waited %v despite no surviving descendants", elapsed)
+	}
+}
+
+func TestStatHasLiveGroupMember(t *testing.T) {
+	t.Parallel()
+
+	// Build /proc/<pid>/stat tails with 18+ fields after "(comm) ".
+	stat := func(comm, state, pgrp, threads string) []byte {
+		// Fields after "(comm) ": state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime prio nice num_threads
+		return []byte(fmt.Sprintf("42 (%s) %s 1 %s 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 %s", comm, state, pgrp, threads))
+	}
+
+	tests := []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"running descendant", stat("child", "S", "100", "1"), true},
+		{"comm with parens and spaces", stat("my (child) 1", "R", "100", "1"), true},
+		{"unrelated pgrp", stat("other", "S", "200", "1"), false},
+		{"dead zombie single thread", stat("gone", "Z", "100", "1"), false},
+		{"zombie leader with live threads", stat("thr", "Z", "100", "2"), true},
+		{"truncated zombie stat", []byte("42 (trunc) Z 1 100"), true},
+		{"malformed stat without paren", []byte("42 bad line"), false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := statHasLiveGroupMember(tt.data, "100"); got != tt.want {
+				t.Fatalf("statHasLiveGroupMember(%q) = %v, want %v", tt.data, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLinuxGraceWithLiveDescendant(t *testing.T) {
+	t.Parallel()
+
+	const grace = 120 * time.Millisecond
+	// Leader exits immediately on TERM while the descendant ignores TERM.
+	p, err := Start([]string{"sh", "-c", "trap 'exit 0' TERM; (trap '' TERM; sleep 60) & echo $!; wait"}, Options{
+		Stdout: true, KillSignal: syscall.SIGTERM, KillTimeout: grace,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	_ = p.stdout.SetReadDeadline(time.Now().Add(5 * time.Second))
+	line, err := bufio.NewReader(p).ReadString('\n')
+	var pid int
+	if _, scanErr := fmt.Sscan(line, &pid); err != nil || scanErr != nil || pid <= 0 {
+		t.Fatalf("ready = %q, %v", line, err)
+	}
+
+	started := time.Now()
+	_ = p.Close()
+	if err := wait(t, p); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed < grace {
+		t.Fatalf("killed descendant after %v, before %v grace period", elapsed, grace)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if os.IsNotExist(err) || (err == nil && strings.Contains(string(stat), ") Z ")) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("descendant %d still running: %s (%v)", pid, stat, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
