@@ -67,7 +67,9 @@ func Init() {
 
 	go func() {
 		for {
-			conn, err := ln.Accept()
+			conn, err := core.Accept(ln, func(err error) {
+				log.Warn().Err(err).Msg("[rtsp] accept")
+			})
 			if err != nil {
 				return
 			}
