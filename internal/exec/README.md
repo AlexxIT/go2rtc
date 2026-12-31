@@ -105,3 +105,18 @@ streams:
     - exec:ffmpeg -hide_banner -f dshow -i "audio=Microphone (High Definition Audio Device)" -c pcm_s16le -ar 16000 -ac 1 -f wav -
     - exec:ffplay -nodisp -i -#backchannel=1
 ```
+
+## Transcoding two-way audio
+
+go2rtc tries direct audio and native conversion first. For a camera that requires a codec such as AAC-ELD, you can configure a local encoder. No encoder is probed or launched by default.
+
+```yaml
+transcode:
+  doorbell_eld: /path/to/encoder#output=eld/16000/1
+```
+
+- The executable reads signed 16-bit little-endian PCM at 16 kHz, mono, from stdin by default. go2rtc can decode a G.722 microphone to that format. Use `#audio=` to specify another input format.
+- Write one audio stream in a NUT container to stdout. Set `#output=` to the codec, sample rate and channels the camera accepts. AAC-ELD requires 480-sample frames. Send diagnostics to stderr.
+- The command comes from local configuration and respects `exec.allow_paths`. The stream starts the process on microphone attachment and stops it when no longer needed.
+
+See the [HomeKit example](../homekit/README.md#two-way-audio).

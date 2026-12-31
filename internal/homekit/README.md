@@ -40,6 +40,21 @@ RTSP link with "normal" audio for any player: `rtsp://192.168.1.123:8554/aqara_g
 
 **This source is in active development!** Tested only with [Aqara Camera Hub G3](https://www.aqara.com/eu/product/camera-hub-g3) (both EU and CN versions).
 
+### Two-way audio
+
+HomeKit cameras and doorbells with a speaker accept two-way audio in the audio codec of the stream: **Opus** or **AAC-ELD**, whichever the camera supports.
+
+- Cameras with Opus work with the microphone of a WebRTC client directly.
+- For an AAC-ELD-only speaker such as the Aqara G410, configure an [external encoder](../exec/README.md#transcoding-two-way-audio) if the microphone cannot send AAC-ELD directly. The example uses a separately supplied FFmpeg with `libfdk_aac`. Use a suitable encoder that you are licensed to run. Other cameras do not need this command.
+
+```yaml
+transcode:
+  eld: ffmpeg -hide_banner -loglevel error -f s16le -ar 16000 -ac 1 -i - -c:a libfdk_aac -profile:a aac_eld -frame_size 480 -b:a 24k -f nut -flush_packets 1 -#output=eld/16000/1
+
+streams:
+  doorbell: homekit://...
+```
+
 ## HomeKit Server
 
 [`new in v1.7.0`](https://github.com/AlexxIT/go2rtc/releases/tag/v1.7.0)

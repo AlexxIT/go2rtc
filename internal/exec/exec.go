@@ -48,6 +48,7 @@ func Init() {
 	streams.MarkInsecure("exec")
 
 	log = app.GetLogger("exec")
+	initTranscoders()
 }
 
 var allowPaths []string

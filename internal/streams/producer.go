@@ -29,6 +29,7 @@ type Producer struct {
 	core.Listener
 
 	url      string
+	factory  func() (core.Producer, error)
 	template string
 
 	conn      core.Producer
@@ -100,6 +101,14 @@ func (p *Producer) SetSource(s string) {
 	}
 }
 
+// Stream-local producers must retain their destination across reconnects.
+func (p *Producer) open(source string) (core.Producer, error) {
+	if p.factory != nil {
+		return p.factory()
+	}
+	return GetProducer(source)
+}
+
 func (p *Producer) Dial() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -110,7 +119,7 @@ func (p *Producer) Dial() error {
 	}
 
 	if p.state == stateNone {
-		conn, err := GetProducer(p.source())
+		conn, err := p.open(p.source())
 		if err != nil {
 			return err
 		}
@@ -280,7 +289,7 @@ func (p *Producer) reconnect(workerID, retry int) {
 	p.mu.Unlock()
 
 	log.Debug().Msgf("[streams] retry=%d to url=%s", retry, source)
-	conn, err := GetProducer(source)
+	conn, err := p.open(source)
 
 	// The last consumer may have left while the producer lock was released.
 	p.mu.Lock()
