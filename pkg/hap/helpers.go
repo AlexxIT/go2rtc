@@ -66,7 +66,7 @@ type JSONCharacters struct {
 }
 
 type JSONCharacter struct {
-	AID    uint8  `json:"aid"`
+	AID    uint64 `json:"aid"`
 	IID    uint64 `json:"iid"`
 	Status any    `json:"status,omitempty"`
 	Value  any    `json:"value,omitempty"`
