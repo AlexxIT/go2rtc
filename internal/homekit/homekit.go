@@ -140,6 +140,7 @@ func streamHandler(rawURL string) (core.Producer, error) {
 		client.MaxWidth = core.Atoi(query.Get("maxwidth"))
 		client.MaxHeight = core.Atoi(query.Get("maxheight"))
 		client.Bitrate = parseBitrate(query.Get("bitrate"))
+		client.Keyframe = query.Get("keyframe")
 	}
 
 	return client, err

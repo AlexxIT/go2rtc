@@ -2,6 +2,7 @@ package srtp
 
 import (
 	"net"
+	"sync"
 	"time"
 
 	"github.com/pion/rtcp"
@@ -25,6 +26,8 @@ type Session struct {
 
 	senderRTCP rtcp.SenderReport
 	senderTime time.Time
+
+	rtcpMu sync.Mutex // SRTCP context is not safe for concurrent use
 }
 
 type Endpoint struct {
@@ -107,11 +110,16 @@ func (s *Session) WriteRTP(packet *rtp.Packet) (int, error) {
 	return s.conn.WriteTo(b, s.Remote.addr)
 }
 
-func (s *Session) WriteRTCP(packet rtcp.Packet) (int, error) {
-	b, err := packet.Marshal()
+// WriteRTCP sends the packets as one compound packet. It is safe for concurrent use.
+func (s *Session) WriteRTCP(packets ...rtcp.Packet) (int, error) {
+	b, err := rtcp.Marshal(packets)
 	if err != nil {
 		return 0, err
 	}
+
+	s.rtcpMu.Lock()
+	defer s.rtcpMu.Unlock()
+
 	b, err = s.Local.srtp.EncryptRTCP(nil, b, nil)
 	if err != nil {
 		return 0, err
