@@ -1,8 +1,15 @@
 package mjpeg
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/AlexxIT/go2rtc/internal/streams"
+	"github.com/AlexxIT/go2rtc/pkg/core"
 )
 
 func TestFrameCacheKey(t *testing.T) {
@@ -54,5 +61,36 @@ func TestFrameCacheKeyIgnoresCacheLifetime(t *testing.T) {
 
 	if short != long {
 		t.Fatalf("cache lifetime must not change the frame cache key: short=%q long=%q", short, long)
+	}
+}
+
+func TestAddConsumerError(t *testing.T) {
+	streams.HandleFunc("mjpegfail", func(string) (core.Producer, error) {
+		return nil, errors.New("dial failed")
+	})
+	_, err := streams.New("mjpegfail", "mjpegfail:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { streams.Delete("mjpegfail") })
+
+	handlers := map[string]http.HandlerFunc{
+		"api/frame.jpeg":   handlerKeyframe,
+		"api/stream.mjpeg": handlerStream,
+		"api/stream.y4m":   apiStreamY4M,
+	}
+
+	for path, handler := range handlers {
+		t.Run(path, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/"+path+"?src=mjpegfail", nil)
+			w := httptest.NewRecorder()
+			handler(w, r)
+			if w.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want %d", w.Code, http.StatusInternalServerError)
+			}
+			if body := w.Body.String(); !strings.Contains(body, "dial failed") {
+				t.Fatalf("body = %q, want the producer error", body)
+			}
+		})
 	}
 }
