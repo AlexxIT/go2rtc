@@ -1,8 +1,11 @@
 package tuya
 
 import (
+	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
@@ -38,5 +41,34 @@ func TestReclockPCM(t *testing.T) {
 	}
 	if want := []uint32{0, 160, 320}; !slices.Equal(raw, want) {
 		t.Errorf("AAC timestamps = %v, want %v", raw, want)
+	}
+}
+
+func TestWaitConnected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var client Client
+		// A late disconnect must not be the only way out of a stalled handshake.
+		time.AfterFunc(time.Minute, func() { client.connected.Done(errors.New("disconnected")) })
+
+		start := time.Now()
+		err := client.waitConnected()
+		if err == nil || err.Error() != "connection timeout" {
+			t.Fatalf("got %v, want connection timeout", err)
+		}
+		if elapsed := time.Since(start); elapsed != 30*time.Second {
+			t.Fatalf("waited %v, want 30s", elapsed)
+		}
+	})
+}
+
+func TestWaitConnectedResult(t *testing.T) {
+	for _, want := range []error{nil, errors.New("disconnected")} {
+		synctest.Test(t, func(t *testing.T) {
+			var client Client
+			time.AfterFunc(time.Second, func() { client.connected.Done(want) })
+			if err := client.waitConnected(); err != want {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+		})
 	}
 }
