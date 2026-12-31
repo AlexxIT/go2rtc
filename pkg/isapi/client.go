@@ -31,7 +31,11 @@ func Dial(rawURL string) (*Client, error) {
 		return nil, err
 	}
 
-	u.Scheme = "http"
+	if u.Port() == "443" {
+	    u.Scheme = "https"
+	} else {
+	    u.Scheme = "http"
+	}
 	u.Path = ""
 
 	client := &Client{url: u.String()}
