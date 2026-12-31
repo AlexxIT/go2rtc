@@ -470,10 +470,6 @@ func reclockPCM(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 }
 
 func (c *Client) Start() error {
-	if len(c.conn.Receivers) == 0 {
-		return errors.New("tuya: no receivers")
-	}
-
 	var video, audio *core.Receiver
 	for _, receiver := range c.conn.Receivers {
 		if receiver.Codec.IsVideo() {
@@ -495,6 +491,8 @@ func (c *Client) Start() error {
 		c.setHandler(*c.audioSSRC, reclockPCM(audio.Codec, audio.WriteRTP))
 	}
 
+	// Run until the connection closes, also without receivers (a talk-only
+	// source): returning early makes the stream redial the camera.
 	return c.conn.Start()
 }
 
