@@ -120,6 +120,7 @@ func rtspHandler(rawURL string) (core.Producer, error) {
 		conn.Media = query.Get("media")
 		conn.Timeout = time.Duration(core.Atoi(query.Get("timeout"))) * time.Second
 		conn.Transport = query.Get("transport")
+		conn.Scale = query.Get("scale")
 	} else {
 		conn.Backchannel = true
 	}

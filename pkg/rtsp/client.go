@@ -454,6 +454,9 @@ func (c *Conn) setupMedia(media *core.Media) (byte, error) {
 
 func (c *Conn) Play() (err error) {
 	req := &tcp.Request{Method: MethodPlay, URL: c.URL}
+	if c.Scale != "" {
+		req.Header = map[string][]string{"Scale": {c.Scale}}
+	}
 	return c.WriteRequest(req)
 }
 
