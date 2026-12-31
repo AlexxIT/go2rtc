@@ -211,6 +211,7 @@ func inputWebRTC(w http.ResponseWriter, r *http.Request) {
 
 	if err = prod.SetOffer(string(offer)); err != nil {
 		log.Warn().Err(err).Caller().Send()
+		_ = prod.Close()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -218,6 +219,7 @@ func inputWebRTC(w http.ResponseWriter, r *http.Request) {
 	answer, err := prod.GetCompleteAnswer(GetCandidates(), FilterCandidate)
 	if err != nil {
 		log.Warn().Err(err).Caller().Send()
+		_ = prod.Close()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
