@@ -27,6 +27,8 @@ func NewStream(
 		return nil, err
 	}
 
+	stream.fitVideo(videoCodec)
+
 	if err := stream.ExchangeEndpoints(videoSession, audioSession); err != nil {
 		return nil, err
 	}
@@ -105,6 +107,37 @@ func (s *Stream) GetFreeStream() error {
 	}
 
 	return errors.New("hap: no free streams")
+}
+
+// fitVideo swaps a resolution the chosen service doesn't list for the largest
+// one it does. The services of one camera can differ: the second service of
+// an Aqara G4 doorbell stops at 1280x720, and when the first is in use
+// (another viewer) it accepts a 1920x1080 request and then sends nothing.
+func (s *Stream) fitVideo(codec *VideoCodecConfiguration) {
+	char := s.service.GetCharacter(TypeSupportedVideoStreamConfiguration)
+	if char == nil || len(codec.VideoAttrs) == 0 {
+		return
+	}
+
+	var conf SupportedVideoStreamConfiguration
+	if char.ReadTLV8(&conf) != nil || len(conf.Codecs) == 0 {
+		return
+	}
+
+	want := codec.VideoAttrs[0]
+	var best VideoCodecAttributes
+	for _, attrs := range conf.Codecs[0].VideoAttrs {
+		if attrs.Width == want.Width && attrs.Height == want.Height {
+			return
+		}
+		area := int(attrs.Width) * int(attrs.Height)
+		if area <= int(want.Width)*int(want.Height) && area > int(best.Width)*int(best.Height) {
+			best = attrs
+		}
+	}
+	if best.Width != 0 {
+		codec.VideoAttrs[0] = best
+	}
 }
 
 func (s *Stream) ExchangeEndpoints(videoSession, audioSession *srtp.Session) error {
