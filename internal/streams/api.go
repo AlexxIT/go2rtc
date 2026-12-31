@@ -34,14 +34,21 @@ func apiStreams(w http.ResponseWriter, r *http.Request) {
 		cons := probe.Create("probe", query)
 		if len(cons.Medias) != 0 {
 			cons.WithRequest(r)
+
+			// Keep unused producers open until the response is written, so it
+			// includes medias of a separate backchannel source.
+			stream.pending.Add(1)
+			defer func() {
+				stream.pending.Add(-1)
+				stream.RemoveConsumer(cons)
+			}()
+
 			if err := stream.AddConsumer(cons); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
 
 			api.ResponsePrettyJSON(w, stream)
-
-			stream.RemoveConsumer(cons)
 		} else {
 			api.ResponsePrettyJSON(w, stream)
 		}

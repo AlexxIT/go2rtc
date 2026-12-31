@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/internal/app"
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/probe"
 )
 
 func TestAPIStreamsConcurrentAccess(t *testing.T) {
@@ -119,5 +121,73 @@ func TestAPISchemesNoDuplicates(t *testing.T) {
 	}
 	if want := []string{"duplicate"}; !slices.Equal(schemes, want) {
 		t.Fatalf("schemes = %v, want %v", schemes, want)
+	}
+}
+
+// marshalTestProducer runs a hook while the response is being built.
+type marshalTestProducer struct {
+	backchannelTestProducer
+	onMarshal func()
+}
+
+func (p *marshalTestProducer) MarshalJSON() ([]byte, error) {
+	p.onMarshal()
+	return json.Marshal(p.Connection)
+}
+
+func TestAPIStreamsProbeSeparateBackchannel(t *testing.T) {
+	resetTestStreams(t)
+
+	// Two-way audio may be a separate source, for example: rtsp + dvrip backchannel.
+	video := &marshalTestProducer{}
+	video.done = make(chan struct{})
+	video.Medias = []*core.Media{
+		{Kind: core.KindVideo, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{{Name: core.CodecH264, ClockRate: 90000}}},
+	}
+	talk := &backchannelTestProducer{done: make(chan struct{})}
+	talk.Medias = []*core.Media{
+		{Kind: core.KindAudio, Direction: core.DirectionSendonly, Codecs: []*core.Codec{{Name: core.CodecPCMA, ClockRate: 8000}}},
+	}
+	HandleFunc("probevideo", func(string) (core.Producer, error) { return video, nil })
+	HandleFunc("probetalk", func(string) (core.Producer, error) { return talk, nil })
+
+	stream, err := New("camera", "probevideo:", "probetalk:")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another viewer leaving at the same time must not close the source either.
+	viewer := probe.Create("preload", url.Values{"video": {""}})
+	if err = stream.AddConsumer(viewer); err != nil {
+		t.Fatal(err)
+	}
+	video.onMarshal = func() { stream.RemoveConsumer(viewer) }
+
+	w := httptest.NewRecorder()
+	apiStreams(w, httptest.NewRequest(http.MethodGet, "/api/streams?src=camera&video=all&audio=all&microphone", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
+	}
+
+	var info struct {
+		Producers []struct {
+			Medias []string `json:"medias"`
+		} `json:"producers"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Producers) != 2 || !slices.Equal(info.Producers[1].Medias, []string{"audio, sendonly, PCMA/8000"}) {
+		t.Fatalf("backchannel is missing from the probe: %s", w.Body)
+	}
+
+	// The probe must neither occupy the speaker nor keep the sources open.
+	if len(talk.Senders) != 0 {
+		t.Fatal("probe opened a backchannel")
+	}
+	for _, prod := range stream.producers {
+		if prod.connection() != nil {
+			t.Fatalf("probe left %s open", prod.url)
+		}
 	}
 }
