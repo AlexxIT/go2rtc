@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -36,7 +37,8 @@ func (c *Client) Connect(clientID, username, password string) (err error) {
 	}
 
 	if !bytes.Equal(b, []byte{CONNACK, 2, 0, 0}) {
-		return errors.New("wrong login")
+		// b[3] - return code: 4 - bad user name or password, 5 - not authorized
+		return fmt.Errorf("wrong login: connack code %d", b[3])
 	}
 
 	return

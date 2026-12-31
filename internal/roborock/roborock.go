@@ -3,6 +3,8 @@ package roborock
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"sync"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/streams"
@@ -12,10 +14,54 @@ import (
 
 func Init() {
 	streams.HandleFunc("roborock", func(source string) (core.Producer, error) {
-		return roborock.Dial(source)
+		return roborock.Dial(freshSource(source))
 	})
 
 	api.HandleFunc("api/roborock", apiHandle)
+}
+
+// Refresh - optional hook, reloads Auth from an external storage (ex. Home
+// Assistant config), because Roborock tokens change after each new login
+var Refresh func()
+
+var refreshMu sync.Mutex
+
+// freshSource - replace outdated tokens in the roborock link with the current
+// tokens of the same account
+func freshSource(source string) string {
+	refreshMu.Lock()
+	defer refreshMu.Unlock()
+
+	if Refresh != nil {
+		Refresh()
+	}
+
+	if Auth.UserData == nil {
+		return source
+	}
+
+	u, err := url.Parse(source)
+	if err != nil {
+		return source
+	}
+
+	iot := &Auth.UserData.IoT
+	query := u.Query()
+
+	// only for the same account and only if we have both tokens
+	if query.Get("u") != iot.User || iot.Pass == "" || iot.Domain == "" {
+		return source
+	}
+
+	// keep the link as is if tokens were not changed
+	if query.Get("s") == iot.Pass && query.Get("k") == iot.Domain {
+		return source
+	}
+
+	query.Set("s", iot.Pass)
+	query.Set("k", iot.Domain)
+	u.RawQuery = query.Encode()
+	return u.String()
 }
 
 var Auth struct {
