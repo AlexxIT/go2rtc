@@ -19,7 +19,8 @@ func rtcpReadDone(err error) bool {
 
 // readRTCP reads RTCP from one sender until it is closed. Reading keeps Pion's
 // interceptors (ex. the NACK responder) running. PLI/FIR ask the source of
-// the track for a keyframe, if there is a track.
+// the track for a keyframe, a NACK for a burst turns on its pacing, if there is
+// a track.
 // The interceptors return a broken or too large packet as a read error: skip
 // it, end only when the reader is closed or too many reads in a row failed.
 func readRTCP(sender *webrtc.RTPSender) {
@@ -42,9 +43,17 @@ func readRTCP(sender *webrtc.RTPSender) {
 		}
 		pkts, _ := rtcp.Unmarshal(b[:n])
 		for _, pkt := range pkts {
-			switch pkt.(type) {
+			switch pkt := pkt.(type) {
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
 				track.requestKeyframe()
+			case *rtcp.TransportLayerNack:
+				var lost int
+				for _, pair := range pkt.Nacks {
+					lost += len(pair.PacketList())
+				}
+				if lost >= pacingMinLost {
+					track.lossy.Store(true)
+				}
 			}
 		}
 	}
