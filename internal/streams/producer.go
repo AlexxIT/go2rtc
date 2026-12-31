@@ -38,6 +38,7 @@ type Producer struct {
 	state    state
 	mu       sync.Mutex
 	workerID int
+	closed   bool
 
 	// infoMu protects url and conn for readers that must not wait for
 	// Dial or reconnect. Connection writes also hold mu.
@@ -103,6 +104,10 @@ func (p *Producer) SetSource(s string) {
 func (p *Producer) Dial() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	if p.closed {
+		return errors.New("stream deleted")
+	}
 
 	// Let new consumers try other producers instead of waiting for reconnect.
 	if p.state == stateReconnect {
@@ -398,6 +403,22 @@ func (p *Producer) stopUnusedLocked() {
 		}
 	}
 
+	p.stopLocked()
+}
+
+// A consumer may already have a reference to a deleted stream.
+func (p *Producer) close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.state != stateExternal {
+		p.closed = true
+		p.stopLocked()
+	}
+}
+
+// Caller holds p.mu.
+func (p *Producer) stopLocked() {
 	switch p.state {
 	case stateExternal:
 		log.Trace().Msgf("[streams] skip stop external producer")

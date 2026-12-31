@@ -168,9 +168,30 @@ func Get(name string) *Stream {
 }
 
 func Delete(name string) {
+	// Stopping a producer may itself need access to the registry.
+	if stream := removeStream(name); stream != nil {
+		for _, producer := range stream.getProducers() {
+			producer.close()
+		}
+	}
+}
+
+// removeStream returns the stream only when its last name is removed.
+func removeStream(name string) *Stream {
 	streamsMu.Lock()
 	defer streamsMu.Unlock()
+
+	stream := streams[name]
+	if stream == nil {
+		return nil
+	}
 	delete(streams, name)
+	for _, other := range streams {
+		if other == stream {
+			return nil
+		}
+	}
+	return stream
 }
 
 func GetAllNames() []string {

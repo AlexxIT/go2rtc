@@ -300,6 +300,88 @@ func TestStopDuringReconnect(t *testing.T) {
 	}
 }
 
+func TestDeleteRunningProducer(t *testing.T) {
+	resetTestStreams(t)
+
+	conn := newReconnectTestProducer()
+	external := newReconnectTestProducer()
+	p := &Producer{conn: conn, state: stateTracks}
+	s := &Stream{producers: []*Producer{p}}
+	s.AddProducer(external)
+	streams["camera"] = s
+	p.start()
+
+	Delete("camera")
+	Delete("camera")
+	select {
+	case <-conn.done:
+	default:
+		t.Fatal("running producer was not stopped")
+	}
+	select {
+	case <-external.done:
+		t.Fatal("external producer was stopped")
+	default:
+	}
+}
+
+func TestDeleteDuringReconnect(t *testing.T) {
+	resetTestStreams(t)
+
+	p := &Producer{url: "reconnect:camera", conn: newReconnectTestProducer(), state: stateStart}
+	streams["camera"] = &Stream{producers: []*Producer{p}}
+	replacement := newReconnectTestProducer()
+	HandleFunc("reconnect", func(string) (core.Producer, error) {
+		Delete("camera")
+		return replacement, nil
+	})
+
+	p.reconnect(0, 0)
+	if p.conn != nil || p.state != stateNone {
+		t.Fatal("in-flight reconnect restored a deleted stream")
+	}
+	select {
+	case <-replacement.done:
+	default:
+		t.Fatal("unused replacement was not stopped")
+	}
+	if p.Dial() == nil {
+		t.Fatal("stale reference reopened a deleted producer")
+	}
+}
+
+func TestDeleteDuringReconnectBackoff(t *testing.T) {
+	resetTestStreams(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		HandleFunc("reconnect", func(string) (core.Producer, error) {
+			attempts++
+			return nil, errors.New("camera offline")
+		})
+
+		p := &Producer{url: "reconnect:camera", conn: newReconnectTestProducer(), state: stateStart}
+		s := &Stream{producers: []*Producer{p}}
+		streams["camera"] = s
+		streams["alias"] = s
+		p.reconnect(0, 0)
+
+		Delete("camera")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if attempts != 2 || Get("alias") != s {
+			t.Fatal("removing one name stopped a shared stream")
+		}
+
+		Delete("alias")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if attempts != 2 || p.conn != nil {
+			t.Fatal("producer kept reconnecting after deleting the last name")
+		}
+	})
+}
+
 func TestStopDuringReconnectBackoff(t *testing.T) {
 	resetTestStreams(t)
 
