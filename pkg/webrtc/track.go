@@ -2,6 +2,7 @@ package webrtc
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
@@ -16,6 +17,7 @@ type Track struct {
 	ssrc     uint32
 	writer   webrtc.TrackLocalWriter
 	sender   *core.Sender // asked for a keyframe on PLI/FIR
+	lossy    atomic.Bool  // the viewer has lost a burst of packets
 	mu       sync.Mutex
 	// G.711 timestamps survive replacing a sender with a new input format.
 	audioTimestamp uint32

@@ -62,6 +62,9 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		c.Send += packet.MarshalSize()
 		_ = localTrack.writeRTP(payloadType, packet, frameSize)
 	}
+	if media.Kind == core.KindVideo {
+		sender.Handler = paceVideo(localTrack, sender.Handler)
+	}
 
 	// Build the pipeline from output to input: each wrapper runs before
 	// the handler it wraps. Choose the output encoding from negotiation;

@@ -25,6 +25,7 @@ require (
 	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
+	golang.org/x/time v0.16.0
 )
 
 require (
@@ -38,5 +39,4 @@ require (
 	github.com/pion/transport/v5 v5.1.6 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/time v0.16.0 // indirect
 )
