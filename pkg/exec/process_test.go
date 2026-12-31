@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -32,6 +34,33 @@ func TestHelperProcess(t *testing.T) {
 		for {
 			time.Sleep(time.Hour)
 		}
+	case "soft-stream", "soft-wait":
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		_, _ = io.WriteString(os.Stdout, "ready\n")
+		chunk := bytes.Repeat([]byte("m"), 64<<10)
+		if os.Args[len(os.Args)-1] == "soft-stream" {
+			for {
+				select {
+				case <-sig:
+					goto cleanup
+				default:
+					if _, err := os.Stdout.Write(chunk); err != nil {
+						os.Exit(13)
+					}
+				}
+			}
+		} else {
+			<-sig
+			time.Sleep(100 * time.Millisecond)
+		}
+	cleanup:
+		for i := 0; i < 4; i++ {
+			if _, err := os.Stdout.Write(chunk); err != nil {
+				os.Exit(13)
+			}
+		}
+		_, _ = io.WriteString(os.Stderr, "cleaned")
 	default:
 		os.Exit(99)
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 )
 
@@ -45,6 +46,13 @@ type Process struct {
 
 	readTimer, writeTimer *pipeTimer
 
+	softKill   bool
+	drainOnce  sync.Once
+	drainMu    sync.Mutex
+	readClosed bool
+	reading    bool
+	readDone   chan struct{}
+
 	cancel context.CancelCauseFunc
 	done   chan struct{}
 	err    error
@@ -57,8 +65,9 @@ func Start(args []string, opt Options) (*Process, error) {
 	}
 
 	p := &Process{
-		stderr: tailBuffer{output: opt.Stderr},
-		done:   make(chan struct{}),
+		stderr:   tailBuffer{output: opt.Stderr},
+		done:     make(chan struct{}),
+		softKill: opt.KillSignal != nil && opt.KillSignal != os.Kill,
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	// Do not enable platform-specific termination behavior unless requested.
@@ -135,8 +144,13 @@ func (p *Process) run(ctx context.Context, cmd *exec.Cmd, opt Options) {
 	}
 
 	// The child no longer needs stdin. Keep stdout open so that the caller
-	// can consume any remaining output before calling Close.
+	// can consume any remaining output before calling Close. If Close already
+	// kept stdout open to drain during a soft stop, release it before Wait
+	// returns even if a descendant still holds the write end open.
 	_ = p.CloseStdin()
+	if p.isReadClosed() {
+		_ = closeFile(p.stdout)
+	}
 
 	// Closing done publishes err to all current and future Wait callers.
 	close(p.done)
@@ -153,10 +167,27 @@ func (p *Process) Close() error {
 }
 
 func (p *Process) abort(cause error) {
-	// Notify the waiter before closing the pipes, since the close itself
-	// may block until the child stops using them.
+	// Notify the waiter before closing or draining the pipes, since the close
+	// itself may block until the child stops using them.
 	p.cancel(cause)
+	// On an intentional soft stop with native pipe deadlines, keep stdout open
+	// and drain it in the background so the child can finish graceful shutdown
+	// without hitting SIGPIPE or blocking on a full pipe buffer.
+	if cause == nil && p.softKill && p.stdout != nil && p.readTimer == nil && !p.isDone() {
+		_ = p.CloseStdin()
+		p.closeStdoutSoft()
+		return
+	}
 	p.closePipes()
+}
+
+func (p *Process) isDone() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Done closes after the child has been reaped and stderr has been drained
@@ -186,6 +217,82 @@ func (p *Process) CloseStdin() error {
 func (p *Process) closePipes() {
 	p.readTimer.close()
 	_ = p.CloseStdin()
+	p.drainMu.Lock()
+	p.readClosed = true
+	p.drainMu.Unlock()
+	_ = closeFile(p.stdout)
+}
+
+func (p *Process) isReadClosed() bool {
+	p.drainMu.Lock()
+	closed := p.readClosed
+	p.drainMu.Unlock()
+	return closed
+}
+
+func (p *Process) beginRead() bool {
+	p.drainMu.Lock()
+	defer p.drainMu.Unlock()
+	if p.readClosed {
+		return false
+	}
+	p.reading = true
+	return true
+}
+
+func (p *Process) endRead() bool {
+	p.drainMu.Lock()
+	closed := p.readClosed
+	p.reading = false
+	ch := p.readDone
+	p.readDone = nil
+	p.drainMu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+	return closed
+}
+
+func (p *Process) closeStdoutSoft() {
+	p.drainMu.Lock()
+	if p.readClosed {
+		p.drainMu.Unlock()
+		return
+	}
+	p.readClosed = true
+	var waitCh chan struct{}
+	if p.reading {
+		waitCh = make(chan struct{})
+		p.readDone = waitCh
+	}
+	// Wake any blocked Read without closing the fd, avoiding SIGPIPE.
+	_ = p.stdout.SetReadDeadline(time.Unix(1, 0))
+	p.drainMu.Unlock()
+
+	p.drainOnce.Do(func() {
+		go p.drainStdout(waitCh)
+	})
+}
+
+func (p *Process) drainStdout(waitCh chan struct{}) {
+	if waitCh != nil {
+		<-waitCh
+	}
+	_ = p.stdout.SetReadDeadline(time.Time{})
+
+	// Close stdout once the process exits in case a descendant inherited the
+	// write end and keeps io.Copy from observing EOF.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		select {
+		case <-p.done:
+			_ = closeFile(p.stdout)
+		case <-stop:
+		}
+	}()
+
+	_, _ = io.Copy(io.Discard, p.stdout)
 	_ = closeFile(p.stdout)
 }
 
