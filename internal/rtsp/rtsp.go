@@ -19,11 +19,12 @@ import (
 func Init() {
 	var conf struct {
 		Mod struct {
-			Listen       string `yaml:"listen" json:"listen"`
-			Username     string `yaml:"username" json:"-"`
-			Password     string `yaml:"password" json:"-"`
-			DefaultQuery string `yaml:"default_query" json:"default_query"`
-			PacketSize   uint16 `yaml:"pkt_size" json:"pkt_size,omitempty"`
+			Listen       string  `yaml:"listen" json:"listen"`
+			Username     string  `yaml:"username" json:"-"`
+			Password     string  `yaml:"password" json:"-"`
+			DefaultQuery string  `yaml:"default_query" json:"default_query"`
+			PacketSize   uint16  `yaml:"pkt_size" json:"pkt_size,omitempty"`
+			Routes       []route `yaml:"routes" json:"routes,omitempty"`
 		} `yaml:"rtsp"`
 	}
 
@@ -32,6 +33,7 @@ func Init() {
 	conf.Mod.DefaultQuery = "video&audio"
 
 	app.LoadConfig(&conf)
+	routes = conf.Mod.Routes
 	app.Info["rtsp"] = conf.Mod
 
 	log = app.GetLogger("rtsp")
@@ -89,6 +91,7 @@ var Port string
 
 var log zerolog.Logger
 var defaultMedias []*core.Media
+var routes []route
 
 // rtspLocation expands a local stream name without redirecting regular RTSP URLs.
 func rtspLocation(source string) (string, error) {
@@ -184,7 +187,7 @@ func tcpHandler(conn *rtsp.Conn) {
 				return
 			}
 
-			name = conn.URL.Path[1:]
+			name = resolveStreamName(conn.URL, routes)
 
 			stream := streams.Get(name)
 			if stream == nil {

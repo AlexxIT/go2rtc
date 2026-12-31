@@ -557,6 +557,34 @@
         },
         "pkt_size": {
           "type": "integer"
+        },
+        "routes": {
+          "description": "Ordered RTSP read routes. The first matching path and query rule selects an existing stream.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "stream"],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "description": "Exact URL path, including the leading slash.",
+                "type": "string",
+                "pattern": "^/"
+              },
+              "query": {
+                "description": "Exact query parameter values. Other parameters are allowed.",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "stream": {
+                "description": "Name of an existing go2rtc stream.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         }
       }
     },

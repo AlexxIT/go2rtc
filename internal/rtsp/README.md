@@ -89,6 +89,52 @@ By default go2rtc provide RTSP-stream with only one first video and only one fir
 
 Read more about [codecs filters](../../README.md#codecs-filters).
 
+### Route client URLs to streams
+
+Some clients, such as Dahua indoor monitors, build a fixed RTSP path and select
+the camera or stream quality through query parameters. Optional `rtsp.routes`
+maps these requests to existing go2rtc streams:
+
+```yaml
+rtsp:
+  routes:
+    - path: /cam/realmonitor
+      query:
+        channel: "1"
+        subtype: "0"
+      stream: front
+    - path: /cam/realmonitor
+      query:
+        channel: "1"
+        subtype: "1"
+      stream: front_sub
+    - path: /cam/realmonitor
+      query:
+        channel: "2"
+      stream: back
+```
+
+For example, `/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif`
+selects `front_sub`. The target names must already exist under `streams`.
+
+- Rules are evaluated in order; the first matching rule wins. Put specific rules
+  before more general rules.
+- The decoded URL path and every configured query parameter must match exactly.
+  Query order and extra parameters do not affect matching. Quote numeric values
+  in YAML. A missing or repeated configured parameter does not match; malformed
+  query strings do not match any route.
+- Omitting `query` makes a rule an alias for the exact path.
+- If no rule matches, the normal stream lookup by URL path is used. A matching
+  rule with an unavailable target does not fall back to another stream.
+- Authentication, codec filters and two-way audio options still apply to the
+  original request. Routes only affect RTSP reads (`DESCRIBE`), not publishers
+  (`ANNOUNCE`). They do not add Dahua's proprietary login protocol or replace
+  ONVIF setup required by a client.
+- Restart go2rtc after changing routes. When using Frigate, place `rtsp` beside
+  `streams` inside its `go2rtc` section.
+
+Related feature request: [AlexxIT/go2rtc#1248](https://github.com/AlexxIT/go2rtc/issues/1248).
+
 ## Streaming ingest
 
 ```shell
