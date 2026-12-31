@@ -24,6 +24,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/AlexxIT/go2rtc/pkg/transcode"
 	"github.com/AlexxIT/go2rtc/pkg/xnet"
+	"github.com/pion/rtp"
 )
 
 // Deprecated: should be rewritten to core.Connection
@@ -43,6 +44,13 @@ type Client struct {
 	conn2 net.Conn
 
 	decrypt func(b []byte) ([]byte, error)
+
+	// stream reader state, shared by probe and Handle
+	reader  *multipart.Reader
+	demux   *mpegts.Demuxer
+	part    *bytes.Reader
+	convert func([]byte) []byte
+	packets core.Probe
 
 	session1 string
 	session2 string
@@ -210,15 +218,68 @@ func (c *Client) SetupStream() (err error) {
 
 // Handle - first run will be in probe state
 func (c *Client) Handle() error {
-	rd := multipart.NewReader(c.conn1, "--device-stream-boundary--")
-	demux := mpegts.NewDemuxer()
+	for {
+		// packets read during the probe go first
+		pkt := c.packets.Pop()
+		if pkt == nil {
+			var err error
+			if pkt, err = c.readPacket(); err != nil {
+				return err
+			}
+		}
 
-	var convert func([]byte) []byte
+		for _, receiver := range c.receivers {
+			if receiver.ID == pkt.PayloadType {
+				mpegts.TimestampToRTP(pkt, receiver.Codec)
+				receiver.WriteRTP(pkt)
+				break
+			}
+		}
+	}
+}
+
+// readPacket returns the next MPEG-TS packet from conn1.
+// The reader state is kept in the client, so probe and Handle
+// continue reading the same stream.
+func (c *Client) readPacket() (*rtp.Packet, error) {
+	if c.reader == nil {
+		c.reader = multipart.NewReader(c.conn1, "--device-stream-boundary--")
+		c.demux = mpegts.NewDemuxer()
+	}
 
 	for {
-		p, err := rd.NextRawPart()
+		if c.part != nil {
+			pkt, err := c.demux.ReadPacket(c.part)
+			if pkt != nil && err != io.EOF {
+				if err != nil {
+					return nil, err
+				}
+
+				if pkt.PayloadType == mpegts.StreamTypePCMUTapo {
+					// TODO: rewrite this part in the future
+					// Some cameras in the new firmware began to use PCMU/16000.
+					// https://github.com/AlexxIT/go2rtc/issues/1954
+					// I don't know why Tapo considers this an improvement. The codec is no better than the previous one.
+					// Unfortunately, we don't know in advance what codec the camera will use.
+					// Therefore, it's easier to transcode to a standard codec that all Tapo cameras have.
+					if c.convert == nil {
+						c.convert = transcode.Bytes(
+							&core.Codec{Name: core.CodecPCMA, ClockRate: 8000},
+							&core.Codec{Name: core.CodecPCMU, ClockRate: 16000},
+						)
+					}
+					pkt.PayloadType = mpegts.StreamTypePCMATapo
+					pkt.Payload = c.convert(pkt.Payload)
+				}
+
+				return pkt, nil
+			}
+			c.part = nil
+		}
+
+		p, err := c.reader.NextRawPart()
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		if ct := p.Header.Get("Content-Type"); ct != "video/mp2t" {
@@ -227,60 +288,25 @@ func (c *Client) Handle() error {
 
 		size, err := xnet.ContentLength(p.Header, maxPartSize)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if size <= 0 {
-			return errors.New("empty part")
+			return nil, errors.New("empty part")
 		}
 
 		body := make([]byte, size)
 
 		if _, err = io.ReadFull(p, body); err != nil {
-			return err
+			return nil, err
 		}
 
 		c.recv += int(size)
 
 		body, err = c.decrypt(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		bytesRd := bytes.NewReader(body)
-
-		for {
-			pkt, err2 := demux.ReadPacket(bytesRd)
-			if pkt == nil || err2 == io.EOF {
-				break
-			}
-			if err2 != nil {
-				return err2
-			}
-
-			if pkt.PayloadType == mpegts.StreamTypePCMUTapo {
-				// TODO: rewrite this part in the future
-				// Some cameras in the new firmware began to use PCMU/16000.
-				// https://github.com/AlexxIT/go2rtc/issues/1954
-				// I don't know why Tapo considers this an improvement. The codec is no better than the previous one.
-				// Unfortunately, we don't know in advance what codec the camera will use.
-				// Therefore, it's easier to transcode to a standard codec that all Tapo cameras have.
-				if convert == nil {
-					convert = transcode.Bytes(
-						&core.Codec{Name: core.CodecPCMA, ClockRate: 8000},
-						&core.Codec{Name: core.CodecPCMU, ClockRate: 16000},
-					)
-				}
-				pkt.PayloadType = mpegts.StreamTypePCMATapo
-				pkt.Payload = convert(pkt.Payload)
-			}
-
-			for _, receiver := range c.receivers {
-				if receiver.ID == pkt.PayloadType {
-					mpegts.TimestampToRTP(pkt, receiver.Codec)
-					receiver.WriteRTP(pkt)
-					break
-				}
-			}
-		}
+		c.part = bytes.NewReader(body)
 	}
 }
 
