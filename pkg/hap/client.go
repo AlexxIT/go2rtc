@@ -345,7 +345,22 @@ func (c *Client) PutCharacters(characters ...*Character) error {
 		return err
 	}
 
-	_, _ = io.ReadAll(res.Body) // important to "clear" body
+	data, err := io.ReadAll(res.Body) // important to "clear" body
+	if err != nil {
+		return err
+	}
+
+	// the camera can refuse a value with a successful HTTP status
+	if res.StatusCode == http.StatusMultiStatus {
+		if err = json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		for _, char := range v.Value {
+			if char.Status != nil && char.Status != 0.0 {
+				return fmt.Errorf("hap: can't write characteristic %d, status: %v", char.IID, char.Status)
+			}
+		}
+	}
 
 	return nil
 }

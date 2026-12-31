@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -28,6 +29,10 @@ type Client struct {
 	audioSession *srtp.Session
 
 	stream *camera.Stream
+
+	mu       sync.Mutex       // protects stream, talk and Senders
+	talk     core.HandlerFunc // not nil while the camera can play audio
+	talkNext time.Time
 
 	MaxWidth  int `json:"-"`
 	MaxHeight int `json:"-"`
@@ -123,6 +128,10 @@ func (c *Client) GetMedias() []*core.Media {
 		},
 	}
 
+	if media := talkMedia(acc, c.audioConfig.Codecs); media != nil {
+		c.Medias = append(c.Medias, media)
+	}
+
 	return c.Medias
 }
 
@@ -142,16 +151,13 @@ func (c *Client) Start() error {
 	audioCodec := trackToAudio(audioTrack, &c.audioConfig.Codecs[0])
 
 	c.videoSession = &srtp.Session{Local: c.srtpEndpoint()}
-	c.audioSession = &srtp.Session{Local: c.srtpEndpoint()}
+	// same values as in the camera.NewStream
+	c.audioSession = &srtp.Session{Local: c.srtpEndpoint(), PayloadType: 110, RTCPInterval: 5 * time.Second}
 
-	var err error
-	c.stream, err = camera.NewStream(c.hap, videoCodec, audioCodec, c.videoSession, c.audioSession, c.Bitrate)
+	stream, err := camera.NewStream(c.hap, videoCodec, audioCodec, c.videoSession, c.audioSession, c.Bitrate)
 	if err != nil {
 		return err
 	}
-
-	c.srtp.AddSession(c.videoSession)
-	c.srtp.AddSession(c.audioSession)
 
 	deadline := time.NewTimer(core.ConnDeadline)
 
@@ -180,12 +186,28 @@ func (c *Client) Start() error {
 		c.audioSession.OnReadRTP = timekeeper(c.audioSession.OnReadRTP)
 	}
 
+	// packets can arrive right after this, so handlers should be already set
+	if err = errors.Join(c.srtp.AddSession(c.videoSession), c.srtp.AddSession(c.audioSession)); err != nil {
+		c.srtp.DelSession(c.videoSession)
+		c.srtp.DelSession(c.audioSession)
+		return err
+	}
+
+	c.mu.Lock()
+	c.stream = stream
+	if isTalkCodec(*audioCodec) {
+		c.startTalk()
+	}
+	c.mu.Unlock()
+
 	<-deadline.C
 
 	return nil
 }
 
 func (c *Client) Stop() error {
+	c.stopTalk()
+
 	if c.videoSession != nil && c.videoSession.Remote != nil {
 		c.srtp.DelSession(c.videoSession)
 	}
