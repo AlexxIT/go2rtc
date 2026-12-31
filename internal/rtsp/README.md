@@ -55,6 +55,13 @@ Different cameras may support different options. Some cameras may not support an
 - `#keyframe=pli` / `#keyframe=fir` - request a keyframe with RTCP PLI or FIR, for cameras that follow RTCP feedback.
 - `#keyframe=0` - disables automatic keyframe requests.
 
+Many cameras start a new RTSP session only from their next keyframe, so the stream starts with a delay up to the keyframe interval. If the camera supports ONVIF with the same login and password, go2rtc can ask it for a keyframe right after `PLAY`. This is a global setting with the ONVIF ports to try:
+
+```yaml
+rtsp:
+  onvif_keyframe: [80, 8000]
+```
+
 ### RTSP over WebSocket
 
 ```yaml
