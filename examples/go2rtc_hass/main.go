@@ -16,5 +16,7 @@ func main() {
 
 	hass.Init()
 
+	api.Start()
+
 	shell.WaitForSignal()
 }

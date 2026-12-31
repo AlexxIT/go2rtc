@@ -22,5 +22,7 @@ func main() {
 	mjpeg.Init()
 	v4l2.Init()
 
+	api.Start()
+
 	shell.WaitForSignal()
 }
