@@ -34,6 +34,8 @@ func Open(rd io.Reader) (*Producer, error) {
 }
 
 func (c *Producer) Start() error {
+	var ts uint32
+
 	for {
 		payload := make([]byte, 1024)
 		if _, err := io.ReadFull(c.rd, payload); err != nil {
@@ -42,12 +44,14 @@ func (c *Producer) Start() error {
 
 		c.Recv += 1024
 
+		ts += uint32(len(payload)) // 1 byte per sample
+
 		if len(c.Receivers) == 0 {
 			continue
 		}
 
 		pkt := &rtp.Packet{
-			Header:  rtp.Header{Timestamp: core.Now90000()},
+			Header:  rtp.Header{Timestamp: ts},
 			Payload: payload,
 		}
 		c.Receivers[0].WriteRTP(pkt)

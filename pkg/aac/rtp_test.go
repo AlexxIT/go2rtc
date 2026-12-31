@@ -155,3 +155,32 @@ func TestRTPFrameLength(t *testing.T) {
 		})
 	}
 }
+
+func TestRTPPayTimestampGaps(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []uint32
+		want []uint32
+	}{
+		{"steady", []uint32{500, 1524, 2548}, []uint32{0, 1024, 2048}},
+		{"rounded timestamps", []uint32{0, 1056, 2016, 3072}, []uint32{0, 1024, 2048, 3072}},
+		{"outage", []uint32{0, 1024, 481024, 482048}, []uint32{0, 1024, 481024, 482048}},
+		{"no timestamps", []uint32{0, 0, 0, 0, 0, 0, 0}, []uint32{0, 1024, 2048, 3072, 4096, 5120, 6144}},
+		{"restart, then outage", []uint32{900000, 901024, 0, 1024, 481024}, []uint32{0, 1024, 2048, 3072, 483072}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []uint32
+			pay := RTPPay(&core.Codec{ClockRate: 48000}, func(packet *core.Packet) {
+				got = append(got, packet.Timestamp)
+			})
+			for _, ts := range tt.in {
+				pay(&rtp.Packet{Header: rtp.Header{Timestamp: ts}, Payload: []byte{1}})
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("timestamps = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

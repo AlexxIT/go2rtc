@@ -19,6 +19,8 @@ type Receiver struct {
 
 	Bytes   int `json:"bytes,omitempty"`
 	Packets int `json:"packets,omitempty"`
+
+	timeline timeline
 }
 
 func NewReceiver(media *Media, codec *Codec) *Receiver {
@@ -30,6 +32,14 @@ func NewReceiver(media *Media, codec *Codec) *Receiver {
 		r.mu.Lock()
 		r.Bytes += len(packet.Payload)
 		r.Packets++
+		if codec != nil && codec.ClockRate != 0 {
+			if ts := r.timeline.adjust(packet.Timestamp, codec.ClockRate); ts != packet.Timestamp {
+				// the source may still use its packet
+				clone := *packet
+				clone.Timestamp = ts
+				packet = &clone
+			}
+		}
 		childs := r.childs
 		r.mu.Unlock()
 
@@ -56,7 +66,14 @@ func (r *Receiver) Senders() []*Sender {
 
 // Deprecated: should be removed
 func (r *Receiver) Replace(target *Receiver) {
+	r.timeline.moveTo(&target.timeline)
 	MoveNode(&target.Node, &r.Node)
+}
+
+// Splice must be called when the source of the receiver starts a new session,
+// so its timestamps continue from the previous session.
+func (r *Receiver) Splice() {
+	r.timeline.splice()
 }
 
 func (r *Receiver) Close() {

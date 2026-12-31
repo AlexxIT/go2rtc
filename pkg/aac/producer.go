@@ -47,6 +47,10 @@ func Open(r io.Reader) (*Producer, error) {
 }
 
 func (c *Producer) Start() error {
+	// ADTS has no timestamps, so count the frames in the codec clock rate.
+	duration := auTime(c.Medias[0].Codecs[0])
+	var ts uint32
+
 	for {
 		// read ADTS header
 		adts := make([]byte, ADTSHeaderSize)
@@ -72,12 +76,14 @@ func (c *Producer) Start() error {
 
 		c.Recv += int(auSize)
 
+		ts += duration
+
 		if len(c.Receivers) == 0 {
 			continue
 		}
 
 		pkt := &rtp.Packet{
-			Header:  rtp.Header{Timestamp: core.Now90000()},
+			Header:  rtp.Header{Timestamp: ts},
 			Payload: payload,
 		}
 		c.Receivers[0].WriteRTP(pkt)
