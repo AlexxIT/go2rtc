@@ -62,18 +62,17 @@ func (c *Conn) SetAnswer(answer string) (err error) {
 		Type: webrtc.SDPTypeAnswer,
 		SDP:  fakeFormatsInAnswer(c.pc.LocalDescription().SDP, answer),
 	}
-	if err = c.pc.SetRemoteDescription(desc); err != nil {
-		return err
-	}
 
 	sd := &sdp.SessionDescription{}
 	if err = sd.Unmarshal([]byte(answer)); err != nil {
 		return err
 	}
 
+	// set medias before SetRemoteDescription, because OnTrack can be called
+	// before SetRemoteDescription returns and it reads c.Medias
 	c.Medias = UnmarshalMedias(sd.MediaDescriptions)
 
-	return nil
+	return c.pc.SetRemoteDescription(desc)
 }
 
 // fakeFormatsInAnswer - fix pion bug with remote SDP parsing:
