@@ -152,6 +152,9 @@ func (c *Conn) ReadPacket() (hdr, payload []byte, err error) {
 
 func (c *Conn) WritePacket(hdr, payload []byte) error {
 	buf := c.session.SendFrameData(hdr, payload)
+	if buf == nil {
+		return fmt.Errorf("tutk: sending frames is not supported by %s", c.Version())
+	}
 	return c.session.SessionWrite(1, buf)
 }
 
