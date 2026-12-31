@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,25 @@ type kinesisResponse struct {
 
 func (k kinesisResponse) String() string {
 	return fmt.Sprintf("type=%s, payload=%s", k.Type, k.Payload)
+}
+
+func readKinesisResponse(conn *websocket.Conn) (kinesisResponse, error) {
+	for {
+		_, msg, err := conn.ReadMessage()
+		if err != nil {
+			return kinesisResponse{}, err
+		}
+		// Amazon KVS servers periodically send empty frames as keepalives.
+		if len(bytes.TrimSpace(msg)) == 0 {
+			continue
+		}
+
+		var res kinesisResponse
+		if err = json.Unmarshal(msg, &res); err != nil {
+			return kinesisResponse{}, err
+		}
+		return res, nil
+	}
 }
 
 func kinesisClient(
@@ -160,11 +180,8 @@ func kinesisClient(
 		// will be closed when conn will be closed
 		for {
 			var res kinesisResponse
-			if err = conn.ReadJSON(&res); err != nil {
-				// some buggy messages from Amazon servers
-				if errors.Is(err, io.ErrUnexpectedEOF) {
-					continue
-				}
+			res, err = readKinesisResponse(conn)
+			if err != nil {
 				break
 			}
 
