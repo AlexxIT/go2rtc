@@ -103,7 +103,13 @@ func readChunk(r io.Reader) (chunkID string, data []byte, err error) {
 	if chunkID = string(b[:4]); chunkID != "data" {
 		size := binary.LittleEndian.Uint32(b[4:])
 		data = make([]byte, size)
-		_, err = io.ReadFull(r, data)
+		if _, err = io.ReadFull(r, data); err != nil {
+			return
+		}
+		// RIFF chunks are word-aligned; the pad byte is not included in the size.
+		if size%2 == 1 {
+			_, err = io.ReadFull(r, b[:1])
+		}
 	}
 
 	return
