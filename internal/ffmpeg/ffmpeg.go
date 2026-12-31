@@ -2,8 +2,10 @@ package ffmpeg
 
 import (
 	"errors"
+	"math"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/AlexxIT/go2rtc/internal/api"
@@ -384,10 +386,14 @@ func parseArgs(s string) *sourceArgs {
 
 		// 4. Process audio codecs
 		if args.Audio > 0 {
+			var volume string
+			if gain, err := strconv.ParseFloat(query.Get("volume"), 64); err == nil && gain >= 0 && !math.IsInf(gain, 1) {
+				volume = " -filter:a volume=" + strconv.FormatFloat(gain, 'g', -1, 64)
+			}
 			for _, audio := range query["audio"] {
 				if audio != "copy" {
 					if codec := defaults[audio]; codec != "" {
-						args.AddCodec(codec)
+						args.AddCodec(codec + volume)
 					} else {
 						args.AddCodec(audio)
 					}
