@@ -339,12 +339,13 @@ func (c *Client) Stop() error {
 
 	c.closed = true
 
-	if c.prod != nil {
-		_ = c.prod.Stop()
-	}
-
+	// End the session before stopping its media.
 	if c.wsClient != nil {
 		_ = c.wsClient.Close()
+	}
+
+	if c.prod != nil {
+		_ = c.prod.Stop()
 	}
 
 	return nil

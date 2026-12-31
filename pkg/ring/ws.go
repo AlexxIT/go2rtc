@@ -91,7 +91,8 @@ type WSClient struct {
 	onError   func(err error)
 	onClose   func()
 
-	closed chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
 const (
@@ -130,24 +131,28 @@ func StartWebsocket(cameraID int, api *RingApi) (*WSClient, error) {
 	return client, nil
 }
 
+// Close tells Ring that the session has ended and closes the connection.
 func (c *WSClient) Close() error {
-	select {
-	case <-c.closed:
-		return nil
-	default:
+	var err error
+
+	c.closeOnce.Do(func() {
+		closePayload := map[string]interface{}{
+			"reason": map[string]interface{}{
+				"code": CloseReasonNormalClose,
+				"text": "",
+			},
+		}
+
+		// sendSessionMessage is a no-op after c.closed is closed, so send first.
+		// The deadline keeps a dead connection from blocking Close.
+		_ = c.ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_ = c.sendSessionMessage("close", closePayload)
+
 		close(c.closed)
-	}
+		err = c.ws.Close()
+	})
 
-	closePayload := map[string]interface{}{
-		"reason": map[string]interface{}{
-			"code": CloseReasonNormalClose,
-			"text": "",
-		},
-	}
-
-	_ = c.sendSessionMessage("close", closePayload)
-
-	return c.ws.Close()
+	return err
 }
 
 func (c *WSClient) startPingLoop() {
