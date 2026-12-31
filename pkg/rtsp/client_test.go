@@ -3,6 +3,7 @@ package rtsp
 import (
 	"bufio"
 	"bytes"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -334,6 +335,28 @@ func TestRedirectOrigin(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestVerifiedRTSPSRedirect(t *testing.T) {
+	for _, target := range []string{"rtsp://cam", "rtspx://cam", "rtsps://other", "rtsps://user@cam:322"} {
+		client := NewClient("rtsps://cam/live")
+		client.TLSConfig = &tls.Config{}
+		client.URL, _ = url.Parse(client.uri)
+		conn, server := net.Pipe()
+		client.conn = conn
+		client.reader = bufio.NewReader(conn)
+		go func() {
+			defer server.Close()
+			if _, err := tcp.ReadRequest(bufio.NewReader(server)); err == nil {
+				_, _ = fmt.Fprintf(server, "RTSP/1.0 302 Found\r\nLocation: %s/other\r\n\r\n", target)
+			}
+		}()
+		err := client.Options()
+		_ = conn.Close()
+		if err == nil || !strings.Contains(err.Error(), "cross-origin") {
+			t.Fatalf("redirect to %s: %v", target, err)
+		}
 	}
 }
 

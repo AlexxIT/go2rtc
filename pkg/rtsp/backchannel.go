@@ -23,6 +23,7 @@ func (c *Conn) addBackchannel(media *core.Media, track *core.Receiver) (err erro
 	bc.Backchannel = true
 	bc.PacketSize = c.PacketSize
 	bc.Timeout = c.Timeout
+	bc.TLSConfig = c.TLSConfig
 	bc.Transport = c.Transport
 	bc.UserAgent = c.UserAgent
 

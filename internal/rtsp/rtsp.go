@@ -1,6 +1,9 @@
 package rtsp
 
 import (
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -106,6 +109,41 @@ func rtspLocation(source string) (string, error) {
 	return location, nil
 }
 
+func clientTLSConfig(query url.Values) (*tls.Config, error) {
+	if query.Has("verify") {
+		if len(query["verify"]) != 1 || query.Get("verify") != "1" || query.Has("fingerprint") {
+			return nil, errors.New("rtsp: use either #verify=1 or #fingerprint=<SHA256>")
+		}
+		return &tls.Config{}, nil
+	}
+	if !query.Has("fingerprint") {
+		return nil, nil
+	}
+
+	var pin [sha256.Size]byte
+	raw := query.Get("fingerprint")
+	if len(query["fingerprint"]) != 1 || len(raw) != hex.EncodedLen(len(pin)) {
+		return nil, errors.New("rtsp: expected a SHA-256 certificate fingerprint (64 hex digits)")
+	}
+	if _, err := hex.Decode(pin[:], []byte(raw)); err != nil {
+		return nil, errors.New("rtsp: invalid certificate fingerprint")
+	}
+
+	return &tls.Config{
+		InsecureSkipVerify: true, // the pinned leaf replaces CA and hostname verification
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			leaf := cs.PeerCertificates[0]
+			if sha256.Sum256(leaf.Raw) != pin {
+				return errors.New("rtsp: certificate fingerprint mismatch")
+			}
+			if now := time.Now(); now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+				return errors.New("rtsp: certificate expired or not yet valid")
+			}
+			return nil
+		},
+	}, nil
+}
+
 func rtspHandler(rawURL string) (core.Producer, error) {
 	rawURL, rawQuery, _ := strings.Cut(rawURL, "#")
 
@@ -114,6 +152,10 @@ func rtspHandler(rawURL string) (core.Producer, error) {
 
 	if rawQuery != "" {
 		query := streams.ParseQuery(rawQuery)
+		var err error
+		if conn.TLSConfig, err = clientTLSConfig(query); err != nil {
+			return nil, err
+		}
 		conn.Backchannel = query.Get("backchannel") != "0"
 		conn.Keepalive = core.Atoi(query.Get("keepalive"))
 		conn.Keyframe = query.Get("keyframe")
