@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -260,14 +259,11 @@ func middlewareCORS(next http.Handler) http.Handler {
 	})
 }
 
-var mu sync.Mutex
-
 func apiHandler(w http.ResponseWriter, r *http.Request) {
-	mu.Lock()
-	app.Info["host"] = r.Host
-	mu.Unlock()
+	info := app.GetInfo()
+	info["host"] = r.Host
 
-	ResponseJSON(w, app.Info)
+	ResponseJSON(w, info)
 }
 
 func exitHandler(w http.ResponseWriter, r *http.Request) {
