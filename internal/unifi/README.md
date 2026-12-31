@@ -7,10 +7,7 @@ The `unifi://` source provides the audio backchannel in pure Go (no FFmpeg or `e
 ## Setup
 
 1. Create an API key for the UniFi Protect integration API.
-2. Find the camera ID:
-   ```sh
-   curl -sk -H "X-API-KEY: <api_key>" https://192.168.1.1/proxy/protect/integration/v1/cameras
-   ```
+2. Open **WebUI → Add → UniFi Protect** and enter your Protect host and API key to list speaker-capable cameras with their full `unifi://` URLs (or query `https://192.168.1.1/proxy/protect/integration/v1/cameras` with `X-API-KEY`).
 3. Pair the `unifi://` source with the camera's RTSP stream (with `#backchannel=0` so RTSP does not compete for the backchannel). Prefer environment variable substitution (`${UNIFI_API_KEY}`) over placing the key inline:
 
 ```yaml

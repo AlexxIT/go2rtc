@@ -402,6 +402,31 @@
     </script>
 
 
+    <button id="unifi">UniFi Protect</button>
+    <div>
+        <form id="unifi-form">
+            <input type="text" name="host" placeholder="192.168.1.1" required>
+            <input type="password" name="api_key" placeholder="api_key" required size="36">
+            <button type="submit">login</button>
+        </form>
+        <table id="unifi-table"></table>
+    </div>
+    <script>
+        document.getElementById('unifi').addEventListener('click', async ev => {
+            ev.target.nextElementSibling.style.display = 'grid';
+        });
+
+        document.getElementById('unifi-form').addEventListener('submit', async ev => {
+            ev.preventDefault();
+
+            document.getElementById('unifi-table').innerText = 'loading...';
+            const params = new URLSearchParams(new FormData(ev.target));
+            const r = await fetch(new URL('api/unifi', location.href), {method: 'POST', body: params});
+            await getSources('unifi-table', r);
+        });
+    </script>
+
+
     <button id="v4l2">V4L2 (Linux video)</button>
     <div>
         <table id="v4l2-table"></table>

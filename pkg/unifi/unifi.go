@@ -317,26 +317,78 @@ func (c *Client) Stop() error {
 	return err
 }
 
+type Camera struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Type         string `json:"type"`
+	State        string `json:"state"`
+	FeatureFlags struct {
+		HasSpeaker bool `json:"hasSpeaker"`
+	} `json:"featureFlags"`
+}
+
+// GetCameras lists cameras from the Protect integration API and returns
+// the normalized controller host along with the camera list.
+func GetCameras(ctx context.Context, rawHost, apiKey string) ([]Camera, string, error) {
+	host, err := normalizeHost(rawHost)
+	if err != nil {
+		return nil, "", err
+	}
+	if apiKey == "" {
+		return nil, "", errors.New("unifi: api_key required")
+	}
+
+	creds.AddSecret(apiKey)
+
+	var cameras []Camera
+	if err = apiRequest(ctx, host, apiKey, "GET", "/proxy/protect/integration/v1/cameras", &cameras); err != nil {
+		return nil, "", err
+	}
+	return cameras, host, nil
+}
+
+func normalizeHost(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("unifi: host required")
+	}
+	if ip := net.ParseIP(s); ip != nil && ip.To4() == nil {
+		s = "[" + s + "]"
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil {
+		return "", errors.New("unifi: invalid host")
+	}
+	return u.Host, nil
+}
+
 func (c *Client) cameraRequest(method, path string, v any) error {
-	ctx, cancel := context.WithTimeout(c.ctx, timeout)
+	return apiRequest(c.ctx, c.host, c.apiKey, method, "/proxy/protect/integration/v1/cameras/"+url.PathEscape(c.cameraID)+path, v)
+}
+
+func apiRequest(parent context.Context, host, apiKey, method, path string, v any) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	u := url.URL{
 		Scheme: "https",
-		Host:   c.host,
-		Path:   "/proxy/protect/integration/v1/cameras/" + url.PathEscape(c.cameraID) + path,
+		Host:   host,
+		Path:   path,
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("X-API-KEY", c.apiKey)
+	req.Header.Set("X-API-KEY", apiKey)
 
 	// same rule as xnet.DialContext: self-signed certificate is OK for an IP address
-	host, _, _ := strings.Cut(u.Hostname(), "%")
+	hostname, _, _ := strings.Cut(u.Hostname(), "%")
 	client := clients[0]
-	if net.ParseIP(host) != nil {
+	if net.ParseIP(hostname) != nil {
 		client = clients[1]
 	}
 
