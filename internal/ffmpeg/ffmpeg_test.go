@@ -138,6 +138,11 @@ func TestParseArgsIpCam(t *testing.T) {
 			expect: `ffmpeg -hide_banner -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -i rtmp://example.com -c copy -f nut -write_index 0 -`,
 		},
 		{
+			name:   "[UDP] custom input buffer size",
+			source: "udp://234.1.1.1:1234#input=-buffer_size 1048576 -i {input}",
+			expect: `ffmpeg -hide_banner -buffer_size 1048576 -i udp://234.1.1.1:1234 -c copy -f nut -write_index 0 -`,
+		},
+		{
 			name:   "[RTSP] custom timeout",
 			source: "rtsp://example.com#timeout=10",
 			expect: `ffmpeg -hide_banner -allowed_media_types video+audio -fflags nobuffer -flags low_delay -timeout 10000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c copy -f nut -write_index 0 -`,

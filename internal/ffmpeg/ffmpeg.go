@@ -255,7 +255,11 @@ func parseArgs(s string) *sourceArgs {
 
 			args.Input += inputTemplate("rtsp", s, query)
 		default:
-			args.Input = "-i " + s
+			if query.Get("input") != "" {
+				args.Input = inputTemplate("", s, query)
+			} else {
+				args.Input = "-i " + s
+			}
 		}
 	} else if stream := streams.Get(s); stream != nil {
 		if input := query.Get("input"); input == "" || input == "nut" {
