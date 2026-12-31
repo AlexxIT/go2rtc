@@ -61,3 +61,86 @@ func TestProbeVideoOnly(t *testing.T) {
 		t.Fatalf("expected one video media, got %v", medias)
 	}
 }
+
+func TestProbeAudioSampleRate(t *testing.T) {
+	sps := []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x2a, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20}
+
+	tests := []struct {
+		name      string
+		hdr       []byte
+		codec     string
+		clockRate uint32
+	}{
+		{
+			name:      "pcma_8khz_zero_flags",
+			hdr:       []byte{tutk.CodecPCMA, 0x00, 0x00, 0x00},
+			codec:     core.CodecPCMA,
+			clockRate: 8000,
+		},
+		{
+			name:      "pcma_8khz_16bit_mono",
+			hdr:       []byte{tutk.CodecPCMA, 0x00, 0x02, 0x00},
+			codec:     core.CodecPCMA,
+			clockRate: 8000,
+		},
+		{
+			name:      "pcma_16khz_16bit_mono",
+			hdr:       []byte{tutk.CodecPCMA, 0x00, 0x0e, 0x00},
+			codec:     core.CodecPCMA,
+			clockRate: 16000,
+		},
+		{
+			name:      "pcma_out_of_range_flags_fallback",
+			hdr:       []byte{tutk.CodecPCMA, 0x00, 0x3c, 0x00},
+			codec:     core.CodecPCMA,
+			clockRate: 8000,
+		},
+		{
+			name:      "pcma_short_header_fallback",
+			hdr:       []byte{tutk.CodecPCMA},
+			codec:     core.CodecPCMA,
+			clockRate: 8000,
+		},
+		{
+			name:      "pcml_8khz_zero_flags",
+			hdr:       []byte{tutk.CodecPCML, 0x00, 0x00, 0x00},
+			codec:     core.CodecPCML,
+			clockRate: 8000,
+		},
+		{
+			name:      "pcml_16khz_16bit_mono",
+			hdr:       []byte{tutk.CodecPCML, 0x00, 0x0e, 0x00},
+			codec:     core.CodecPCML,
+			clockRate: 16000,
+		},
+		{
+			name:      "xiaobai_keeps_8khz",
+			hdr:       []byte{codecXiaobaiPCMA, 0x00, 0x0e, 0x00},
+			codec:     core.CodecPCMA,
+			clockRate: 8000,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeReader{
+				packets: [][2][]byte{
+					{{tutk.CodecH264}, sps},
+					{tc.hdr, make([]byte, 160)},
+				},
+			}
+
+			medias, err := probe(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(medias) != 2 || medias[1].Kind != core.KindAudio || len(medias[1].Codecs) != 1 {
+				t.Fatalf("expected video+audio medias, got %v", medias)
+			}
+			got := medias[1].Codecs[0]
+			if got.Name != tc.codec || got.ClockRate != tc.clockRate {
+				t.Fatalf("expected %s/%d, got %s/%d", tc.codec, tc.clockRate, got.Name, got.ClockRate)
+			}
+		})
+	}
+}

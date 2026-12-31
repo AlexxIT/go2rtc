@@ -64,9 +64,8 @@ func (fi *FrameInfo) IsKeyframe() bool {
 }
 
 func (fi *FrameInfo) SampleRate() uint32 {
-	idx := (fi.Flags >> 2) & 0x0F
-	if idx < uint8(len(sampleRates)) {
-		return sampleRates[idx]
+	if sr := GetSampleRate(fi.Flags); sr != 0 {
+		return sr
 	}
 	return 16000
 }

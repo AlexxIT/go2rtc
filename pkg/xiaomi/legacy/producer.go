@@ -97,13 +97,17 @@ func probe(client packetReader) ([]*core.Media, error) {
 			if vcodec == nil {
 				vcodec = videoCodec(codec, payload)
 			}
-		case tutk.CodecPCMA, codecXiaobaiPCMA:
+		case tutk.CodecPCMA:
+			if acodec == nil {
+				acodec = &core.Codec{Name: core.CodecPCMA, ClockRate: tutkClockRate(hdr)}
+			}
+		case codecXiaobaiPCMA:
 			if acodec == nil {
 				acodec = &core.Codec{Name: core.CodecPCMA, ClockRate: 8000}
 			}
 		case tutk.CodecPCML:
 			if acodec == nil {
-				acodec = &core.Codec{Name: core.CodecPCML, ClockRate: 8000}
+				acodec = &core.Codec{Name: core.CodecPCML, ClockRate: tutkClockRate(hdr)}
 			}
 		case tutk.CodecAACLATM:
 			if acodec == nil {
@@ -159,6 +163,15 @@ func videoCodec(codec byte, payload []byte) *core.Codec {
 		return h265.AVCCToCodec(avcc)
 	}
 	return nil
+}
+
+func tutkClockRate(hdr []byte) uint32 {
+	if len(hdr) > 2 {
+		if sr := tutk.GetSampleRate(hdr[2]); sr != 0 {
+			return sr
+		}
+	}
+	return 8000
 }
 
 func (c *Producer) Protocol() string {

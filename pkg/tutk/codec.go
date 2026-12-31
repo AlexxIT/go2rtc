@@ -35,6 +35,13 @@ func GetSampleRateIndex(sampleRate uint32) uint8 {
 	return 3 // default 16kHz
 }
 
+func GetSampleRate(flags byte) uint32 {
+	if idx := (flags >> 2) & 0x0F; int(idx) < len(sampleRates) {
+		return sampleRates[idx]
+	}
+	return 0
+}
+
 func GetSamplesPerFrame(codecID byte) uint32 {
 	switch codecID {
 	case CodecAACRaw, CodecAACADTS, CodecAACLATM, CodecAACAlt:
