@@ -24,8 +24,9 @@ func (c *Conn) connectDirect(uid string, sid []byte) error {
 }
 
 func (c *Conn) connectRemote(uid string, sid []byte) error {
+	// The response carries the remote port and IP at bytes 38..43.
 	res, err := writeAndWait(
-		c, func(res []byte) bool { return bytes.Index(res, []byte("\x01\x03\x43")) == 8 },
+		c, func(res []byte) bool { return len(res) >= 44 && bytes.Index(res, []byte("\x01\x03\x43")) == 8 },
 		ConnectByUID(stageGetRemoteIP, uid, sid),
 	)
 	if err != nil {

@@ -70,6 +70,11 @@ func (s *Session25) SendFrameData(frameInfo, frameData []byte) []byte {
 }
 
 func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
+	// Both channels start with a 2 byte command and a 2 byte version.
+	if len(cmd) < 4 {
+		return msgUnknown
+	}
+
 	if chID != 0 {
 		return s.handleCh1(cmd)
 	}
@@ -92,8 +97,13 @@ func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
 		case 0x21:
 			return msgClientStartAck2
 		case 0x70:
+			// RecvIOCtrl expects at least a uint32 control type.
+			if len(cmd) < cmdHdrSize25+4 {
+				return msgUnknown
+			}
+
 			select {
-			case s.rawCmd <- cmd[28:]:
+			case s.rawCmd <- bytes.Clone(cmd[28:]):
 			default:
 			}
 			return msgCommand // cmd from camera
@@ -106,6 +116,10 @@ func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
 		// 0    09000b00  cmd1
 		// 4    0d000000  seqCmd1
 		// 12   0000      seqRecvCmd2
+		if len(cmd) < 14 {
+			return msgUnknown
+		}
+
 		seq := binary.LittleEndian.Uint16(cmd[12:])
 		if s.seqSendCmd1 > seq {
 			return msgCommandAck
@@ -118,6 +132,10 @@ func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
 		// 4   03000000
 		// 8   e2043200
 		// 12  01000000
+		if len(cmd) < 10 {
+			return msgUnknown
+		}
+
 		_ = s.SessionWrite(0, s.msgAck0A08(cmd))
 		return msgUnknown0a08
 	}
@@ -126,6 +144,7 @@ func (s *Session25) SessionRead(chID byte, cmd []byte) (res int) {
 }
 
 func (s *Session25) handleChunk(cmd []byte, checkSeq bool) int {
+	// The cmd2 below has a 20 byte header before the frame data.
 	var cmd2 []byte
 
 	flags := cmd[1]
@@ -143,6 +162,10 @@ func (s *Session25) handleChunk(cmd []byte, checkSeq bool) int {
 		// 18  0000      random msg id (always 0)
 		// 20  02000000  previous frame seq, starts from 0
 		// 24  03000000  current frame seq, starts from 1
+		if len(cmd) < 8+20 {
+			return msgMediaLost
+		}
+
 		cmd2 = cmd[8:]
 	} else {
 		// off sample
@@ -152,6 +175,10 @@ func (s *Session25) handleChunk(cmd []byte, checkSeq bool) int {
 		// 12  ffff0000  ???
 		// 16  0701      fixed command
 		// 18  190001002000a802000006000000070000000
+		if len(cmd) < 16+20 {
+			return msgMediaLost
+		}
+
 		cmd2 = cmd[16:]
 	}
 
@@ -186,7 +213,12 @@ func (s *Session25) handleChunk(cmd []byte, checkSeq bool) int {
 	s.seqRecvPkt1 = seq
 	_ = s.SessionWrite(0, s.msgAckCounters())
 
+	// Frame data ends with a 32 byte packet header.
 	n := len(s.waitData) - 32
+	if n < 0 {
+		return msgMediaLost
+	}
+
 	packetData := [2][]byte{bytes.Clone(s.waitData[n:]), bytes.Clone(s.waitData[:n])}
 
 	select {
@@ -238,6 +270,11 @@ func (s *Session25) handleCh1(cmd []byte) int {
 		_ = s.SessionWrite(1, s.msgAck0007(cmd))
 		return msgUnknown0007
 	case "\x00\x20": // client start2
+		// msgAck0020 copies the request id from the command header.
+		if len(cmd) < 24 {
+			return msgUnknown
+		}
+
 		_ = s.SessionWrite(1, s.msgAck0020(cmd))
 		return msgClientStart2
 	case "\x09\x00":
