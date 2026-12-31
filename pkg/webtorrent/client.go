@@ -12,7 +12,13 @@ import (
 	pion "github.com/pion/webrtc/v4"
 )
 
-func NewClient(tracker, share, pwd string, pc *pion.PeerConnection) (*webrtc.Conn, error) {
+func NewClient(tracker, share, pwd string, pc *pion.PeerConnection) (_ *webrtc.Conn, err error) {
+	defer func() {
+		if err != nil {
+			_ = pc.Close()
+		}
+	}()
+
 	// 1. Create WebRTC producer
 	prod := webrtc.NewConn(pc)
 	prod.FormatName = "webtorrent"
