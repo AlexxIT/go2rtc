@@ -8,13 +8,11 @@ import (
 	"github.com/pion/rtp"
 )
 
-// RepackG711 - Repack G.711 PCMA/PCMU into frames of size 1024
+// RepackG711 - Repack G.711 PCMA/PCMU into packets of the same size in bytes
 //  1. Fixes WebRTC audio quality issue (monotonic timestamp)
 //  2. Fixes Reolink Doorbell backchannel issue (zero timestamp)
 //     https://github.com/AlexxIT/go2rtc/issues/331
-func RepackG711(zeroTS bool, handler core.HandlerFunc) core.HandlerFunc {
-	const PacketSize = 1024
-
+func RepackG711(zeroTS bool, packetSize int, handler core.HandlerFunc) core.HandlerFunc {
 	var buf []byte
 	var seq uint16
 	var ts uint32
@@ -27,7 +25,7 @@ func RepackG711(zeroTS bool, handler core.HandlerFunc) core.HandlerFunc {
 		defer mu.Unlock()
 
 		buf = append(buf, packet.Payload...)
-		for len(buf) >= PacketSize {
+		for len(buf) >= packetSize {
 			pkt := &rtp.Packet{
 				Header: rtp.Header{
 					Version:        2,
@@ -36,14 +34,14 @@ func RepackG711(zeroTS bool, handler core.HandlerFunc) core.HandlerFunc {
 					SequenceNumber: seq,
 					SSRC:           packet.SSRC,
 				},
-				Payload: buf[:PacketSize:PacketSize],
+				Payload: buf[:packetSize:packetSize],
 			}
 			seq++
 			if !zeroTS {
 				pkt.Timestamp = ts
-				ts += PacketSize
+				ts += uint32(packetSize)
 			}
-			buf = buf[PacketSize:]
+			buf = buf[packetSize:]
 			// Keep output packets ordered across concurrent calls.
 			handler(pkt)
 		}

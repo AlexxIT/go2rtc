@@ -2,6 +2,7 @@ package webrtc
 
 import (
 	"errors"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
@@ -87,8 +88,11 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		// Keep the G.711 repacketization workaround for WebRTC audio quality.
 		// https://github.com/AlexxIT/WebRTC/issues/500
 		// The local track supplies timestamps, so the repacker leaves them zero.
+		// Browsers buffer at least one whole packet and hold the video back to
+		// match, so the packets are as short as RFC 3551 recommends.
 		frameSize = pcm.BytesPerFrame(codec)
-		sender.Handler = pcm.RepackG711(true, sender.Handler)
+		packetSize := pcm.BytesPerDuration(codec, 20*time.Millisecond)
+		sender.Handler = pcm.RepackG711(true, packetSize, sender.Handler)
 		// G.711 may also need conversion, just like linear PCM.
 		fallthrough
 	case core.CodecG722, core.CodecPCM, core.CodecPCML:
