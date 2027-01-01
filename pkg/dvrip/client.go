@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -28,6 +29,7 @@ type Client struct {
 	session uint32
 	seq     uint32
 	stream  string
+	media   string // "video" or "audio": take only this kind (#media=)
 
 	rd  io.Reader
 	buf []byte
@@ -47,6 +49,13 @@ func (c *Client) Dial(rawURL string) (err error) {
 	c.conn, err = net.DialTimeout("tcp", u.Host, time.Second*3)
 	if err != nil {
 		return
+	}
+
+	// #media=video skips the audio and #media=audio the video, as for RTSP
+	for _, param := range strings.Split(u.Fragment, "#") {
+		if value, ok := strings.CutPrefix(param, "media="); ok {
+			c.media = value
+		}
 	}
 
 	if query := u.Query(); query.Get("backchannel") != "1" {
