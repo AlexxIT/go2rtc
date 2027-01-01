@@ -468,3 +468,29 @@ func TestStopDuringStartFailureBackoff(t *testing.T) {
 		}
 	})
 }
+
+func TestStopDuringFailedReconnect(t *testing.T) {
+	resetTestStreams(t)
+
+	p := &Producer{
+		url:      "reconnect:camera",
+		state:    stateStart,
+		workerID: 1,
+	}
+	s := &Stream{producers: []*Producer{p}}
+
+	HandleFunc("reconnect", func(string) (core.Producer, error) {
+		// The last consumer disconnects before the source fails to dial.
+		s.stopProducers()
+
+		// Handlers like wyze return a typed nil producer with an error.
+		var conn *backchannelTestProducer
+		return conn, errors.New("discovery timeout")
+	})
+
+	p.reconnect(1, 0)
+
+	if p.conn != nil || p.state != stateNone || p.workerID != 2 {
+		t.Fatal("obsolete reconnect restored a stopped producer")
+	}
+}
