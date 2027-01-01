@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/webrtc"
@@ -111,6 +112,11 @@ func Dial(rawURL string) (*Client, error) {
 	prod.Mode = core.ModeActiveProducer
 	prod.Protocol = "ws"
 	prod.URL = rawURL
+	// Ring streams over the internet: regular keyframes bound the visible
+	// damage of a lost packet (ring-client-api does the same every 4 s), and
+	// the reorder buffer lets NACK retransmissions fill the gaps.
+	prod.PLIInterval = 4 * time.Second
+	prod.ReorderDelay = 300 * time.Millisecond
 
 	client.wsClient.onMessage = func(msg WSMessage) {
 		client.onWSMessage(msg)

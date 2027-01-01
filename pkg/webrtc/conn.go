@@ -19,6 +19,14 @@ type Conn struct {
 
 	Mode core.Mode `json:"mode"`
 
+	// PLIInterval, when set, requests a keyframe from the remote video
+	// sender at this interval (also for active producers), so that decoder
+	// corruption after packet loss lasts at most this long.
+	PLIInterval time.Duration `json:"-"`
+	// ReorderDelay, when set, enables an RTP reorder buffer on remote video
+	// tracks, so that late and NACK-retransmitted packets are not wasted.
+	ReorderDelay time.Duration `json:"-"`
+
 	pc *webrtc.PeerConnection
 
 	offer    string
@@ -91,15 +99,32 @@ func NewConn(pc *webrtc.PeerConnection) *Conn {
 			}
 		}
 
-		if c.Mode == core.ModePassiveProducer && remote.Kind() == webrtc.RTPCodecTypeVideo {
+		isVideo := remote.Kind() == webrtc.RTPCodecTypeVideo
+
+		pliInterval := c.PLIInterval
+		if pliInterval == 0 && c.Mode == core.ModePassiveProducer {
+			pliInterval = time.Second * 2
+		}
+
+		if pliInterval > 0 && isVideo {
 			go func() {
 				pkts := []rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(remote.SSRC())}}
-				for range time.NewTicker(time.Second * 2).C {
+				ticker := time.NewTicker(pliInterval)
+				defer ticker.Stop()
+				for range ticker.C {
 					if err := pc.WriteRTCP(pkts); err != nil {
 						return
 					}
 				}
 			}()
+		}
+
+		var reorder *reorderBuffer
+		if c.ReorderDelay > 0 && isVideo {
+			reorder = newReorderBuffer(c.ReorderDelay, 1024)
+		}
+		writeRTP := func(packet *rtp.Packet) {
+			track.WriteRTP(packet)
 		}
 
 		for {
@@ -120,7 +145,12 @@ func NewConn(pc *webrtc.PeerConnection) *Conn {
 				continue
 			}
 
-			track.WriteRTP(packet)
+			if reorder == nil {
+				track.WriteRTP(packet)
+				continue
+			}
+
+			reorder.push(packet, time.Now(), writeRTP)
 		}
 	})
 
