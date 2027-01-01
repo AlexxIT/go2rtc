@@ -2,7 +2,6 @@ package mjpeg
 
 import (
 	"bytes"
-	"image"
 	"image/jpeg"
 	"testing"
 
@@ -11,22 +10,7 @@ import (
 )
 
 func TestConsumerHuffmanTables(t *testing.T) {
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, image.NewYCbCr(image.Rect(0, 0, 32, 24), image.YCbCrSubsampleRatio420), nil); err != nil {
-		t.Fatal(err)
-	}
-	encoded := buf.Bytes()
-
-	// The encoder writes its DHT segment right before SOS.
-	dht := bytes.Index(encoded, []byte{0xFF, markerDHT})
-	sos := bytes.Index(encoded, []byte{0xFF, markerSOS})
-	if dht < 0 || sos < dht {
-		t.Fatal("unexpected JPEG layout")
-	}
-	withoutDHT := append(bytes.Clone(encoded[:dht]), encoded[sos:]...)
-	if _, err := jpeg.Decode(bytes.NewReader(withoutDHT)); err == nil {
-		t.Fatal("frame without tables must not decode")
-	}
+	encoded, withoutDHT := testFrames(t)
 
 	// An APP1 header other than Exif, which FixJPEG would re-encode.
 	unknownHeader := append([]byte{0xFF, markerSOI, 0xFF, 0xE1, 0, 8, 'O', 'T', 'H', 'E', 'R', 0}, encoded[2:]...)
