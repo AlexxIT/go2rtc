@@ -210,7 +210,14 @@ func (c *Client) SetupStream() (err error) {
 
 // Handle - first run will be in probe state
 func (c *Client) Handle() error {
-	rd := multipart.NewReader(c.conn1, "--device-stream-boundary--")
+	var r io.Reader = c.conn1
+	// A camera can stop sending without closing the connection, for example
+	// when a battery camera sleeps. A backchannel-only connection gets no
+	// data at all, so set the timeout only when a stream was requested.
+	if c.session1 != "" {
+		r = core.NewTimeoutReader(c.conn1, core.ConnDeadline)
+	}
+	rd := multipart.NewReader(r, "--device-stream-boundary--")
 	demux := mpegts.NewDemuxer()
 
 	var convert func([]byte) []byte
