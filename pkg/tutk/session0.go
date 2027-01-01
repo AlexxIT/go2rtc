@@ -20,6 +20,7 @@ func (c *Conn) connectDirect(uid string, sid []byte) error {
 	c.ver = []byte{res[2], res[n-13], res[n-14], res[n-15], res[n-16]}
 
 	_, err = c.Write(ConnectByUID(stageDirect, uid, sid))
+	c.sid = sid
 	return err
 }
 
@@ -67,18 +68,27 @@ func (c *Conn) clientStart(username, password string) error {
 }
 
 func writeAndWait(conn net.Conn, ok func(res []byte) bool, req ...[]byte) ([]byte, error) {
-	var t *time.Timer
-	t = time.AfterFunc(1, func() {
-		for _, b := range req {
-			if _, err := conn.Write(b); err != nil {
+	done := make(chan struct{})
+	defer close(done)
+
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+
+		for {
+			for _, b := range req {
+				if _, err := conn.Write(b); err != nil {
+					return
+				}
+			}
+
+			select {
+			case <-t.C:
+			case <-done:
 				return
 			}
 		}
-		if t != nil {
-			t.Reset(time.Second)
-		}
-	})
-	defer t.Stop()
+	}()
 
 	buf := make([]byte, 1200)
 
