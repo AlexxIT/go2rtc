@@ -69,6 +69,13 @@ streams:
 
 You can get any stream as RTSP-stream: `rtsp://192.168.1.123:8554/{stream_name}`
 
+For timestamped raw AAC from an FFmpeg NUT producer, an RTSP client can request
+`rtsp://localhost:8554/camera1?aac_clock=source` to retain source timestamps,
+including gaps. The default advances the clock by one frame per access unit.
+The input timestamps must use the advertised AAC sample clock. Avoid this
+option for raw ADTS sources, which use a 90 kHz clock. The option also passes
+through backward jumps. Receivers can still misalign audio that starts late.
+
 You can enable external password protection for your RTSP streams. Password protection is always disabled for localhost calls (ex. FFmpeg or Home Assistant on the same server).
 
 ### Configuration

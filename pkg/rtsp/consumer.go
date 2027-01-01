@@ -251,7 +251,12 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 		case core.CodecH265:
 			handlerFunc = h265.RTPPay(c.PacketSize, handlerFunc)
 		case core.CodecAAC, core.CodecELD:
-			handlerFunc = aac.RTPPay(codec, handlerFunc)
+			if codec.Name == core.CodecAAC && c.mode == core.ModePassiveConsumer &&
+				c.URL != nil && c.URL.Query().Get("aac_clock") == "source" {
+				handlerFunc = aac.RTPPayWithSourceClock(handlerFunc)
+			} else {
+				handlerFunc = aac.RTPPay(codec, handlerFunc)
+			}
 		case core.CodecJPEG:
 			handlerFunc = mjpeg.RTPPay(handlerFunc)
 		}
