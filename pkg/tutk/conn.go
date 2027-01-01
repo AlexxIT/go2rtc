@@ -162,10 +162,15 @@ func (c *Conn) Error() error {
 	return io.EOF
 }
 
+// maxDatagramSize fits any UDP datagram. On Windows a read into a smaller buffer
+// fails with WSAEMSGSIZE instead of truncating as on Linux, and the error ends
+// the connection. TUTK RDT packets were seen at 1328 bytes.
+const maxDatagramSize = 64 * 1024
+
 func (c *Conn) worker() {
 	defer c.session.Close()
 
-	buf := make([]byte, 1200)
+	buf := make([]byte, maxDatagramSize)
 
 	for {
 		n, err := c.Read(buf)
