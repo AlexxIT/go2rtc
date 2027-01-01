@@ -199,6 +199,13 @@ func (c *Client) doRequest(req *http.Request, hc *httpConn) (*http.Response, *ht
 			return nil, nil, err
 		}
 
+		// A server that sends no challenge may also close the connection
+		// without announcing it, so retry on a new one.
+		if res.Header.Get("WWW-Authenticate") == "" {
+			_ = hc.Close()
+			return c.roundTrip(wire, nil)
+		}
+
 		// Retry authentication only once, on the same connection if possible.
 		return c.roundTrip(wire, reuseConn(res, hc))
 	}
@@ -215,7 +222,8 @@ func authRequest(req *http.Request, res *http.Response) (*http.Request, error) {
 	scheme, _, _ := strings.Cut(challenge, " ")
 
 	switch strings.ToLower(scheme) {
-	case "basic":
+	case "basic", "":
+		// Some cameras return 401 without a challenge and expect Basic.
 		password, _ := user.Password()
 		wire.SetBasicAuth(user.Username(), password)
 

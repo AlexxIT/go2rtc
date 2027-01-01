@@ -122,11 +122,22 @@ func TestHTTPDigestReplay(t *testing.T) {
 }
 
 func TestHTTPAuthReconnect(t *testing.T) {
-	for _, mode := range []string{"close", "oversized", "truncated"} {
+	for _, mode := range []string{"close", "oversized", "truncated", "no challenge"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests, connections atomic.Int32
 			s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if requests.Add(1) == 1 {
+					if mode == "no challenge" {
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						defer conn.Close()
+						_, _ = io.WriteString(conn, "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+						return
+					}
+
 					if mode == "truncated" {
 						conn, _, err := w.(http.Hijacker).Hijack()
 						if err != nil {
