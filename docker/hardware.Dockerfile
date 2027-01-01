@@ -38,7 +38,7 @@ RUN echo 'deb http://deb.debian.org/debian trixie non-free' > /etc/apt/sources.l
     apt-get install -y --no-install-recommends \
         ffmpeg tini python3 curl jq ca-certificates tzdata \
         i965-va-driver intel-media-va-driver-non-free \
-        mesa-va-drivers vdpau-driver-all \
+        mesa-va-drivers mesa-vulkan-drivers vdpau-driver-all \
         libasound2-plugins && \
     rm -rf /var/lib/apt/lists/*
 
