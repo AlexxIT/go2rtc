@@ -470,6 +470,8 @@ export class VideoRTC extends HTMLElement {
                 fail(e);
             }
         };
+
+        this.ms = ms;
     }
 
     onwebrtc() {
