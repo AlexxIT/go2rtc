@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 )
 
@@ -52,15 +53,25 @@ func (c *Producer) Start() error {
 	var seq uint16
 	var ts uint32
 
-	const PacketSize = 0.040 * 8000 // 40ms
+	// Up to 20 ms of whole sample frames, but no more than 320 bytes,
+	// so a live pipe never waits longer for a packet than before.
+	codec := c.Medias[0].Codecs[0]
+	step := pcm.BytesPerFrame(codec)
+	size := max(1, min(int(codec.ClockRate)/50, 320/step)) * step
 
 	for {
-		payload := make([]byte, PacketSize)
-		if _, err := io.ReadFull(c.rd, payload); err != nil {
-			return err
+		payload := make([]byte, size)
+		n, err := io.ReadFull(c.rd, payload)
+		if err != nil {
+			// keep a short final read when it holds whole frames,
+			// the next read returns io.EOF
+			if err != io.ErrUnexpectedEOF || n%step != 0 {
+				return err
+			}
+			payload = payload[:n]
 		}
 
-		c.Recv += PacketSize
+		c.Recv += n
 
 		if len(c.Receivers) == 0 {
 			continue
@@ -78,6 +89,6 @@ func (c *Producer) Start() error {
 		c.Receivers[0].WriteRTP(pkt)
 
 		seq++
-		ts += PacketSize
+		ts += uint32(n / step)
 	}
 }
