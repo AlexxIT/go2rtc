@@ -286,3 +286,18 @@ func TestBackchannelAACFormat(t *testing.T) {
 		t.Fatal("incompatible AAC profile accepted")
 	}
 }
+
+func TestPacketWriterDoesNotFlushBeforePlay(t *testing.T) {
+	conn := &interleavedBufferConn{}
+	c := &Conn{conn: conn}
+	c.state.Store(StateSetup)
+	codec := &core.Codec{Name: core.CodecH264, ClockRate: 90000, PayloadType: 96}
+	write := c.packetWriter(codec, 0, 96)
+	pkt := &rtp.Packet{Header: rtp.Header{Marker: true}, Payload: make([]byte, 4096)}
+	for i := 0; i <= maxBuf/len(pkt.Payload); i++ {
+		write(pkt)
+	}
+	if conn.buf.Len() != 0 {
+		t.Fatal("unexpected write before PLAY")
+	}
+}

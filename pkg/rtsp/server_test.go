@@ -208,3 +208,71 @@ func TestServerAnnounce(t *testing.T) {
 		})
 	}
 }
+
+func TestServerBuffersVideoDuringDescribe(t *testing.T) {
+	peer, conn := net.Pipe()
+	defer peer.Close()
+	defer conn.Close()
+	if err := peer.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(conn)
+	server.mode = core.ModePassiveConsumer
+	codec := &core.Codec{Name: core.CodecH264, ClockRate: 90000, PayloadType: 96}
+	media := &core.Media{Kind: core.KindVideo, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}}
+	if err := server.AddTrack(media, codec, core.NewReceiver(media, codec)); err != nil {
+		t.Fatal(err)
+	}
+	sender := server.Senders[0]
+	defer sender.Close()
+	send := func(seq uint16) {
+		sender.Handler(&rtp.Packet{Header: rtp.Header{Version: 2, Marker: true, SequenceNumber: seq}, Payload: []byte{0x65, 1}})
+	}
+	server.Listen(func(msg any) {
+		if msg == MethodDescribe {
+			send(1)
+		}
+	})
+	done := make(chan error, 1)
+	go func() { done <- server.Accept() }()
+	reader := bufio.NewReader(peer)
+	for i, request := range []string{
+		"DESCRIBE rtsp://camera.test/stream RTSP/1.0",
+		"SETUP rtsp://camera.test/stream/trackID=0 RTSP/1.0\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1",
+		"PLAY rtsp://camera.test/stream RTSP/1.0",
+	} {
+		if _, err := fmt.Fprintf(peer, "%s\r\nCSeq: %d\r\n\r\n", request, i+1); err != nil {
+			t.Fatal(err)
+		}
+		res, err := tcp.ReadResponse(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != 200 {
+			t.Fatal(res.Status)
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// The next marker flushes both the queued frame and the live frame.
+	go func() { send(2); done <- nil }()
+	for seq := uint16(1); seq <= 2; seq++ {
+		var header [4]byte
+		if _, err := io.ReadFull(reader, header[:]); err != nil {
+			t.Fatal(err)
+		}
+		data := make([]byte, int(header[2])<<8|int(header[3]))
+		if _, err := io.ReadFull(reader, data); err != nil {
+			t.Fatal(err)
+		}
+		var pkt rtp.Packet
+		if err := pkt.Unmarshal(data); err != nil {
+			t.Fatal(err)
+		}
+		if pkt.SequenceNumber != seq {
+			t.Fatalf("got packet %d, want %d", pkt.SequenceNumber, seq)
+		}
+	}
+	<-done
+}
