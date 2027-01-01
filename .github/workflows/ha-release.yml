@@ -1,0 +1,93 @@
+name: Publish DoubleBird HA image
+
+on:
+  push:
+    tags:
+      - 'ha-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ha-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run regression tests
+        run: go test ./... -timeout 15s
+      - name: Check Xiaomi session races
+        run: go test -race ./internal/xiaomi ./pkg/xiaomi -count=1 -timeout 45s
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine image version
+        id: version
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#ha-v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-doublebird\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build native test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          build-args: GO_VERSION=1.26
+          load: true
+          tags: go2rtc:ha-test
+          cache-from: type=gha,scope=ha-release
+      - name: Smoke test image
+        shell: bash
+        run: |
+          revision=$(git rev-parse --short=7 HEAD)
+          docker run --rm go2rtc:ha-test go2rtc -version | grep -F "($revision)"
+          docker run --rm go2rtc:ha-test ffmpeg -version
+          docker run --rm go2rtc:ha-test python3 --version
+          container=$(docker run -d -p 127.0.0.1::1984 go2rtc:ha-test)
+          trap 'docker logs "$container" || true; docker rm -fv "$container" >/dev/null || true' EXIT
+          address=$(docker port "$container" 1984/tcp)
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 \
+            "http://$address/api" | jq -e --arg revision "$revision" '.revision == $revision'
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish HA architectures
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/386,linux/arm/v7
+          build-args: GO_VERSION=1.26
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+          cache-from: type=gha,scope=ha-release
+          cache-to: type=gha,mode=max,scope=ha-release
