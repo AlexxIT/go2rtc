@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/pion/rtp"
@@ -47,6 +48,10 @@ func Open(r io.Reader) (*Producer, error) {
 }
 
 func (c *Producer) Start() error {
+	clockRate := c.Medias[0].Codecs[0].ClockRate
+	if clockRate == 0 {
+		clockRate = 90000
+	}
 	for {
 		// read ADTS header
 		adts := make([]byte, ADTSHeaderSize)
@@ -77,7 +82,7 @@ func (c *Producer) Start() error {
 		}
 
 		pkt := &rtp.Packet{
-			Header:  rtp.Header{Timestamp: core.Now90000()},
+			Header:  rtp.Header{Timestamp: uint32(uint64(time.Now().UnixNano()) * uint64(clockRate) / uint64(time.Second))},
 			Payload: payload,
 		}
 		c.Receivers[0].WriteRTP(pkt)
