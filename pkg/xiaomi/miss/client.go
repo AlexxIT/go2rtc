@@ -228,7 +228,7 @@ func (c *Client) SpeakerCodec() uint32 {
 	switch c.model {
 	case ModelDafang, ModelXiaofang, "isa.camera.hlc6":
 		return codecPCM
-	case "chuangmi.camera.72ac1":
+	case "chuangmi.camera.72ac1", "chuangmi.camera.081ae2":
 		return codecOPUS
 	}
 	return 0
