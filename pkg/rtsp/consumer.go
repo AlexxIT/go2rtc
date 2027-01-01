@@ -44,20 +44,31 @@ func (c *Conn) AddTrack(media *core.Media, codec *core.Codec, track *core.Receiv
 		var configured bool
 		channel, configured = c.setupChannels[media]
 		if !configured && c.state.Load() == StatePlay {
-			// Try a separate session first to avoid interrupting video.
-			// The separate session negotiates its own output codec.
-			err = c.addBackchannel(media, track)
-			if err == nil {
+			failed := "session"
+			if c.NoPlay && c.Transport != "udp" {
+				// A camera that plays the backchannel without a new PLAY and may
+				// refuse a separate session, like a Dahua doorbell. UDP needs
+				// sockets that Handle has already started with.
+				failed = "setup"
+				if channel, err = c.SetupMedia(media); err == nil {
+					configured = true
+				}
+			} else if err = c.addBackchannel(media, track); err == nil {
+				// Tried a separate session first to avoid interrupting video.
+				// The separate session negotiates its own output codec.
 				return
 			}
-			c.Fire("RTSP backchannel session failed: " + err.Error())
 
-			// Some cameras require backchannel in the main session.
-			// Reconnect restores previously configured tracks before PLAY.
-			if err = c.Reconnect(); err != nil {
-				return
+			if !configured {
+				c.Fire("RTSP backchannel " + failed + " failed: " + err.Error())
+
+				// Some cameras require backchannel in the main session.
+				// Reconnect restores previously configured tracks before PLAY.
+				if err = c.Reconnect(); err != nil {
+					return
+				}
+				channel, configured = c.setupChannels[media]
 			}
-			channel, configured = c.setupChannels[media]
 		}
 
 		if !configured {
@@ -172,7 +183,10 @@ func (c *Conn) packetWriter(codec *core.Codec, channel, payloadType uint8) core.
 	flushBuf := func() {
 		//log.Printf("[rtsp] channel:%2d write_size:%6d buffer_size:%6d", channel, n, len(buf))
 		if err := c.writeInterleavedData(buf[:n]); err == nil {
+			// senders of different microphones share the connection
+			c.writeMu.Lock()
 			c.Send += n
+			c.writeMu.Unlock()
 		}
 		n = 0
 	}
