@@ -38,7 +38,8 @@ func NewConsumer() *Consumer {
 func (c *Consumer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiver) error {
 	sender := core.NewSender(media, track.Codec)
 	sender.Handler = func(packet *rtp.Packet) {
-		if n, err := c.wr.Write(packet.Payload); err == nil {
+		// Safari fails on most frames without DHT tables, and USB cams often omit them
+		if n, err := c.wr.Write(InjectDHT(packet.Payload)); err == nil {
 			c.Send += n
 		}
 	}

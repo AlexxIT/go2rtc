@@ -2,6 +2,7 @@ package mjpeg
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image/jpeg"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -79,22 +80,28 @@ func Encoder(codec *core.Codec, skipEmpty int, handler core.HandlerFunc) core.Ha
 const dhtSize = 432 // known size for 4 default tables
 
 func InjectDHT(b []byte) []byte {
-	if bytes.Index(b, []byte{0xFF, markerDHT}) > 0 {
-		return b // already exist
+	// walk the segments before the scan, because the bytes of a marker
+	// can also appear inside a segment (Exif thumbnail, comment)
+	for i := 2; i+4 <= len(b) && b[i] == 0xFF; {
+		switch b[i+1] {
+		case markerDHT:
+			return b // already exist
+		case markerSOS:
+			dht := make([]byte, 0, dhtSize)
+			dht = MakeHuffmanHeaders(dht)
+
+			tmp := make([]byte, len(b)+dhtSize)
+			copy(tmp, b[:i])
+			copy(tmp[i:], dht)
+			copy(tmp[i+dhtSize:], b[i:])
+
+			return tmp
+		case 0xFF:
+			i++ // fill byte before a marker
+		default:
+			i += 2 + int(binary.BigEndian.Uint16(b[i+2:])) // marker and segment
+		}
 	}
 
-	i := bytes.Index(b, []byte{0xFF, markerSOS})
-	if i < 0 {
-		return b
-	}
-
-	dht := make([]byte, 0, dhtSize)
-	dht = MakeHuffmanHeaders(dht)
-
-	tmp := make([]byte, len(b)+dhtSize)
-	copy(tmp, b[:i])
-	copy(tmp[i:], dht)
-	copy(tmp[i+dhtSize:], b[i:])
-
-	return tmp
+	return b
 }
