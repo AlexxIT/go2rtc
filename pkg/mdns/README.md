@@ -15,7 +15,7 @@ The previous implementation used [miekg/dns](https://pkg.go.dev/github.com/miekg
 | DNS name compression | Read and write | Read only |
 | Compressed PTR and SRV targets | Supported | Supported on receive |
 | DNS name escaping | General DNS presentation syntax, including decimal escapes | Literal dot and backslash escapes for DNS-SD |
-| DNS message ID and flags | General DNS header | ID always zero on send and ignored on receive; flags retained |
+| DNS message ID and flags | General DNS header | ID zero except in legacy unicast responses, which repeat the query ID; flags retained |
 | SRV priority and weight | Read and write | Ignored on receive; zero on send |
 | DNS over UDP and TCP | General client/server APIs | IPv4 UDP only, with custom multicast transport |
 | DNS over TLS, EDNS(0), DNSSEC, TSIG, zone transfers, dynamic updates | Supported | Out of scope |
@@ -56,7 +56,7 @@ The previous implementation used [miekg/dns](https://pkg.go.dev/github.com/miekg
 | One-shot / direct queries | §5.1 | Partial | Direct queries use an ephemeral UDP port; receive legacy unicast responses without ID matching |
 | Continuous queries and exponential backoff | §5.2 | Partial | Fixed-interval retries within a short discovery window; no continuous browsing |
 | QU questions (unicast-response bit) | §5.4, §18.12 | Not supported | Responder accepts only plain IN-class PTR questions |
-| Legacy unicast responses | §6.7 | Not supported | Responder always sends multicast replies |
+| Legacy unicast responses | §6.7 | Supported | Replies to the sender with the query ID, question, short TTLs and no cache-flush bit |
 | Known-answer suppression | §7.1 | Not supported | No suppression of already-known records |
 | Probing, announcements and conflict resolution | §8–9 | Not supported | Responds to queries; no name ownership negotiation |
 | Goodbye records (TTL=0) | §10.1 | Partial | Ignored during discovery; no cache eviction or outgoing goodbye announcements |
