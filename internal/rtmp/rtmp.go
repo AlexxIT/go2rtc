@@ -57,7 +57,9 @@ func Init() {
 
 	go func() {
 		for {
-			conn, err := ln.Accept()
+			conn, err := xnet.Accept(ln, func(err error) {
+				log.Error().Err(err).Msg("[rtmp] accept")
+			})
 			if err != nil {
 				return
 			}

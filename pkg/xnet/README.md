@@ -12,6 +12,7 @@ The package is named `xnet` to avoid naming conflicts with the standard `net` pa
 - Direct access to the underlying connection with preserved buffered data.
 - Basic and Digest HTTP authentication.
 - Network, HTTP header and TLS utilities.
+- Accepting connections without giving up on errors, such as running out of file descriptors.
 
 ## HTTP client
 
