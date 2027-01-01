@@ -21,6 +21,12 @@ const (
 	ProbeCUDAH265    = "-init_hw_device cuda -f lavfi -i testsrc2 -t 1 -c hevc_nvenc -f null -"
 )
 
+// nv12 - the encoder fails with yuv420p input on some devices (Snapdragon 636)
+const (
+	ProbeMediaCodecH264 = "-f lavfi -i testsrc2 -t 1 -c h264_mediacodec -pix_fmt nv12 -f null -"
+	ProbeMediaCodecH265 = "-f lavfi -i testsrc2 -t 1 -c hevc_mediacodec -pix_fmt nv12 -f null -"
+)
+
 func ProbeAll(bin string) []*api.Source {
 	if runtime.GOARCH == "arm64" || runtime.GOARCH == "arm" {
 		return []*api.Source{
@@ -43,6 +49,14 @@ func ProbeAll(bin string) []*api.Source {
 			{
 				Name: runToString(bin, ProbeRKMPPJPEG),
 				URL:  "ffmpeg:...#video=mjpeg#hardware=" + EngineRKMPP,
+			},
+			{
+				Name: runToString(bin, ProbeMediaCodecH264),
+				URL:  "ffmpeg:...#video=h264#hardware=" + EngineMediaCodec,
+			},
+			{
+				Name: runToString(bin, ProbeMediaCodecH265),
+				URL:  "ffmpeg:...#video=h265#hardware=" + EngineMediaCodec,
 			},
 		}
 	}
@@ -81,12 +95,18 @@ func ProbeHardware(bin, name string) string {
 			if run(bin, ProbeRKMPPH264) {
 				return EngineRKMPP
 			}
+			if run(bin, ProbeMediaCodecH264) {
+				return EngineMediaCodec
+			}
 		case "h265":
 			if run(bin, ProbeV4L2M2MH265) {
 				return EngineV4L2M2M
 			}
 			if run(bin, ProbeRKMPPH265) {
 				return EngineRKMPP
+			}
+			if run(bin, ProbeMediaCodecH265) {
+				return EngineMediaCodec
 			}
 		case "mjpeg":
 			if run(bin, ProbeRKMPPJPEG) {

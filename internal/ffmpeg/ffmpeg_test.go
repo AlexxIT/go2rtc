@@ -347,6 +347,38 @@ func TestParseArgsHwRKMPP(t *testing.T) {
 	}
 }
 
+func TestParseArgsHwMediaCodec(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		expect string
+	}{
+		{
+			name:   "[RTSP] transcoding to H264",
+			source: "rtsp://example.com#video=h264#hardware=mediacodec",
+			expect: `ffmpeg -hide_banner -hwaccel mediacodec -allowed_media_types video -fflags nobuffer -flags low_delay -timeout 5000000 -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i rtsp://example.com -c:v h264_mediacodec -g 50 -bf 0 -pix_fmt:v nv12 -an -f nut -write_index 0 -`,
+		},
+		{
+			name:   "[FILE] transcoding to H265 with scaling",
+			source: "bbb.mp4#video=h265#height=720#hardware=mediacodec",
+			expect: `ffmpeg -hide_banner -hwaccel mediacodec -re -i bbb.mp4 -c:v hevc_mediacodec -g 50 -bf 0 -pix_fmt:v nv12 -an -vf "scale=-1:720" -f nut -write_index 0 -`,
+		},
+		{
+			name:   "[FILE] MJPEG stays in software",
+			source: "bbb.mp4#video=mjpeg#hardware=mediacodec",
+			expect: `ffmpeg -hide_banner -re -i bbb.mp4 -c:v mjpeg -an -f nut -write_index 0 -`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			args := parseArgs(test.source)
+			if got, want := args.String(), test.expect; got != want {
+				t.Fatalf("args = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestParseArgsHwCuda(t *testing.T) {
 	// [HTTP-MJPEG] video will be transcoded to H264
 	args := parseArgs("http:///example.com#video=h264#hardware=cuda")
