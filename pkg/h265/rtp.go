@@ -10,6 +10,23 @@ import (
 )
 
 func RTPDepay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
+	// Some cameras end an access unit after every slice, see sliceJoiner.
+	joiner := &sliceJoiner{handler: handler}
+	depay := rtpDepay(codec, joiner.push)
+
+	var lastSeq uint16
+
+	return func(packet *rtp.Packet) {
+		if packet.SequenceNumber-lastSeq != 1 {
+			joiner.lost()
+		}
+		lastSeq = packet.SequenceNumber
+
+		depay(packet)
+	}
+}
+
+func rtpDepay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 	// Cache parameter sets to prepend them to keyframes.
 	vps, sps, pps := GetParameterSet(codec.FmtpLine)
 	ps := h264.JoinNALU(vps, sps, pps)
