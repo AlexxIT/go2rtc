@@ -121,7 +121,27 @@ func (m *Muxer) Reset() {
 	}
 }
 
+// GetPayloadFast is GetPayload with the minimal duration, for frames that are
+// sent faster than real time (the cached GOP, see core.GOPCache).
+func (m *Muxer) GetPayloadFast(trackID byte, packet *rtp.Packet) []byte {
+	return m.getPayload(trackID, packet, true)
+}
+
+// SyncTrack starts track dst at time srcDTS of track src, if dst has no
+// samples yet. Tracks start at zero, so without it dst would be ahead of src
+// by the time src was replayed from the GOP cache.
+func (m *Muxer) SyncTrack(dst, src byte, srcDTS uint64) {
+	if m.dts[dst] != 0 || m.codecs[src].ClockRate == 0 {
+		return
+	}
+	m.dts[dst] = srcDTS * uint64(m.codecs[dst].ClockRate) / uint64(m.codecs[src].ClockRate)
+}
+
 func (m *Muxer) GetPayload(trackID byte, packet *rtp.Packet) []byte {
+	return m.getPayload(trackID, packet, false)
+}
+
+func (m *Muxer) getPayload(trackID byte, packet *rtp.Packet, fast bool) []byte {
 	codec := m.codecs[trackID]
 
 	m.index++
@@ -130,6 +150,9 @@ func (m *Muxer) GetPayload(trackID byte, packet *rtp.Packet) []byte {
 	m.pts[trackID] = packet.Timestamp
 
 	var duration uint32
+	if fast {
+		duration = codec.ClockRate/1000 + 1 // same minimum as below
+	}
 	var flags uint32 // flags important for Apple Finder video preview
 
 	switch codec.Name {

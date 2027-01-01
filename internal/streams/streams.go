@@ -9,6 +9,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/internal/api"
 	"github.com/AlexxIT/go2rtc/internal/app"
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/rs/zerolog"
 )
 
@@ -17,9 +18,14 @@ func Init() {
 		Streams map[string]any    `yaml:"streams"`
 		Publish map[string]any    `yaml:"publish"`
 		Preload map[string]string `yaml:"preload"`
+		// GOPCache keeps the latest GOP of each running H264/H265 source, so
+		// MP4/MSE and keyframe consumers start without waiting for a keyframe.
+		GOPCache bool `yaml:"gop_cache"`
 	}
 
 	app.LoadConfig(&cfg)
+
+	core.GOPCache = cfg.GOPCache
 
 	log = app.GetLogger("streams")
 

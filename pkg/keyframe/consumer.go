@@ -101,6 +101,8 @@ func (k *Keyframe) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 		sender.Handler = mjpeg.Encoder(track.Codec, 5, sender.Handler)
 	}
 
+	// Any keyframe will do: start from the cached one, if any (core.GOPCache).
+	sender.ReplayGOP = true
 	sender.HandleRTP(track)
 	k.Senders = append(k.Senders, sender)
 	return nil

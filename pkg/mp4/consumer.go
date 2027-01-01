@@ -20,6 +20,16 @@ type Consumer struct {
 	mu    sync.Mutex
 	start bool
 
+	video      *core.Sender // the first video track, nil without video
+	videoTrack byte
+	fastStart  bool   // video started from the receiver's GOP cache
+	replayEnd  uint64 // video DTS where the replay ended, valid if replayDone
+	replayDone bool
+
+	// FastStart makes the first video track start from the receiver's GOP
+	// cache (core.GOPCache), for live players (MSE). Set it before AddTrack.
+	FastStart bool `json:"-"`
+
 	Rotate int `json:"-"`
 	ScaleX int `json:"-"`
 	ScaleY int `json:"-"`
@@ -92,12 +102,13 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 
 			// important to use Mutex because right fragment order
 			c.mu.Lock()
-			b := c.muxer.GetPayload(trackID, packet)
+			b := c.videoPayload(handler, trackID, packet)
 			if n, err := c.wr.Write(b); err == nil {
 				c.Send += n
 			}
 			c.mu.Unlock()
 		}
+		c.addVideo(handler, trackID)
 
 		if track.Codec.IsRTP() {
 			handler.Handler = h264.RTPDepay(track.Codec, handler.Handler)
@@ -116,12 +127,13 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 
 			// important to use Mutex because right fragment order
 			c.mu.Lock()
-			b := c.muxer.GetPayload(trackID, packet)
+			b := c.videoPayload(handler, trackID, packet)
 			if n, err := c.wr.Write(b); err == nil {
 				c.Send += n
 			}
 			c.mu.Unlock()
 		}
+		c.addVideo(handler, trackID)
 
 		if track.Codec.IsRTP() {
 			handler.Handler = h265.RTPDepay(track.Codec, handler.Handler)
@@ -137,6 +149,19 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 
 			// important to use Mutex because right fragment order
 			c.mu.Lock()
+			// Wait for the video, including its cached GOP: audio is live.
+			if c.video != nil && c.video.Replaying() {
+				c.mu.Unlock()
+				return
+			}
+			if c.fastStart {
+				// Start audio where the replayed video caught up with live,
+				// not later: live video muxed since then would leave the
+				// start of the timeline without audio (a gap Safari may not
+				// skip) and would not improve A/V sync.
+				c.markReplayEnd()
+				c.muxer.SyncTrack(trackID, c.videoTrack, c.replayEnd)
+			}
 			b := c.muxer.GetPayload(trackID, packet)
 			if n, err := c.wr.Write(b); err == nil {
 				c.Send += n
@@ -193,12 +218,57 @@ func (c *Consumer) AddTrack(media *core.Media, dst *core.Codec, track *core.Rece
 		return errors.New(s)
 	}
 
+	// A sender with a cached GOP writes to the muxer as soon as it starts,
+	// while the next AddTrack may still be adding tracks.
+	c.mu.Lock()
 	c.muxer.AddTrack(codec)
+	c.mu.Unlock()
 
 	handler.HandleRTP(track)
 	c.Senders = append(c.Senders, handler)
 
 	return nil
+}
+
+// addVideo makes the first video track start from the GOP cache (core.GOPCache).
+func (c *Consumer) addVideo(handler *core.Sender, trackID byte) {
+	if !c.FastStart {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.video != nil {
+		return
+	}
+	handler.ReplayGOP = true
+	c.video = handler
+	c.videoTrack = trackID
+}
+
+// videoPayload gives cached frames a minimal duration, so the player shows the
+// keyframe at once and then catches up with live, instead of playing the
+// cached GOP in real time and staying up to one GOP behind.
+// Call it with c.mu locked.
+func (c *Consumer) videoPayload(handler *core.Sender, trackID byte, packet *rtp.Packet) []byte {
+	if handler == c.video {
+		if handler.Replaying() {
+			c.fastStart = true
+			return c.muxer.GetPayloadFast(trackID, packet)
+		}
+		if c.fastStart {
+			c.markReplayEnd()
+		}
+	}
+	return c.muxer.GetPayload(trackID, packet)
+}
+
+// markReplayEnd records the video DTS once, when the first live video frame
+// or the first audio frame after the replay is muxed. Call with c.mu locked.
+func (c *Consumer) markReplayEnd() {
+	if !c.replayDone {
+		c.replayDone = true
+		c.replayEnd = c.muxer.dts[c.videoTrack]
+	}
 }
 
 func (c *Consumer) WriteTo(wr io.Writer) (int64, error) {

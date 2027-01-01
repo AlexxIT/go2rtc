@@ -93,6 +93,8 @@ func (c *Keyframe) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
 		}
 	}
 
+	// Any keyframe will do: start from the cached one, if any (core.GOPCache).
+	handler.ReplayGOP = true
 	handler.HandleRTP(track)
 	c.Senders = append(c.Senders, handler)
 

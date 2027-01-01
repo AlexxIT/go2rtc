@@ -24,6 +24,7 @@ func handlerWSMSE(tr *ws.Transport, msg *ws.Message) error {
 
 	cons := mp4.NewConsumer(medias)
 	cons.FormatName = "mse/fmp4"
+	cons.FastStart = true // start from the cached GOP, if core.GOPCache is on
 	cons.WithRequest(tr.Request)
 
 	if err := stream.AddConsumer(cons); err != nil {
