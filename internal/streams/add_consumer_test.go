@@ -3,6 +3,7 @@ package streams
 import (
 	"errors"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -181,5 +182,62 @@ func TestAddConsumerForProducer(t *testing.T) {
 	_, consumers := s.snapshot()
 	if len(consumers) != 0 || cons.Senders[0].State() != "closed" {
 		t.Fatal("input not detached")
+	}
+}
+
+type keyframeTestConsumer struct {
+	core.Connection
+	deferred []*core.Media
+}
+
+func (c *keyframeTestConsumer) AddTrack(*core.Media, *core.Codec, *core.Receiver) error {
+	return nil
+}
+
+func (c *keyframeTestConsumer) DeferKeyframe(media *core.Media, _ *core.Receiver) {
+	c.deferred = append(c.deferred, media)
+}
+
+// A consumer with DeferKeyframe gets the keyframe request for a running
+// source instead of the source. A cold start requests no keyframe.
+func TestAddConsumerDeferKeyframe(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			codec := &core.Codec{Name: core.CodecH264, ClockRate: 90000, PayloadType: 96}
+			media := &core.Media{Kind: core.KindVideo, Direction: core.DirectionRecvonly, Codecs: []*core.Codec{codec}}
+			track := core.NewReceiver(media, codec)
+			var requests atomic.Int32
+			track.OnKeyframe(func() { requests.Add(1) })
+
+			cam := &backchannelTestProducer{done: make(chan struct{})}
+			cam.Medias = []*core.Media{media}
+			cam.Receivers = []*core.Receiver{track}
+
+			prod := &Producer{conn: cam, url: "test", state: stateMedias}
+			if started {
+				prod.state = stateStart
+			}
+			s := NewStream(nil)
+			s.producers = []*Producer{prod}
+
+			cons := &keyframeTestConsumer{}
+			cons.Medias = []*core.Media{{Kind: core.KindVideo, Direction: core.DirectionSendonly, Codecs: []*core.Codec{{Name: core.CodecH264}}}}
+			if err := s.AddConsumer(cons); err != nil {
+				t.Fatal(err)
+			}
+			s.RemoveConsumer(cons)
+
+			synctest.Wait()
+			if got := requests.Load(); got != 0 {
+				t.Fatalf("started=%v: source keyframe requests = %d, want 0", started, got)
+			}
+			want := 0
+			if started {
+				want = 1
+			}
+			if got := len(cons.deferred); got != want {
+				t.Fatalf("started=%v: deferred keyframes = %d, want %d", started, got, want)
+			}
+		})
 	}
 }

@@ -52,6 +52,8 @@ type Conn struct {
 
 	setupChannels map[*core.Media]byte // RTP channels negotiated by SETUP in this session
 
+	keyframeMedias []*core.Media // passive consumer medias that request a keyframe after PLAY
+
 	state   atomic.Uint32
 	stateMu sync.Mutex
 	writeMu sync.Mutex

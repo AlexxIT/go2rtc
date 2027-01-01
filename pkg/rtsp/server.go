@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -214,6 +215,14 @@ func (c *Conn) Accept() error {
 			res := &tcp.Response{Request: req}
 			err = c.WriteResponse(res)
 			c.playOK.Store(true)
+
+			if err == nil {
+				for _, track := range c.Senders {
+					if track.Media.ID == MethodSetup && slices.Contains(c.keyframeMedias, track.Media) {
+						track.RequestKeyframe()
+					}
+				}
+			}
 			return err
 
 		case MethodTeardown:
