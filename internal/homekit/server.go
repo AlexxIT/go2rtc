@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/app"
 	"github.com/AlexxIT/go2rtc/internal/ffmpeg"
@@ -39,6 +40,8 @@ type server struct {
 
 	accessory *hap.Accessory // HAP accessory
 	consumer  *homekit.Consumer
+	talk      *talkRelay
+	evMu      sync.Mutex // guards characteristic listeners
 	proxyURL  string
 	setupID   string
 	stream    string // stream name from YAML
@@ -302,10 +305,17 @@ func (s *server) SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value a
 				return
 			}
 
+			if s.talk != nil {
+				consumer.OnTalk(s.talk.write) // before SetConfig registers the SRTP session
+			}
+
 			if !consumer.SetConfig(&conf) {
 				log.Warn().Msgf("[homekit] wrong config")
 				return
 			}
+
+			start := time.Now()
+			log.Info().Str("stream", s.stream).Msgf("[homekit] start remote=%s %s", consumer.RemoteAddr, describeConfig(&conf))
 
 			s.AddConn(consumer)
 
@@ -314,12 +324,21 @@ func (s *server) SetCharacteristic(conn net.Conn, aid uint8, iid uint64, value a
 				return
 			}
 
+			done := make(chan struct{})
+			go s.watchConsumer(consumer, start, done)
+
 			go func() {
 				_, _ = consumer.WriteTo(nil)
 				stream.RemoveConsumer(consumer)
 
 				s.DelConn(consumer)
+				consumer.Close()
+				close(done)
 			}()
+
+		default:
+			// Suspend (2), Resume (3), Reconfigure (4): not handled yet, log what was asked.
+			log.Info().Str("stream", s.stream).Msgf("[homekit] unhandled cmd=%d %s", conf.Control.Command, describeConfig(&conf))
 		}
 	}
 }

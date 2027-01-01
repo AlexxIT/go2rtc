@@ -102,3 +102,65 @@ func TestServeFiltersResponsesAndReadsLargeQuery(t *testing.T) {
 		t.Fatalf("unexpected answers: %#v", msg.answers)
 	}
 }
+
+func TestServeAnswersInstanceQueries(t *testing.T) {
+	const service = "_hap._tcp.local."
+	conn := &dnsTestPackets{}
+	for _, q := range []dnsQuestion{
+		{name: "Camera." + service, typ: dnsTypeTXT, class: dnsClassIN},
+		{name: "Camera." + service, typ: dnsTypeSRV, class: dnsClassIN | classUnicastResponse},
+		{name: "Camera." + service, typ: dnsTypeANY, class: dnsClassIN},
+		{name: "Other." + service, typ: dnsTypeTXT, class: dnsClassIN},
+		{name: service, typ: dnsTypeTXT, class: dnsClassIN},
+	} {
+		msg := dnsMessage{questions: []dnsQuestion{q}}
+		packet, err := msg.pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.incoming = append(conn.incoming, packet)
+	}
+	browser := Browser{
+		Service: strings.TrimSuffix(service, "."),
+		Recv:    conn,
+		Sends:   []net.PacketConn{conn},
+		Nets:    []*net.IPNet{{IP: net.IPv4(192, 0, 2, 10), Mask: net.CIDRMask(24, 32)}},
+	}
+	entry := &ServiceEntry{Name: "Camera", Port: 80, Info: map[string]string{"c#": "8"}}
+	if err := browser.Serve([]*ServiceEntry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	// TXT, SRV (QU) and ANY for our instance are answered; unknown instance and TXT for the service are not
+	if len(conn.outgoing) != 3 {
+		t.Fatalf("got %d responses, want 3", len(conn.outgoing))
+	}
+	for i, packet := range conn.outgoing {
+		if !strings.Contains(string(packet), "c#=8") {
+			t.Fatalf("response %d has no TXT with c#=8", i)
+		}
+	}
+}
+
+func TestAnnounce(t *testing.T) {
+	conn := &dnsTestPackets{}
+	browser := Browser{
+		Service: "_hap._tcp.local",
+		Sends:   []net.PacketConn{conn},
+		Nets:    []*net.IPNet{{IP: net.IPv4(192, 0, 2, 10), Mask: net.CIDRMask(24, 32)}},
+	}
+	entry := &ServiceEntry{Name: "Camera", Port: 80, Info: map[string]string{"c#": "8"}}
+	browser.Announce([]*ServiceEntry{entry}, 0)
+	if len(conn.outgoing) != 2 {
+		t.Fatalf("got %d announcements, want 2", len(conn.outgoing))
+	}
+	msg, err := unpackDNSMessage(conn.outgoing[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.flags&dnsFlagQR == 0 || len(msg.answers)+len(msg.extra) < 4 {
+		t.Fatalf("announcement is not a full response: flags=%x records=%d", msg.flags, len(msg.answers)+len(msg.extra))
+	}
+	if !strings.Contains(string(conn.outgoing[0]), "c#=8") || !strings.Contains(string(conn.outgoing[0]), string(net.IPv4(192, 0, 2, 10).To4())) {
+		t.Fatal("announcement misses TXT or A record")
+	}
+}
