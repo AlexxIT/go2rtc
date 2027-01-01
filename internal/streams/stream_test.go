@@ -1,10 +1,14 @@
 package streams
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 )
@@ -13,8 +17,10 @@ import (
 func resetTestStreams(t *testing.T) {
 	t.Helper()
 	oldStreams, oldHandlers, oldRedirects := streams, handlers, redirects
+	oldShutdown := shutdown.Swap(newShutdownState())
 	t.Cleanup(func() {
 		streams, handlers, redirects = oldStreams, oldHandlers, oldRedirects
+		shutdown.Swap(oldShutdown).cancel()
 	})
 	streams = map[string]*Stream{}
 	handlers = map[string]Handler{}
@@ -208,4 +214,91 @@ func TestStopProducersRechecksPending(t *testing.T) {
 	if second.state != stateNone {
 		t.Fatal("unused producer was not stopped after negotiation")
 	}
+}
+
+func TestStopStopsActiveProducers(t *testing.T) {
+	resetTestStreams(t)
+	s := NewStream(nil)
+	var stopped bool
+	conn := &cleanupTestProducer{onStop: func() {
+		stopped = true
+	}}
+	p := &Producer{conn: conn, state: stateStart, workerID: 1}
+	cons := &testConsumer{}
+	s.producers = []*Producer{p}
+	s.consumers = []core.Consumer{cons}
+	streams["test"] = s
+
+	Stop(context.Background())
+
+	if !stopped {
+		t.Fatal("producer Stop was not called")
+	}
+	if len(s.consumers) != 0 {
+		t.Fatalf("len(consumers) = %d, want 0", len(s.consumers))
+	}
+	if p.state != stateNone {
+		t.Fatalf("producer state = %d, want %d", p.state, stateNone)
+	}
+	if p.workerID != 2 {
+		t.Fatalf("producer workerID = %d, want 2", p.workerID)
+	}
+	if p.conn != nil {
+		t.Fatal("producer conn was not cleared")
+	}
+}
+
+type blockedShutdownConsumer struct {
+	testConsumer
+	stopping chan struct{}
+	release  chan struct{}
+}
+
+func (c *blockedShutdownConsumer) Stop() error {
+	close(c.stopping)
+	<-c.release
+	return nil
+}
+
+func TestShutdownStopsProducersWhileConsumerIsBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resetTestStreams(t)
+		consumer := &blockedShutdownConsumer{stopping: make(chan struct{}), release: make(chan struct{})}
+		producerStopped := make(chan struct{})
+		s := &Stream{
+			producers: []*Producer{{
+				state: stateStart,
+				conn:  &cleanupTestProducer{onStop: func() { close(producerStopped) }},
+			}},
+			consumers: []core.Consumer{consumer},
+		}
+		streams["camera"], streams["alias"] = s, s
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		returned := make(chan struct{})
+		go func() {
+			Stop(ctx)
+			close(returned)
+		}()
+		<-consumer.stopping
+		synctest.Wait()
+		select {
+		case <-producerStopped:
+		default:
+			t.Error("producer stop is waiting for the consumer")
+		}
+		if err := s.AddConsumer(&testConsumer{}); !errors.Is(err, errShuttingDown) {
+			t.Errorf("AddConsumer during shutdown = %v", err)
+		}
+		if err := s.Publish("unused:destination"); !errors.Is(err, errShuttingDown) {
+			t.Errorf("Publish during shutdown = %v", err)
+		}
+
+		<-returned
+		if ctx.Err() != context.DeadlineExceeded {
+			t.Error("shutdown returned before completion or deadline")
+		}
+		close(consumer.release)
+	})
 }

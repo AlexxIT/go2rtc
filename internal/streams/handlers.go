@@ -48,6 +48,10 @@ func HasProducer(url string) bool {
 }
 
 func GetProducer(url string) (core.Producer, error) {
+	if isShuttingDown() {
+		return nil, errShuttingDown
+	}
+
 	if i := strings.IndexByte(url, ':'); i > 0 {
 		scheme := url[:i]
 
