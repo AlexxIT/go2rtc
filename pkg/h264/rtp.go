@@ -1,6 +1,7 @@
 package h264
 
 import (
+	"bytes"
 	"encoding/binary"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -125,7 +126,9 @@ func RTPDepay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 		}
 
 		// should not be that huge SPS
-		if NALUType(payload) == NALUTypeSPS && binary.BigEndian.Uint32(payload) >= PSMaxSize {
+		// A long SPS is valid (e.g., High profile with scaling matrices can exceed 128 bytes),
+		// so only repair the AU when it is not well-formed AVCC.
+		if NALUType(payload) == NALUTypeSPS && binary.BigEndian.Uint32(payload) >= PSMaxSize && !isValidAVCC(payload) {
 			// some Chinese buggy cameras have a single packet with SPS+PPS+IFrame separated by 00 00 00 01
 			// https://github.com/AlexxIT/WebRTC/issues/391
 			// https://github.com/AlexxIT/WebRTC/issues/392
@@ -139,6 +142,27 @@ func RTPDepay(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc {
 		clone.Payload = payload
 		handler(&clone)
 	}
+}
+
+// isValidAVCC reports whether b is a sequence of non-empty length-prefixed NAL
+// units covering b exactly, with forbidden_zero_bit cleared and no Annex B start
+// code (00 00 01) inside any NAL unit.
+func isValidAVCC(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	for len(b) > 0 {
+		size := annexb.AVCCNALUSize(b)
+		if size <= 4 {
+			return false
+		}
+		nalu := b[4:size]
+		if nalu[0]&0x80 != 0 || bytes.Contains(nalu, []byte{0, 0, 1}) {
+			return false
+		}
+		b = b[size:]
+	}
+	return true
 }
 
 func RTPPay(mtu uint16, handler core.HandlerFunc) core.HandlerFunc {
