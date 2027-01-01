@@ -11,16 +11,20 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"strconv"
+	"sync"
 	"time"
 )
 
 const (
-	Login          = 1000
-	OPMonitorClaim = 1413
-	OPMonitorStart = 1410
-	OPTalkClaim    = 1434
-	OPTalkStart    = 1430
-	OPTalkData     = 1432
+	Login              = 1000
+	OPMonitorClaim     = 1413
+	OPMonitorStart     = 1410
+	OPForceIframe      = 1562
+	OPForceIframeReply = 1563
+	OPTalkClaim        = 1434
+	OPTalkStart        = 1430
+	OPTalkData         = 1432
 )
 
 type Client struct {
@@ -28,6 +32,11 @@ type Client struct {
 	session uint32
 	seq     uint32
 	stream  string
+
+	channel    byte // channel of the stream, for header byte 12
+	streamType byte // 0 Main, 1 Extra; for header byte 13
+
+	mu sync.Mutex // guards session, seq and writes: OPForceIframe is sent from another goroutine
 
 	rd  io.Reader
 	buf []byte
@@ -55,12 +64,17 @@ func (c *Client) Dial(rawURL string) (err error) {
 			channel = "0"
 		}
 
+		if ch, err := strconv.Atoi(channel); err == nil {
+			c.channel = byte(ch)
+		}
+
 		subtype := query.Get("subtype")
 		switch subtype {
 		case "", "0":
 			subtype = "Main"
 		case "1":
 			subtype = "Extra1"
+			c.streamType = 1
 		}
 
 		c.stream = fmt.Sprintf(
@@ -100,7 +114,7 @@ func (c *Client) Login(user, pass string) (err error) {
 func (c *Client) Play() error {
 	format := `{"Name":"OPMonitor","SessionID":"0x%08X","OPMonitor":{"Action":"%s","Parameter":%s}}` + "\x0A\x00"
 
-	data := fmt.Sprintf(format, c.session, "Claim", c.stream)
+	data := fmt.Sprintf(format, c.Session(), "Claim", c.stream)
 	if _, err := c.WriteCmd(OPMonitorClaim, []byte(data)); err != nil {
 		return err
 	}
@@ -108,7 +122,7 @@ func (c *Client) Play() error {
 		return err
 	}
 
-	data = fmt.Sprintf(format, c.session, "Start", c.stream)
+	data = fmt.Sprintf(format, c.Session(), "Start", c.stream)
 	_, err := c.WriteCmd(OPMonitorStart, []byte(data))
 	return err
 }
@@ -116,7 +130,7 @@ func (c *Client) Play() error {
 func (c *Client) Talk() error {
 	format := `{"Name":"OPTalk","SessionID":"0x%08X","OPTalk":{"Action":"%s","AudioFormat":{"EncodeType":"G711_ALAW"}}}` + "\x0A\x00"
 
-	data := fmt.Sprintf(format, c.session, "Claim")
+	data := fmt.Sprintf(format, c.Session(), "Claim")
 	if _, err := c.WriteCmd(OPTalkClaim, []byte(data)); err != nil {
 		return err
 	}
@@ -124,16 +138,40 @@ func (c *Client) Talk() error {
 		return err
 	}
 
-	data = fmt.Sprintf(format, c.session, "Start")
+	data = fmt.Sprintf(format, c.Session(), "Start")
 	_, err := c.WriteCmd(OPTalkStart, []byte(data))
 	return err
 }
 
+// ForceIframe asks the camera for a keyframe on this stream (msg OPForceIframe).
+// It works in-band, on the same connection that carries the media.
+// The camera answers with msg OPForceIframeReply, which ReadPacket skips.
+func (c *Client) ForceIframe() error {
+	data := fmt.Sprintf(`{"Name":"OPForceIframe","SessionID":"0x%08X"}`+"\x0A\x00", c.Session())
+	_, err := c.writeCmd(OPForceIframe, c.channel, c.streamType, []byte(data))
+	return err
+}
+
+func (c *Client) Session() uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.session
+}
+
 func (c *Client) WriteCmd(cmd uint16, payload []byte) (n int, err error) {
+	return c.writeCmd(cmd, 0, 0, payload)
+}
+
+func (c *Client) writeCmd(cmd uint16, channel, streamType byte, payload []byte) (n int, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	b := make([]byte, 20, 128)
 	b[0] = 255
 	binary.LittleEndian.PutUint32(b[4:], c.session)
 	binary.LittleEndian.PutUint32(b[8:], c.seq)
+	b[12] = channel
+	b[13] = streamType
 	binary.LittleEndian.PutUint16(b[14:], cmd)
 	binary.LittleEndian.PutUint32(b[16:], uint32(len(payload)))
 	b = append(b, payload...)
@@ -148,6 +186,11 @@ func (c *Client) WriteCmd(cmd uint16, payload []byte) (n int, err error) {
 }
 
 func (c *Client) ReadChunk() (b []byte, err error) {
+	_, b, err = c.readChunk()
+	return
+}
+
+func (c *Client) readChunk() (cmd uint16, b []byte, err error) {
 	if err = c.conn.SetReadDeadline(time.Now().Add(time.Second * 5)); err != nil {
 		return
 	}
@@ -158,10 +201,14 @@ func (c *Client) ReadChunk() (b []byte, err error) {
 	}
 
 	if b[0] != 255 {
-		return nil, errors.New("read error")
+		return 0, nil, errors.New("read error")
 	}
 
+	c.mu.Lock()
 	c.session = binary.LittleEndian.Uint32(b[4:])
+	c.mu.Unlock()
+
+	cmd = binary.LittleEndian.Uint16(b[14:])
 	size := binary.LittleEndian.Uint32(b[16:])
 
 	b = make([]byte, size)
@@ -178,7 +225,7 @@ func (c *Client) ReadPacket() (pType byte, payload []byte, err error) {
 	// many cameras may split packet to multiple chunks
 	// some rare cameras may put multiple packets to single chunk
 	for len(c.buf) < 16 {
-		if b, err = c.ReadChunk(); err != nil {
+		if b, err = c.readMediaChunk(); err != nil {
 			return 0, nil, err
 		}
 		c.buf = append(c.buf, b...)
@@ -202,7 +249,7 @@ func (c *Client) ReadPacket() (pType byte, payload []byte, err error) {
 	}
 
 	for len(c.buf) < size {
-		if b, err = c.ReadChunk(); err != nil {
+		if b, err = c.readMediaChunk(); err != nil {
 			return 0, nil, err
 		}
 		c.buf = append(c.buf, b...)
@@ -212,6 +259,17 @@ func (c *Client) ReadPacket() (pType byte, payload []byte, err error) {
 	c.buf = c.buf[size:]
 
 	return
+}
+
+// readMediaChunk returns the next media chunk and skips the OPForceIframe
+// reply, which arrives between media chunks.
+func (c *Client) readMediaChunk() ([]byte, error) {
+	for {
+		cmd, b, err := c.readChunk()
+		if err != nil || cmd != OPForceIframeReply {
+			return b, err
+		}
+	}
 }
 
 type Response map[string]any
