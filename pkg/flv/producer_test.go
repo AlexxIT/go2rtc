@@ -2,6 +2,7 @@ package flv
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"testing"
@@ -155,5 +156,46 @@ func TestProbeEmptyTagsLimit(t *testing.T) {
 	}
 	if rd.Len() != 30 {
 		t.Fatalf("unread bytes = %d, want 30", rd.Len())
+	}
+}
+
+func TestShortTags(t *testing.T) {
+	tag := func(tagType byte, payload ...byte) []byte {
+		b := []byte{0, 0, 0, 0, tagType, 0, 0, byte(len(payload)), 0, 0, 0, 0, 0, 0, 0}
+		return append(b, payload...)
+	}
+
+	b := []byte("FLV\x01\x05\x00\x00\x00\x09")
+	b = append(b, tag(TagAudio, 0xAF)...)
+	b = append(b, tag(TagVideo, 0x17)...)
+	b = append(b, tag(TagVideo, 0x90, 'h', 'v')...)
+
+	c := &Producer{rd: bytes.NewReader(b)}
+	if err := c.probe(); !errors.Is(err, io.EOF) {
+		t.Fatalf("probe err = %v, want %v", err, io.EOF)
+	}
+
+	c = &Producer{rd: bytes.NewReader(append(tag(TagAudio, 0xAF), tag(TagAudio, 0xAF, 1)...))}
+	c.audio = core.NewReceiver(nil, &core.Codec{Name: core.CodecAAC, ClockRate: 48000})
+	if err := c.Start(); !errors.Is(err, io.EOF) {
+		t.Fatalf("start err = %v, want %v", err, io.EOF)
+	}
+}
+
+func TestReadHeaderSize(t *testing.T) {
+	const bodySize = 2 * maxHeaderSize
+
+	for size, ok := range map[uint32]bool{8: false, 9: true, 12: true, maxHeaderSize + 1: false} {
+		b := binary.BigEndian.AppendUint32([]byte("FLV\x01\x05"), size)
+		rd := bytes.NewReader(append(b, make([]byte, bodySize)...))
+
+		c := &Producer{rd: rd}
+		if err := c.readHeader(); (err == nil) != ok {
+			t.Fatalf("size %d: err = %v", size, err)
+		}
+		// The extra header bytes must be skipped.
+		if want := bodySize - int(size-9); ok && rd.Len() != want {
+			t.Fatalf("size %d: unread bytes = %d, want %d", size, rd.Len(), want)
+		}
 	}
 }

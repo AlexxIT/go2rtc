@@ -91,7 +91,7 @@ func (c *Producer) Start() error {
 
 		switch pkt.PayloadType {
 		case TagAudio:
-			if c.audio == nil || pkt.Payload[1] == 0 {
+			if c.audio == nil || len(pkt.Payload) <= 2 || pkt.Payload[1] == 0 {
 				continue
 			}
 
@@ -191,11 +191,9 @@ func (c *Producer) probe() error {
 
 		switch pkt.PayloadType {
 		case TagAudio:
-			if !waitAudio {
+			if !waitAudio || len(pkt.Payload) < 2 {
 				continue
 			}
-
-			_ = pkt.Payload[1] // bounds
 
 			codecID := pkt.Payload[0] >> 4 // SoundFormat
 			_ = pkt.Payload[0] & 0b1100    // SoundRate
@@ -220,7 +218,7 @@ func (c *Producer) probe() error {
 			waitAudio = false
 
 		case TagVideo:
-			if !waitVideo {
+			if !waitVideo || len(pkt.Payload) < 5 {
 				continue
 			}
 
@@ -285,6 +283,9 @@ func (c *Producer) probe() error {
 	return nil
 }
 
+// maxHeaderSize is much larger than the only size from the FLV spec (9).
+const maxHeaderSize = 1024
+
 func (c *Producer) readHeader() error {
 	b := make([]byte, 9)
 	if _, err := io.ReadFull(c.rd, b); err != nil {
@@ -297,13 +298,14 @@ func (c *Producer) readHeader() error {
 
 	_ = b[4] // flags (skip because unsupported by Reolink cameras)
 
-	if skip := binary.BigEndian.Uint32(b[5:]) - 9; skip > 0 {
-		if _, err := io.ReadFull(c.rd, make([]byte, skip)); err != nil {
-			return err
-		}
+	// header size, normally 9
+	size := binary.BigEndian.Uint32(b[5:])
+	if size < 9 || size > maxHeaderSize {
+		return errors.New("flv: wrong header size")
 	}
 
-	return nil
+	_, err := io.CopyN(io.Discard, c.rd, int64(size-9))
+	return err
 }
 
 func (c *Producer) readPacket() (*rtp.Packet, error) {
