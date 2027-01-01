@@ -67,6 +67,11 @@ func mergeYAML(file1 string, yaml2 []byte) ([]byte, error) {
 		return nil, err
 	}
 
+	// An empty file leaves the map nil, and merge can't write to a nil map
+	if config1 == nil {
+		config1 = map[string]any{}
+	}
+
 	// Unmarshal the second YAML document into a map
 	var config2 map[string]any
 	if err = yaml.Unmarshal(yaml2, &config2); err != nil {
