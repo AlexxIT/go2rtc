@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
@@ -39,9 +40,18 @@ type Producer struct {
 	mu       sync.Mutex
 	workerID int
 
+	// dialing is the Dial in progress, if any.
+	dialing atomic.Pointer[dialCall]
+
 	// infoMu protects url and conn for readers that must not wait for
 	// Dial or reconnect. Connection writes also hold mu.
 	infoMu sync.Mutex
+}
+
+// dialCall is a Dial in progress. Consumers that arrive meanwhile wait for it.
+type dialCall struct {
+	done chan struct{}
+	err  error
 }
 
 const SourceTemplate = "{input}"
@@ -101,6 +111,18 @@ func (p *Producer) SetSource(s string) {
 }
 
 func (p *Producer) Dial() error {
+	// If another consumer is dialing this source, wait for that dial and share
+	// its error. Dialing again would make each consumer wait for all the dials
+	// before its own: when a source is down and consumers arrive faster than a
+	// dial fails, they queue up without limit, each one keeping its client
+	// connection open.
+	if call := p.dialing.Load(); call != nil {
+		<-call.done
+		if call.err != nil {
+			return call.err
+		}
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -110,8 +132,16 @@ func (p *Producer) Dial() error {
 	}
 
 	if p.state == stateNone {
+		call := &dialCall{done: make(chan struct{})}
+		p.dialing.Store(call)
+		defer func() {
+			p.dialing.Store(nil)
+			close(call.done)
+		}()
+
 		conn, err := GetProducer(p.source())
 		if err != nil {
+			call.err = err
 			return err
 		}
 

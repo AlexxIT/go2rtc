@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -465,6 +466,50 @@ func TestStopDuringStartFailureBackoff(t *testing.T) {
 		synctest.Wait()
 		if attempts != 0 || p.state != stateNone || p.conn != nil {
 			t.Fatal("reconnect continued after stop")
+		}
+	})
+}
+
+func TestDialFailureSharedWithWaitingConsumers(t *testing.T) {
+	resetTestStreams(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		errOffline := errors.New("no route to host")
+		var dials atomic.Int32
+		HandleFunc("offline", func(string) (core.Producer, error) {
+			dials.Add(1)
+			time.Sleep(3 * time.Second)
+			return nil, errOffline
+		})
+
+		p := NewProducer("offline:camera")
+
+		// A client arrives every second, faster than a dial fails. If each one
+		// dialed again, it would wait for all the dials before its own: the
+		// tenth client would get its answer after 21 s, from the tenth dial.
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Go(func() {
+				start := time.Now()
+				if err := p.Dial(); err != errOffline {
+					t.Errorf("Dial() = %v, want %v", err, errOffline)
+				}
+				if waited := time.Since(start); waited > 3*time.Second {
+					t.Errorf("a client waited %s, longer than one dial", waited)
+				}
+			})
+			time.Sleep(time.Second)
+		}
+		wg.Wait()
+
+		if n := dials.Load(); n > 4 {
+			t.Fatalf("%d dials for 10 clients, want at most 4", n)
+		}
+
+		// The error is not cached: a client that arrives later dials again.
+		n := dials.Load()
+		if err := p.Dial(); err != errOffline || dials.Load() != n+1 {
+			t.Fatal("a client arriving after the failed dial did not dial")
 		}
 	})
 }
