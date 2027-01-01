@@ -121,3 +121,31 @@ func TestAPISchemesNoDuplicates(t *testing.T) {
 		t.Fatalf("schemes = %v, want %v", schemes, want)
 	}
 }
+
+func TestAPIStreamsWithoutConfigFile(t *testing.T) {
+	resetTestStreams(t)
+	HandleFunc("noconf", func(string) (core.Producer, error) { return nil, nil })
+
+	// go2rtc started with -c '{...}' only: nothing to save the change to
+	oldPath := app.ConfigPath
+	app.ConfigPath = ""
+	t.Cleanup(func() { app.ConfigPath = oldPath })
+
+	w := httptest.NewRecorder()
+	apiStreams(w, httptest.NewRequest(http.MethodPut, "/api/streams?name=camera&src=noconf:camera", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT: status = %d, body = %s", w.Code, w.Body)
+	}
+	if Get("camera") == nil {
+		t.Fatal("stream was not added")
+	}
+
+	w = httptest.NewRecorder()
+	apiStreams(w, httptest.NewRequest(http.MethodDelete, "/api/streams?src=camera", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("DELETE: status = %d, body = %s", w.Code, w.Body)
+	}
+	if Get("camera") != nil {
+		t.Fatal("stream was not deleted")
+	}
+}
