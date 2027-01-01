@@ -2,7 +2,6 @@ package core
 
 import (
 	"crypto/rand"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -94,13 +93,14 @@ func Caller() string {
 	return file + ":" + strconv.Itoa(line)
 }
 
-const (
-	unreserved = `A-Za-z0-9-._~`
-	subdelims  = `!$&'()*+,;=`
-	userinfo   = unreserved + subdelims + `%:`
-)
-
-func StripUserinfo(s string) string {
-	sanitizer := regexp.MustCompile(`://[` + userinfo + `]+@`)
-	return sanitizer.ReplaceAllString(s, `://***@`)
+func ParseDuration(s string, def time.Duration) time.Duration {
+	if s != "" {
+		if i, err := strconv.Atoi(s); err == nil {
+			return time.Duration(i) * time.Second
+		}
+		if d, err := time.ParseDuration(s); err == nil {
+			return d
+		}
+	}
+	return def
 }

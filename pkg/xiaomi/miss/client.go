@@ -72,13 +72,14 @@ func NewClient(rawURL string) (*Client, error) {
 		return nil, err
 	}
 
-	return &Client{Conn: conn, key: key, model: model}, nil
+	return &Client{Conn: conn, key: key, model: model, subdid: query.Get("subdid")}, nil
 }
 
 type Client struct {
 	Conn
-	key   []byte
-	model string
+	key    []byte
+	model  string
+	subdid string // camera DID behind a hub (mxiang.camera.mwc10)
 }
 
 const (
@@ -139,11 +140,29 @@ const (
 	ModelLoockV2 = "loock.cateye.v02"
 	ModelC200    = "chuangmi.camera.046c04"
 	ModelC300    = "chuangmi.camera.72ac1"
+	ModelC300v2  = "xiaomi.camera.c01a01"
+	// ModelYunluP50 is a smart door with a peephole camera.
+	// It reports media timestamps in microseconds instead of milliseconds.
+	ModelYunluP50 = "yunlu.door.sd2106"
+	// ModelXiaofang looks like it has the same firmware as the ModelDafang.
+	// There is also an older model "isa.camera.isc5" that only works with the legacy protocol.
+	ModelXiaofang = "isa.camera.isc5c1"
 )
 
 func (c *Client) StartMedia(channel, quality, audio string) error {
+	if audio == "" {
+		audio = "1"
+	}
+
+	// Battery cameras behind a hub: the hub selects the camera by its DID.
+	if c.subdid != "" {
+		data := binary.BigEndian.AppendUint32(nil, cmdVideoStart)
+		data = fmt.Appendf(data, `{"enableaudio":%s,"subdid":"%s"}`, audio, c.subdid)
+		return c.WriteCommand(data)
+	}
+
 	switch c.model {
-	case ModelDafang:
+	case ModelDafang, ModelXiaofang:
 		var q, a byte
 		if quality == "sd" {
 			q = 1 // 0 - hd, 1 - sd, default - hd
@@ -165,7 +184,7 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
 		// Some models have low quality in quality 2.
 		// Different models require different default quality settings.
 		switch c.model {
-		case ModelC200, ModelC300:
+		case ModelC200, ModelC300, ModelC300v2:
 			quality = "3"
 		default:
 			quality = "2"
@@ -176,14 +195,11 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
 		quality = "0"
 	}
 
-	if audio == "" {
-		audio = "1"
-	}
-
 	data := binary.BigEndian.AppendUint32(nil, cmdVideoStart)
-	if channel == "" {
+	switch channel {
+	case "", "0":
 		data = fmt.Appendf(data, `{"videoquality":%s,"enableaudio":%s}`, quality, audio)
-	} else {
+	default:
 		data = fmt.Appendf(data, `{"videoquality":-1,"videoquality2":%s,"enableaudio":%s}`, quality, audio)
 	}
 	return c.WriteCommand(data)
@@ -191,6 +207,9 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
 
 func (c *Client) StopMedia() error {
 	data := binary.BigEndian.AppendUint32(nil, cmdVideoStop)
+	if c.subdid != "" {
+		data = fmt.Appendf(data, `{"videoquality":0,"enableaudio":0,"subdid":"%s"}`, c.subdid)
+	}
 	return c.WriteCommand(data)
 }
 
@@ -207,7 +226,7 @@ func (c *Client) StartSpeaker() error {
 // SpeakerCodec if the camera model has a non-standard two-way codec.
 func (c *Client) SpeakerCodec() uint32 {
 	switch c.model {
-	case ModelDafang, "isa.camera.hlc6":
+	case ModelDafang, ModelXiaofang, "isa.camera.hlc6":
 		return codecPCM
 	case "chuangmi.camera.72ac1":
 		return codecOPUS
@@ -240,10 +259,13 @@ func (c *Client) ReadPacket() (*Packet, error) {
 	}
 
 	switch c.model {
-	case ModelDafang, ModelLoockV2:
+	case ModelDafang, ModelXiaofang, ModelLoockV2:
 		// Dafang has ts in sec
 		// LoockV2 has ts in msec for video, but zero ts for audio
 		pkt.Timestamp = uint64(time.Now().UnixMilli())
+	case ModelYunluP50:
+		// YunluP50 has ts in usec
+		pkt.Timestamp = binary.LittleEndian.Uint64(hdr[16:]) / 1000
 	default:
 		pkt.Timestamp = binary.LittleEndian.Uint64(hdr[16:])
 	}
@@ -276,6 +298,24 @@ type Packet struct {
 	//Reserved uint32
 	Payload []byte
 }
+
+func (p *Packet) SampleRate() uint32 {
+	// flag:         1 0011 000 - sample rate 16000
+	// flag: 100 00 01 0000 000 - sample rate  8000
+	v := (p.Flags >> 3) & 0b1111
+	if v != 0 {
+		return 16000
+	}
+	return 8000
+}
+
+//func (p *Packet) AudioUnknown1() byte {
+//	return byte((p.Flags >> 7) & 0b11)
+//}
+//
+//func (p *Packet) AudioUnknown2() byte {
+//	return byte((p.Flags >> 9) & 0b11)
+//}
 
 func dafangRaw(cmd uint32, args ...byte) []byte {
 	payload := tutk.ICAM(cmd, args...)

@@ -3,6 +3,7 @@ package wyze
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/aac"
@@ -66,7 +67,7 @@ func NewProducer(rawURL string) (*Producer, error) {
 func (p *Producer) Start() error {
 	for {
 		if p.client.verbose {
-			fmt.Println("[Wyze] Reading packet...")
+			fmt.Fprintln(os.Stderr, "[Wyze] Reading packet...")
 		}
 
 		_ = p.client.SetDeadline(time.Now().Add(core.ConnDeadline))
@@ -171,7 +172,7 @@ func probe(client *Client, quality byte) ([]*core.Media, error) {
 
 	for {
 		if client.verbose {
-			fmt.Println("[Wyze] Probing for codecs...")
+			fmt.Fprintln(os.Stderr, "[Wyze] Probing for codecs...")
 		}
 
 		pkt, err := client.ReadPacket()
@@ -267,9 +268,9 @@ func probe(client *Client, quality byte) ([]*core.Media, error) {
 	}
 
 	if client.verbose {
-		fmt.Printf("[Wyze] Probed codecs: video=%s audio=%s\n", vcodec.Name, acodec.Name)
+		fmt.Fprintf(os.Stderr, "[Wyze] Probed codecs: video=%s audio=%s\n", vcodec.Name, acodec.Name)
 		if client.SupportsIntercom() {
-			fmt.Printf("[Wyze] Intercom supported, audio send codec=%s\n", acodec.Name)
+			fmt.Fprintf(os.Stderr, "[Wyze] Intercom supported, audio send codec=%s\n", acodec.Name)
 		}
 	}
 

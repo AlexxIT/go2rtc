@@ -3,6 +3,7 @@ package creds
 import (
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -27,12 +28,18 @@ func AddSecret(value string) {
 var secrets []string
 var secretsMu sync.Mutex
 var secretsReplacer *strings.Replacer
+var userinfoRegexp *regexp.Regexp
 
 func getReplacer() *strings.Replacer {
 	secretsMu.Lock()
 	defer secretsMu.Unlock()
 
 	if secretsReplacer == nil {
+		// longest first, so a secret that contains another secret is masked as a whole
+		slices.SortFunc(secrets, func(a, b string) int {
+			return len(b) - len(a)
+		})
+
 		oldnew := make([]string, 0, 2*len(secrets))
 		for _, s := range secrets {
 			oldnew = append(oldnew, s, "***")
@@ -40,12 +47,31 @@ func getReplacer() *strings.Replacer {
 		secretsReplacer = strings.NewReplacer(oldnew...)
 	}
 
+	if userinfoRegexp == nil {
+		userinfoRegexp = regexp.MustCompile(`://[` + userinfo + `]+@`)
+	}
+
 	return secretsReplacer
 }
 
+// Uniform Resource Identifier (URI)
+// https://datatracker.ietf.org/doc/html/rfc3986
+const (
+	unreserved = `A-Za-z0-9-._~`
+	subdelims  = `!$&'()*+,;=`
+	userinfo   = unreserved + subdelims + `%:`
+)
+
 func SecretString(s string) string {
 	re := getReplacer()
+	s = userinfoRegexp.ReplaceAllString(s, `://***@`)
 	return re.Replace(s)
+}
+
+func SecretWrite(w io.Writer, s string) (n int, err error) {
+	// Replacer.WriteString issues several partial writes on each replacement,
+	// but consumers (zerolog, HTTP) expect the whole masked output at once.
+	return io.WriteString(w, SecretString(s))
 }
 
 func SecretWriter(w io.Writer) io.Writer {
@@ -57,27 +83,23 @@ type secretWriter struct {
 }
 
 func (s *secretWriter) Write(b []byte) (int, error) {
-	re := getReplacer()
-	return re.WriteString(s.w, string(b))
-}
-
-type secretResponse struct {
-	w http.ResponseWriter
-}
-
-func (s *secretResponse) Header() http.Header {
-	return s.w.Header()
-}
-
-func (s *secretResponse) Write(b []byte) (int, error) {
-	re := getReplacer()
-	return re.WriteString(s.w, string(b))
-}
-
-func (s *secretResponse) WriteHeader(statusCode int) {
-	s.w.WriteHeader(statusCode)
+	if _, err := SecretWrite(s.w, string(b)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 func SecretResponse(w http.ResponseWriter) http.ResponseWriter {
 	return &secretResponse{w}
+}
+
+type secretResponse struct {
+	http.ResponseWriter
+}
+
+func (s *secretResponse) Write(b []byte) (int, error) {
+	if _, err := SecretWrite(s.ResponseWriter, string(b)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }

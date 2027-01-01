@@ -9,13 +9,13 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/webrtc"
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	xwebrtc "github.com/AlexxIT/go2rtc/pkg/webrtc"
+	"github.com/AlexxIT/go2rtc/pkg/xnet/websocket"
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	pion "github.com/pion/webrtc/v4"
 )
 
 func goloomClient(serviceURL, serviceName, roomId, participantId, credentials string) (core.Producer, error) {
-	conn, _, err := websocket.DefaultDialer.Dial(serviceURL, nil)
+	conn, err := websocket.Dial(serviceURL)
 	if err != nil {
 		return nil, err
 	}

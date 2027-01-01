@@ -90,9 +90,12 @@ func WriteADTSSize(b []byte, size uint16) {
 
 func ADTSTimeSize(b []byte) uint32 {
 	var units uint32
-	for len(b) > ADTSHeaderSize {
-		auSize := ReadADTSSize(b)
-		b = b[auSize:]
+	for len(b) > 0 {
+		size := adtsFrameSize(b)
+		if size == 0 {
+			return 0
+		}
+		b = b[size:]
 		units++
 	}
 	return units * AUTime
@@ -145,4 +148,17 @@ func EncodeToADTS(codec *core.Codec, handler core.HandlerFunc) core.HandlerFunc 
 			handler(packet)
 		}
 	}
+}
+
+func adtsFrameSize(b []byte) int {
+	if !IsADTS(b) {
+		return 0
+	}
+
+	size := int(ReadADTSSize(b))
+	if size < ADTSHeaderLen(b) || size > len(b) {
+		return 0
+	}
+
+	return size
 }

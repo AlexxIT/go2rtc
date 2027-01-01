@@ -1,9 +1,11 @@
 package mjpeg
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,14 +18,26 @@ import (
 	"github.com/AlexxIT/go2rtc/internal/streams"
 	"github.com/AlexxIT/go2rtc/pkg/ascii"
 	"github.com/AlexxIT/go2rtc/pkg/core"
-	"github.com/AlexxIT/go2rtc/pkg/magic"
+	"github.com/AlexxIT/go2rtc/pkg/format"
+	"github.com/AlexxIT/go2rtc/pkg/keyframe"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
 	"github.com/AlexxIT/go2rtc/pkg/mpjpeg"
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 	"github.com/AlexxIT/go2rtc/pkg/y4m"
 	"github.com/rs/zerolog"
 )
 
 func Init() {
+	format.Register("\xff\xd8", func(rd core.PeekReader) (core.Producer, error) {
+		return mjpeg.Open(rd)
+	})
+	format.Register("--", func(rd core.PeekReader) (core.Producer, error) {
+		return mpjpeg.Open(rd)
+	})
+	format.Register(y4m.FourCC, func(rd core.PeekReader) (core.Producer, error) {
+		return y4m.Open(rd)
+	})
+
 	api.HandleFunc("api/frame.jpeg", handlerKeyframe)
 	api.HandleFunc("api/stream.mjpeg", handlerStream)
 	api.HandleFunc("api/stream.ascii", handlerStream)
@@ -31,11 +45,16 @@ func Init() {
 
 	ws.HandleFunc("mjpeg", handlerWS)
 
+	streams.HandleOutputFunc("mjpeg", outputMJPEG)
+
 	log = app.GetLogger("mjpeg")
 }
 
 var log zerolog.Logger
 
+const keyframeTimeout = 15 * time.Second
+
+// noinspection DuplicatedCode
 func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	stream, _ := streams.GetOrPatch(query)
@@ -48,10 +67,10 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 
 	if s := query.Get("cache"); s != "" {
 		if timeout, err := time.ParseDuration(s); err == nil {
-			src := query.Get("src")
+			key := cacheKey(query)
 
 			cacheMu.Lock()
-			entry, found := cache[src]
+			entry, found := cache[key]
 			cacheMu.Unlock()
 
 			if found && time.Since(entry.timestamp) < timeout {
@@ -66,16 +85,16 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 				entry = cacheEntry{payload: b, timestamp: time.Now()}
 				cacheMu.Lock()
 				if cache == nil {
-					cache = map[string]cacheEntry{src: entry}
+					cache = map[string]cacheEntry{key: entry}
 				} else {
-					cache[src] = entry
+					cache[key] = entry
 				}
 				cacheMu.Unlock()
 			}()
 		}
 	}
 
-	cons := magic.NewKeyframe()
+	cons := keyframe.New()
 	cons.WithRequest(r)
 
 	if err := stream.AddConsumer(cons); err != nil {
@@ -83,11 +102,27 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context() // handle when the client drops the connection
+
+	if timeout := core.ParseDuration(query.Get("timeout"), keyframeTimeout); timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	go func() {
+		<-ctx.Done()
+		stream.RemoveConsumer(cons)
+	}()
+
 	once := &core.OnceBuffer{} // init and first frame
 	_, _ = cons.WriteTo(once)
 	b = once.Buffer()
 
-	stream.RemoveConsumer(cons)
+	if len(b) == 0 {
+		http.Error(w, "can't get frame", http.StatusInternalServerError)
+		return
+	}
 
 	switch cons.CodecName() {
 	case core.CodecH264, core.CodecH265:
@@ -107,6 +142,17 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 
 var cache map[string]cacheEntry
 var cacheMu sync.Mutex
+
+func cacheKey(query url.Values) string {
+	params := make(url.Values, 6)
+	for k, v := range query {
+		switch k {
+		case "src", "width", "w", "height", "h", "rotate":
+			params[k] = v
+		}
+	}
+	return params.Encode()
+}
 
 // cacheEntry represents a cached keyframe with its timestamp
 type cacheEntry struct {
@@ -178,7 +224,9 @@ func inputMjpeg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prod, _ := mpjpeg.Open(r.Body)
+	body := xnet.NewRequestBody(w, r)
+	rd := core.NewTimeoutReader(body, core.ConnDeadline)
+	prod, _ := mpjpeg.Open(rd)
 	prod.WithRequest(r)
 
 	stream.AddProducer(prod)
@@ -234,4 +282,18 @@ func apiStreamY4M(w http.ResponseWriter, r *http.Request) {
 	_, _ = cons.WriteTo(w)
 
 	stream.RemoveConsumer(cons)
+}
+
+func outputMJPEG(stream *streams.Stream, _ url.Values, _ io.ReadCloser, w io.WriteCloser) error {
+	cons := mjpeg.NewConsumer()
+	cons.Protocol = "pipe"
+	if err := stream.AddConsumer(cons); err != nil {
+		_ = cons.Stop()
+		return err
+	}
+	defer stream.RemoveConsumer(cons)
+
+	// Write JPEG frames directly, without HTTP multipart framing.
+	_, err := cons.WriteTo(w)
+	return err
 }
