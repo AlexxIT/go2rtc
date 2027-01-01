@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -117,4 +118,55 @@ a=recvonly
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestTrickleOffer(t *testing.T) {
+	medias := []*core.Media{
+		{Kind: core.KindVideo, Direction: core.DirectionRecvonly},
+		{Kind: core.KindAudio, Direction: core.DirectionRecvonly},
+	}
+
+	tests := []struct {
+		name    string
+		create  func(c *Conn) (string, error)
+		trickle bool
+	}{
+		{"CreateOffer", func(c *Conn) (string, error) { return c.CreateOffer(medias) }, false},
+		{"CreateCompleteOffer", func(c *Conn) (string, error) { return c.CreateCompleteOffer(medias) }, false},
+		{"CreateTrickleOffer", func(c *Conn) (string, error) { return c.CreateTrickleOffer(medias) }, true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			api, err := NewAPI()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pc, err := api.NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = pc.Close() })
+
+			offer, err := test.create(NewConn(pc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sessionTrickle(t, offer); got != test.trickle {
+				t.Fatalf("session has a=ice-options:trickle = %v, want %v\n%s", got, test.trickle, offer)
+			}
+		})
+	}
+}
+
+// sessionTrickle reports whether the session section has exactly
+// a=ice-options:trickle
+func sessionTrickle(t *testing.T, offer string) bool {
+	t.Helper()
+	sd := &sdp.SessionDescription{}
+	if err := sd.Unmarshal([]byte(offer)); err != nil {
+		t.Fatal(err)
+	}
+	v, ok := sd.Attribute("ice-options")
+	return ok && v == "trickle"
 }
