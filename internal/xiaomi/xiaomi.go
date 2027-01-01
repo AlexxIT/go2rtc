@@ -64,8 +64,8 @@ func getCloud(userID string) (*xiaomi.Cloud, error) {
 		return cloud, nil
 	}
 
-	cloud := xiaomi.NewCloud(AppXiaomiHome)
-	if err := cloud.LoginWithToken(userID, tokens[userID]); err != nil {
+	cloud, err := loginWithToken(userID, tokens[userID])
+	if err != nil {
 		return nil, err
 	}
 	if clouds == nil {
@@ -76,12 +76,48 @@ func getCloud(userID string) (*xiaomi.Cloud, error) {
 	return cloud, nil
 }
 
+// dropCloud forgets a cached session, unless another request has already replaced it.
+func dropCloud(userID string, cloud *xiaomi.Cloud) {
+	cloudsMu.Lock()
+	if clouds[userID] == cloud {
+		delete(clouds, userID)
+	}
+	cloudsMu.Unlock()
+}
+
+// replaced in tests
+var loginWithToken = func(userID, token string) (*xiaomi.Cloud, error) {
+	cloud := xiaomi.NewCloud(AppXiaomiHome)
+	if err := cloud.LoginWithToken(userID, token); err != nil {
+		return nil, err
+	}
+	return cloud, nil
+}
+
+var cloudDo = func(cloud *xiaomi.Cloud, baseURL, apiURL, params string) ([]byte, error) {
+	return cloud.Request(baseURL, apiURL, params, nil)
+}
+
 func cloudRequest(userID, region, apiURL, params string) ([]byte, error) {
 	cloud, err := getCloud(userID)
 	if err != nil {
 		return nil, err
 	}
-	return cloud.Request(GetBaseURL(region), apiURL, params, nil)
+
+	res, err := cloudDo(cloud, GetBaseURL(region), apiURL, params)
+	if err == nil || !xiaomi.IsAuthError(err) {
+		return res, err
+	}
+
+	// The cached serviceToken has expired (it lasts about a week). Without this every
+	// stream keeps failing with "401 Unauthorized" until go2rtc is restarted.
+	log.Info().Msgf("xiaomi: %s, logging in again for user %s", err, userID)
+	dropCloud(userID, cloud)
+
+	if cloud, err = getCloud(userID); err != nil {
+		return nil, err
+	}
+	return cloudDo(cloud, GetBaseURL(region), apiURL, params)
 }
 
 func cloudUserRequest(user *url.Userinfo, apiURL, params string) ([]byte, error) {

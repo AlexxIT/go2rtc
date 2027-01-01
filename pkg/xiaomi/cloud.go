@@ -491,7 +491,7 @@ func (c *Cloud) Request(baseURL, apiURL, params string, headers map[string]strin
 	defer res.Body.Close()
 
 	if res.StatusCode != http.StatusOK {
-		return nil, errors.New(res.Status)
+		return nil, &StatusError{Code: res.StatusCode, Status: res.Status}
 	}
 
 	body, err := io.ReadAll(res.Body)
@@ -523,6 +523,25 @@ func (c *Cloud) Request(baseURL, apiURL, params string, headers map[string]strin
 	}
 
 	return res1.Result, nil
+}
+
+// StatusError is a non-200 answer from the cloud API. Its text is the HTTP status
+// line, the same as before it got its own type.
+type StatusError struct {
+	Code   int
+	Status string
+}
+
+func (e *StatusError) Error() string {
+	return e.Status
+}
+
+// IsAuthError reports whether the cloud rejected the session. The serviceToken from
+// LoginWithToken expires after about a week; the passToken stays valid, so the caller
+// can log in again with it.
+func IsAuthError(err error) bool {
+	var e *StatusError
+	return errors.As(err, &e) && (e.Code == http.StatusUnauthorized || e.Code == http.StatusForbidden)
 }
 
 func readLoginResponse(rc io.ReadCloser, v any) ([]byte, error) {
