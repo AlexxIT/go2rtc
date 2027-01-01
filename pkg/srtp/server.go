@@ -22,6 +22,9 @@ func NewServer(address string) *Server {
 }
 
 func (s *Server) Port() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if s.conn != nil {
 		return s.conn.LocalAddr().(*net.UDPAddr).Port
 	}
@@ -44,7 +47,7 @@ func (s *Server) AddSession(session *Session) {
 		if s.conn, err = net.ListenPacket("udp", s.address); err != nil {
 			return
 		}
-		go s.handle()
+		go s.handle(s.conn)
 	}
 
 	session.conn = s.conn
@@ -53,16 +56,23 @@ func (s *Server) AddSession(session *Session) {
 }
 
 func (s *Server) DelSession(session *Session) {
-	s.mu.Lock()
+	if session == nil || session.Remote == nil {
+		return
+	}
 
-	delete(s.sessions, session.Remote.SSRC)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ssrc := session.Remote.SSRC
+	if s.sessions[ssrc] != session {
+		return
+	}
+	delete(s.sessions, ssrc)
 
 	// check s.conn for https://github.com/AlexxIT/go2rtc/issues/734
 	if len(s.sessions) == 0 && s.conn != nil {
 		_ = s.conn.Close()
+		s.conn = nil
 	}
-
-	s.mu.Unlock()
 }
 
 func (s *Server) GetSession(ssrc uint32) (session *Session) {
@@ -72,10 +82,10 @@ func (s *Server) GetSession(ssrc uint32) (session *Session) {
 	return
 }
 
-func (s *Server) handle() error {
+func (s *Server) handle(conn net.PacketConn) error {
 	b := make([]byte, 2048)
 	for {
-		n, _, err := s.conn.ReadFrom(b)
+		n, _, err := conn.ReadFrom(b)
 		if err != nil {
 			return err
 		}
