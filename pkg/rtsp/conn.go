@@ -46,7 +46,8 @@ type Conn struct {
 	playErr     error
 	reader      *bufio.Reader
 	redirects   int
-	sequence    int
+	responses   chan *tcp.Response // answers from Handle for roundTrip, closed when Handle stops, guarded by stateMu
+	sequence    atomic.Int32
 	session     string
 	uri         string
 
@@ -113,7 +114,12 @@ func (c *Conn) Handle() (err error) {
 	keepalive := c.keepalive
 	receivers := c.Receivers
 	udpConns := c.udpConn
+	responses := make(chan *tcp.Response, 4)
+	c.responses = responses
 	c.stateMu.Unlock()
+
+	// nobody reads the socket after this, so wake up roundTrip
+	defer close(responses)
 
 	var timeout time.Duration
 
@@ -247,6 +253,11 @@ func (c *Conn) handleTCPData(reader *bufio.Reader) error {
 			c.Fire(res)
 			// for playing backchannel only after OK response on play
 			c.playOK.Store(true)
+			// hand over the response to roundTrip
+			select {
+			case c.responses <- res:
+			default:
+			}
 			return nil
 
 		case "OPTI", "TEAR", "DESC", "SETU", "PLAY", "PAUS", "RECO", "ANNO", "GET_", "SET_":
@@ -366,10 +377,11 @@ func (c *Conn) WriteRequest(req *tcp.Request) error {
 		req.Header = make(map[string][]string)
 	}
 
-	c.sequence++
 	// important to send case sensitive CSeq
 	// https://github.com/AlexxIT/go2rtc/issues/7
-	req.Header["CSeq"] = []string{strconv.Itoa(c.sequence)}
+	// Keepalive writes requests too. Every request needs its own CSeq,
+	// because roundTrip matches the response by it.
+	req.Header["CSeq"] = []string{strconv.Itoa(int(c.sequence.Add(1)))}
 
 	c.auth.Write(req)
 
