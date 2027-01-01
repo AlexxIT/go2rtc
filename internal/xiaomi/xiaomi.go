@@ -212,7 +212,11 @@ func getVendorName(i byte) string {
 }
 
 func wakeUpCamera(url *url.URL) error {
-	const params = `{"id":1,"method":"wakeup","params":{"video":"1"}}`
+	params := `{"id":1,"method":"wakeup","params":{"video":"1"}}`
+	if url.Query().Get("model") == "madv.cateye.mowl3g" {
+		// Xiaomi Smart Doorbell 3 doesn't respond to the "wakeup" method
+		params = `{"id":1,"method":"wakeup_host","params":{}}`
+	}
 	did := url.Query().Get("did")
 	_, err := cloudUserRequest(url.User, "/home/rpc/"+did, params)
 	return err
