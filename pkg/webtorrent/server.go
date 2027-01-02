@@ -17,6 +17,7 @@ type Server struct {
 	Exchange func(src, offer string) (answer string, err error)
 
 	shares   map[string]*Share
+	serving  bool
 	mu       sync.Mutex
 	announce *core.Worker
 }
@@ -34,7 +35,8 @@ func (s *Server) AddShare(name, pwd, src string) {
 		s.shares = map[string]*Share{}
 	}
 
-	if len(s.shares) == 0 {
+	if !s.serving {
+		s.serving = true
 		go s.Serve()
 	}
 
@@ -69,9 +71,9 @@ func (s *Server) RemoveShare(name string) {
 	s.mu.Unlock()
 }
 
-// Serve - run reconnection loop, will exit on??
+// Serve - run reconnection loop, will exit when there are no shares
 func (s *Server) Serve() error {
-	for s.HasShares() {
+	for s.keepServing() {
 		s.Fire("connect to tracker: " + s.URL)
 
 		ws, err := websocket.Dial(s.URL)
@@ -84,12 +86,14 @@ func (s *Server) Serve() error {
 		peerID := core.RandString(16, 36)
 
 		// instant run announce worker
+		s.mu.Lock()
 		s.announce = core.NewWorker(0, func() time.Duration {
 			if err = s.writer(ws, peerID); err != nil {
 				return 0
 			}
 			return time.Minute
 		})
+		s.mu.Unlock()
 
 		// run reader forewer
 		for {
@@ -104,7 +108,10 @@ func (s *Server) Serve() error {
 		// ensure ws is stopped
 		_ = ws.Close()
 
-		time.Sleep(time.Minute)
+		// without shares writer closes ws, so there is nothing to reconnect
+		if s.HasShares() {
+			time.Sleep(time.Minute)
+		}
 	}
 
 	s.Fire("disconnect")
@@ -190,6 +197,14 @@ func (s *Server) HasShares() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.shares) > 0
+}
+
+// keepServing allows AddShare to run a new Serve once there are no shares.
+func (s *Server) keepServing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.serving = len(s.shares) > 0
+	return s.serving
 }
 
 type Message struct {
