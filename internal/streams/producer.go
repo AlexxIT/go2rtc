@@ -35,9 +35,10 @@ type Producer struct {
 	receivers []*core.Receiver
 	senders   []*core.Receiver
 
-	state    state
-	mu       sync.Mutex
-	workerID int
+	state      state
+	mu         sync.Mutex
+	workerID   int
+	retryTimer *time.Timer // guarded by mu, canceled when the last consumer leaves
 
 	// infoMu protects url and conn for readers that must not wait for
 	// Dial or reconnect. Connection writes also hold mu.
@@ -235,44 +236,109 @@ func (p *Producer) start() {
 	p.state = stateStart
 	p.workerID++
 
-	go p.worker(p.conn, p.workerID)
+	go p.worker(p.conn, p.workerID, 0)
 }
 
-func (p *Producer) worker(conn core.Producer, workerID int) {
+// A successful dial is not proof of a healthy stream. Preserve the
+// retry budget when Start terminates quickly (including a clean EOF).
+// A stable session may recover immediately on its next interruption.
+const reconnectStableSession = time.Second
+
+func (p *Producer) worker(conn core.Producer, workerID, retry int) {
 	// TODO: fix reconnect logic https://github.com/AlexxIT/go2rtc/pull/2728
 	started := time.Now()
 	err := conn.Start()
 
 	p.mu.Lock()
-	if p.workerID != workerID {
+	if p.workerID != workerID || p.state != stateStart {
 		p.mu.Unlock()
 		return
 	}
-	p.state = stateReconnect
-	p.mu.Unlock()
 
 	if err != nil {
 		log.Warn().Err(err).Str("url", p.source()).Caller().Send()
 	}
 
-	// Prevent a busy reconnect loop when Start returns immediately.
-	// Do not delay reconnecting a previously running producer.
-	if delay := time.Second - time.Since(started); delay > 0 {
-		time.Sleep(delay)
+	// A session that terminated almost immediately has not proven stable:
+	// schedule the bounded retry now instead of a busy immediate loop (S2.3).
+	// A previously running producer reconnects immediately.
+	if time.Since(started) < reconnectStableSession {
+		p.state = stateReconnect
+		p.scheduleReconnectLocked(workerID, retry)
+		p.mu.Unlock()
+		return
 	}
 
-	p.reconnect(workerID, 0)
+	p.mu.Unlock()
+	p.reconnect(workerID, retry)
+}
+
+
+
+// reconnectDelay bounds retry backoff: 1s (<5), 5s (<10), 10s (<20), 1m after.
+func reconnectDelay(retry int) time.Duration {
+	switch {
+	case retry < 5:
+		return time.Second
+	case retry < 10:
+		return 5 * time.Second
+	case retry < 20:
+		return 10 * time.Second
+	default:
+		return time.Minute
+	}
+}
+
+// scheduleReconnectLocked arms the bounded retry timer. Caller holds p.mu.
+func (p *Producer) scheduleReconnectLocked(workerID, retry int) {
+	next := retry
+	if next < 20 {
+		next++
+	}
+	p.retryTimer = time.AfterFunc(reconnectDelay(retry), func() {
+		p.reconnect(workerID, next)
+	})
+}
+
+// stop cancels any pending reconnect and releases the connection.
+// Mirrors the legacy PiP-fork Producer.stop contract used by tests.
+func (p *Producer) stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	switch p.state {
+	case stateExternal, stateNone:
+		return
+	}
+
+	if p.retryTimer != nil {
+		p.retryTimer.Stop()
+		p.retryTimer = nil
+	}
+	log.Debug().Msgf("[streams] stop producer url=%s", p.source())
+
+	if p.conn != nil {
+		_ = p.conn.Stop()
+		p.setConnection(nil)
+	}
+
+	p.state = stateNone
+	p.receivers = nil
+	p.senders = nil
 }
 
 func (p *Producer) reconnect(workerID, retry int) {
 	p.mu.Lock()
 
 	source := p.source()
-	if p.workerID != workerID {
+	if p.workerID != workerID || (p.state != stateStart && p.state != stateReconnect) {
 		p.mu.Unlock()
 		log.Trace().Msgf("[streams] stop reconnect url=%s", source)
 		return
 	}
+
+	// Only the current worker may clear its pending timer.
+	p.retryTimer = nil
 
 	// Keep the old tracks, but allow negotiation and cleanup to proceed
 	// while opening the replacement (which may itself consume this stream).
@@ -284,7 +350,7 @@ func (p *Producer) reconnect(workerID, retry int) {
 
 	// The last consumer may have left while the producer lock was released.
 	p.mu.Lock()
-	if p.workerID != workerID {
+	if p.workerID != workerID || (p.state != stateStart && p.state != stateReconnect) {
 		p.mu.Unlock()
 		if conn != nil {
 			_ = conn.Stop()
@@ -296,18 +362,7 @@ func (p *Producer) reconnect(workerID, retry int) {
 	if err != nil {
 		log.Debug().Msgf("[streams] producer=%s", err)
 
-		timeout := time.Minute
-		if retry < 5 {
-			timeout = time.Second
-		} else if retry < 10 {
-			timeout = time.Second * 5
-		} else if retry < 20 {
-			timeout = time.Second * 10
-		}
-
-		time.AfterFunc(timeout, func() {
-			p.reconnect(workerID, retry+1)
-		})
+		p.scheduleReconnectLocked(workerID, retry)
 		return
 	}
 
@@ -349,13 +404,15 @@ func (p *Producer) reconnect(workerID, retry int) {
 	}
 
 	// stop previous connection after moving tracks (fix ghost exec/ffmpeg)
-	_ = p.conn.Stop()
+	if p.conn != nil {
+		_ = p.conn.Stop()
+	}
 
 	// Publish the replacement only after restoring the old tracks.
 	p.setConnection(conn)
 	p.state = stateStart
 
-	go p.worker(conn, workerID)
+	go p.worker(conn, workerID, retry)
 }
 
 // pruneSenders forgets backchannel tracks that no longer have downstream senders.

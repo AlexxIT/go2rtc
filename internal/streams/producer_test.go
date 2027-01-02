@@ -384,7 +384,7 @@ func TestReconnectAfterStartFailure(t *testing.T) {
 					return &startTestProducer{err: tt.err}, nil
 				})
 
-				go p.worker(conn, 1)
+				go p.worker(conn, 1, 0)
 				synctest.Wait()
 				if attempts.Load() != 0 || p.Dial() != errReconnecting {
 					t.Fatal("producer did not enter reconnect backoff")
@@ -425,7 +425,7 @@ func TestReconnectAfterLongRunningProducer(t *testing.T) {
 			return newReconnectTestProducer(), nil
 		})
 
-		go p.worker(conn, 1)
+		go p.worker(conn, 1, 0)
 		synctest.Wait()
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
@@ -456,7 +456,7 @@ func TestStopDuringStartFailureBackoff(t *testing.T) {
 			return newReconnectTestProducer(), nil
 		})
 
-		go p.worker(conn, 1)
+		go p.worker(conn, 1, 0)
 		synctest.Wait()
 		p.stopUnused()
 
